@@ -1,0 +1,2961 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d17b1-08f2-7fb1-8361-1e47c50452fa
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+One especially important current SOTA stack combines:
+
+- per-row int6 quantization with strong compression
+- larger MLP expansion enabled by compression savings
+- lightweight lexical/bigram features near the embedding layer
+- orthogonal initialization and scaled output projections
+- Muon plus weight decay chosen partly to improve quantization behavior
+- stochastic weight averaging to smooth the final quantized model
+
+Treat this as high-value inspiration, especially for compression-aware training and cheap lexical features, but do not merely clone it. Favor adjacent or more principled variants over direct imitation.
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Exploration Rule
+
+Do not get trapped in a local minimum around one idea family.
+
+- If the last two attempts were recurrence-focused, the next attempt must come from a different family.
+- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+- Incremental tweaks to an already-winning mechanism are lower priority than exploring a new mechanism with comparable upside.
+- Recurrence refinements are allowed only when fixing a concrete bug or when the controller explicitly permits that family.
+
+## Research Step
+
+Before proposing an edit, do a brief literature and prior-art pass.
+
+- Always inspect relevant local `records/` READMEs or current loop history first.
+- If web search is available, use it selectively for adjacent ideas, especially for `compression_tokenizer`, `test_time_compute`, and unusual architecture proposals.
+- Prefer a short targeted search over a broad unfocused survey.
+- In your final structured output, report what you checked and how it affected the proposed idea.
+
+## Diagnostics
+
+Use the controller-provided diagnostics summary from the current best run.
+
+- Treat the diagnostics as a failure profile, not just extra metadata.
+- Prefer ideas that target one or two concrete weak buckets rather than generic changes with no linkage to observed errors.
+- Examples of useful targets include long-context position buckets, token-class weaknesses, high-entropy tokens, repeat/copy behavior, or byte-length/tokenizer fragmentation effects.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 5/6
+- Current best local result: val_bpb=1.92381104 description=loop:loop:charclass_meta_lut artifact_bytes=7288934.
+
+Recent local results:
+- 2026-03-22T21:42:28+00:00 desc=loop:loop:charclass_meta_lut val_bpb=1.923811 status=keep artifact=7288934
+- 2026-03-22T21:46:04+00:00 desc=diag_sanity val_bpb=1.930113 status=keep artifact=7282973
+- 2026-03-22T22:00:02+00:00 desc=loop:tune_warmdown_iters_1500 val_bpb=1.995219 status=keep artifact=7015812
+- 2026-03-22T22:20:35+00:00 desc=loop:loop:doc_slide_eval256 val_bpb=1.956358 status=keep artifact=7306979
+- 2026-03-22T22:36:10+00:00 desc=loop:tune_scalar_lr_0p049002 val_bpb=1.922393 status=keep artifact=7289953
+
+Prior loop attempts:
+- family=architecture_non_recurrent desc=loop:loop:token_meta_block_gates decision=revert status=keep val_bpb=1.935514 hypothesis=The current byte/space/boundary metadata only perturbs the embedding stream once, so deeper blocks still spend identical per-token compute regardless of tokenizer fragmentation. Adding zero-init per-block metadata-conditioned gates on the attention and MLP residual branches should let the model allocate depth differently for byte-heavy, boundary, and continuation tokens while preserving the existing initialization and artifact budget. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_muon_momentum_warmup_steps_625 decision=revert status=keep val_bpb=1.936323 hypothesis=Mutate MUON_MOMENTUM_WARMUP_STEPS from 500 to 625 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+- family=compression_tokenizer desc=loop:loop:token_meta_outproj decision=keep status=keep val_bpb=1.928533 hypothesis=The current MLX model only injects tokenizer metadata near the embedding layer, so fragmentation cues can wash out before the tied LM head. Adding richer fixed tokenizer features and a zero-init output-side metadata projection should let the model calibrate logits directly for continuation and byte-fallback contexts, improving tokenizer-agnostic bits-per-byte with minimal artifact and train-cost impact. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_warmdown_iters_1500 decision=revert status=keep val_bpb=1.993568 hypothesis=Mutate WARMDOWN_ITERS from 1200 to 1500 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+- family=compression_tokenizer desc=loop:loop:meta_logit_bilinear decision=keep status=keep val_bpb=1.927981 hypothesis=The current model uses tokenizer metadata only to perturb hidden states, so fragmentation and boundary cues can still wash out before the tied head. Adding a zero-init factorized logit bias that combines current/previous-token metadata with fixed output-token metadata should directly calibrate continuation, boundary, and byte-token probabilities for the tokenizer-agnostic BPB objective at negligible artifact cost. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_scalar_lr_0p049002 decision=revert status=keep val_bpb=1.928743 hypothesis=Mutate SCALAR_LR from 0.045796 to 0.049002 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+- family=evaluation desc=loop:loop:doc_causal_eval decision=revert status=keep val_bpb=1.925672 hypothesis=The current MLX validator scores each non-overlapping 1024-token block as a flat stream, so tokens that appear after a BOS inside the block can still attend to irrelevant tokens from the previous document. Applying a BOS-aware document-causal mask during evaluation should recover some of the doc-isolated context gain seen in prior art, improving challenge-valid val_bpb without changing train cost or artifact bytes. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_muon_momentum_warmup_steps_625 decision=revert status=keep val_bpb=1.931624 hypothesis=Mutate MUON_MOMENTUM_WARMUP_STEPS from 500 to 625 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+- family=compression_tokenizer desc=loop:loop:charclass_meta_lut decision=keep status=keep val_bpb=1.923811 hypothesis=The current tokenizer metadata captures fragmentation structure but not the lexical composition of each SentencePiece token. Adding fixed char-class features such as character count, alpha/digit/punctuation, uppercase, and non-ASCII flags should let the existing metadata adapters and bilinear logit bias better distinguish token classes that compress differently under a tokenizer-agnostic BPB metric, at negligible artifact and train-cost overhead. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_warmdown_iters_1500 decision=revert status=keep val_bpb=1.995219 hypothesis=Mutate WARMDOWN_ITERS from 1200 to 1500 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+- family=evaluation desc=loop:loop:doc_slide_eval256 decision=revert status=keep val_bpb=1.956358 hypothesis=The current MLX validator still scores many tokens with artificially short left context and can leak context handling across document boundaries. Switching to BOS-delimited sliding-window evaluation with exact suffix rescoring should recover context for early tokens without double-counting, improving challenge-valid val_bpb more reliably than the earlier prefix-rescore attempt. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_scalar_lr_0p049002 decision=revert status=keep val_bpb=1.922393 hypothesis=Mutate SCALAR_LR from 0.045796 to 0.049002 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+
+Family constraint:
+No family is blocked this iteration, but prefer exploration over local hill-climbing.
+
+Current best diagnostics:
+No diagnostics available.
+
+Instructions for this iteration:
+1. Inspect the target file, current results, and local prior-art notes before deciding on a change.
+2. If search is available, do a short targeted literature search for the chosen idea family before editing.
+3. Make exactly one coherent improvement attempt in the target file.
+4. Do not run training yourself. The controller will run the experiment after you finish editing.
+5. Do not modify files outside the target file.
+6. Do not edit the autoresearch scripts or prompt files.
+7. Use the diagnostics to target a concrete weakness when possible instead of only optimizing the aggregate score.
+8. Keep the change bounded and explain why it is novel relative to existing prior art.
+9. Avoid repeating prior failed ideas unless you are explicitly fixing the failure mode and can state how.
+10. Your chosen `idea_family` must respect the family constraint.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment and fill in `research_summary` plus `research_queries`.
+
+mcp: glean_default starting
+2026-03-22T22:36:11.942413Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer resource_metadata=\"https://scio-prod-be.glean.com/.well-known/oauth-protected-resource/mcp/default\", error=\"invalid_token\", error_description=\"Authentication required\"" })
+mcp: glean_default failed: The glean_default MCP server is not logged in. Run `codex mcp login glean_default`.
+mcp startup: failed: glean_default
+Plan update
+  → Inspect local prior art, results, and target MLX file to choose a non-redundant idea family
+  • Do a short targeted literature/prior-art check for the chosen family
+  • Implement one bounded change in train_gpt_mlx.py and sanity-check the edit
+exec
+/bin/zsh -lc "sed -n '1,260p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 1ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+
+exec
+/bin/zsh -lc 'rg -n "charclass_meta_lut|meta_logit_bilinear|token_meta_outproj|doc_slide_eval256|token_meta_block_gates|LoRA|TTT|recurr|compression|quant|lexical|bigram|SWA" train_gpt_mlx.py autoresearch/results.tsv records -S' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+autoresearch/results.tsv:13:2026-03-20T23:26:08+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t231055z	final_int8_zlib_roundtrip_exact	1.98093028	7256851	keep	loop:loop:loop:embed_shift_lexical	autoresearch/logs/mlx_20260320t231055z.log
+autoresearch/results.tsv:16:2026-03-21T07:14:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t000751z	final_int8_zlib_roundtrip_exact	1.98512113	7312931	keep	loop:loop:embed_bigram_gate	autoresearch/logs/mlx_20260321t000751z.log
+autoresearch/results.tsv:30:2026-03-22T06:35:16+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t044616z	final_int8_zlib_roundtrip_exact	1.93551392	7450976	keep	loop:loop:token_meta_block_gates	autoresearch/logs/mlx_20260322t044616z.log
+autoresearch/results.tsv:32:2026-03-22T07:21:43+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t070549z	final_int8_zlib_roundtrip_exact	1.92853304	7259591	keep	loop:loop:token_meta_outproj	autoresearch/logs/mlx_20260322t070549z.log
+autoresearch/results.tsv:34:2026-03-22T11:51:10+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t101519z	final_int8_zlib_roundtrip_exact	1.92798069	7272384	keep	loop:loop:meta_logit_bilinear	autoresearch/logs/mlx_20260322t101519z.log
+autoresearch/results.tsv:38:2026-03-22T21:42:28+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t192720z	final_int8_zlib_roundtrip_exact	1.92381104	7288934	keep	loop:loop:charclass_meta_lut	autoresearch/logs/mlx_20260322t192720z.log
+autoresearch/results.tsv:41:2026-03-22T22:20:35+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t220450z	final_int8_zlib_roundtrip_exact	1.95635756	7306979	keep	loop:loop:doc_slide_eval256	autoresearch/logs/mlx_20260322t220450z.log
+train_gpt_mlx.py:84:    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+train_gpt_mlx.py:85:    decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
+train_gpt_mlx.py:382:        # Zero-init causal token mixing gives each block a cheap learned bigram path
+train_gpt_mlx.py:386:        # A separate zero-init lexical shortcut lets blocks pull in the previous token's
+train_gpt_mlx.py:400:    # - optional learned token-conditioned recurrence on a short shared decoder tail for extra depth per parameter
+train_gpt_mlx.py:405:                 qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+train_gpt_mlx.py:410:        if decoder_recurrence_steps < 0:
+train_gpt_mlx.py:411:            raise ValueError(f"decoder_recurrence_steps must be non-negative, got {decoder_recurrence_steps}")
+train_gpt_mlx.py:412:        if decoder_recurrence_tail_blocks <= 0:
+train_gpt_mlx.py:414:                f"decoder_recurrence_tail_blocks must be positive, got {decoder_recurrence_tail_blocks}"
+train_gpt_mlx.py:418:        self.decoder_recurrence_steps = decoder_recurrence_steps
+train_gpt_mlx.py:425:        if decoder_recurrence_tail_blocks > self.num_decoder_layers:
+train_gpt_mlx.py:427:                "decoder_recurrence_tail_blocks cannot exceed the number of decoder layers: "
+exec
+/bin/zsh -lc "pwd && rg --files records autoresearch | sed -n '1,200p'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+/Users/matthewzhao/workspace/parameter-golf
+autoresearch/best_env_mlx_local-mlx.json
+autoresearch/run_experiment.py
+autoresearch/README.md
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train.log
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/submission.json
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train_gpt.py
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log
+autoresearch/loop_logs/20260321T120557/iter_001/agent_last_message.json
+autoresearch/loop_logs/20260321T120557/iter_001/experiment_stdout.log
+autoresearch/loop_logs/20260321T120557/iter_001/prompt.md
+autoresearch/loop_logs/20260321T120557/iter_001/summary.json
+autoresearch/loop_logs/20260321T120557/iter_006/experiment_stdout.log
+autoresearch/loop_logs/20260321T120557/iter_006/summary.json
+records/track_10min_16mb/2026-03-17_NaiveBaseline/train.log
+records/track_10min_16mb/2026-03-17_NaiveBaseline/submission.json
+records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md
+records/track_10min_16mb/2026-03-17_NaiveBaseline/train_gpt.py
+autoresearch/loop_logs/20260321T120557/iter_003/agent_stdout.log
+exec
+/bin/zsh -lc "sed -n '260,620p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+
+class TokenLoader:
+    def __init__(
+        self,
+        pattern: str,
+        log_fn: Callable[[str], None] | None = None,
+        dataset_name: str = "",
+    ):
+        self.stream = TokenStream(pattern, log_fn=log_fn, dataset_name=dataset_name)
+
+    def next_batch(self, batch_tokens: int, seq_len: int) -> tuple[mx.array, mx.array]:
+        usable = (batch_tokens // seq_len) * seq_len
+        if usable <= 0:
+            raise ValueError(f"token budget too small for seq_len={seq_len}")
+        chunk = self.stream.take(usable + 1)
+        x = chunk[:-1].reshape(-1, seq_len)
+        y = chunk[1:].reshape(-1, seq_len)
+        return mx.array(x, dtype=mx.int32), mx.array(y, dtype=mx.int32)
+
+
+exec
+/bin/zsh -lc 'tail -n 20 autoresearch/results.tsv' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+2026-03-21T20:12:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t195614z	final_int8_zlib_roundtrip_exact	1.93286368	7225779	keep	loop:tune_scalar_lr_0p045796	autoresearch/logs/mlx_20260321t195614z.log
+2026-03-21T21:46:43+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t201347z	final_int8_zlib_roundtrip_exact	1.97291830	7229342	keep	loop:loop:uncertain_eval_tail	autoresearch/logs/mlx_20260321t201347z.log
+2026-03-21T23:17:36+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t214643z	final_int8_zlib_roundtrip_exact	1.93446810	7213002	keep	loop:tune_muon_momentum_warmup_steps_625	autoresearch/logs/mlx_20260321t214643z.log
+2026-03-22T00:22:56+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t235045z	final_int8_zlib_roundtrip_exact	1.97218493	7228717	keep	loop:loop:eval_prefix_rescore256	autoresearch/logs/mlx_20260321t235045z.log
+2026-03-22T02:41:18+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t002256z	final_int8_zlib_roundtrip_exact	1.99611064	6935958	keep	loop:tune_warmdown_iters_1500	autoresearch/logs/mlx_20260322t002256z.log
+2026-03-22T04:28:09+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t024523z	final_int8_zlib_roundtrip_exact	1.93394492	7243050	keep	loop:loop:byte_meta_adapters	autoresearch/logs/mlx_20260322t024523z.log
+2026-03-22T04:43:42+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t042809z	final_int8_zlib_roundtrip_exact	1.93489808	7243575	keep	loop:tune_scalar_lr_0p049002	autoresearch/logs/mlx_20260322t042809z.log
+2026-03-22T06:35:16+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t044616z	final_int8_zlib_roundtrip_exact	1.93551392	7450976	keep	loop:loop:token_meta_block_gates	autoresearch/logs/mlx_20260322t044616z.log
+2026-03-22T06:51:31+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t063516z	final_int8_zlib_roundtrip_exact	1.93632338	7227883	keep	loop:tune_muon_momentum_warmup_steps_625	autoresearch/logs/mlx_20260322t063516z.log
+2026-03-22T07:21:43+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t070549z	final_int8_zlib_roundtrip_exact	1.92853304	7259591	keep	loop:loop:token_meta_outproj	autoresearch/logs/mlx_20260322t070549z.log
+2026-03-22T09:12:43+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t072143z	final_int8_zlib_roundtrip_exact	1.99356807	6976207	keep	loop:tune_warmdown_iters_1500	autoresearch/logs/mlx_20260322t072143z.log
+2026-03-22T11:51:10+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t101519z	final_int8_zlib_roundtrip_exact	1.92798069	7272384	keep	loop:loop:meta_logit_bilinear	autoresearch/logs/mlx_20260322t101519z.log
+2026-03-22T13:32:19+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t115110z	final_int8_zlib_roundtrip_exact	1.92874339	7270455	keep	loop:tune_scalar_lr_0p049002	autoresearch/logs/mlx_20260322t115110z.log
+2026-03-22T15:15:57+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t133552z	final_int8_zlib_roundtrip_exact	1.92567168	7273192	keep	loop:loop:doc_causal_eval	autoresearch/logs/mlx_20260322t133552z.log
+2026-03-22T17:17:55+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t151557z	final_int8_zlib_roundtrip_exact	1.93162427	7258048	keep	loop:tune_muon_momentum_warmup_steps_625	autoresearch/logs/mlx_20260322t151557z.log
+2026-03-22T21:42:28+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t192720z	final_int8_zlib_roundtrip_exact	1.92381104	7288934	keep	loop:loop:charclass_meta_lut	autoresearch/logs/mlx_20260322t192720z.log
+2026-03-22T21:46:04+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t192814z	final_int8_zlib_roundtrip_exact	1.93011277	7282973	keep	diag_sanity	autoresearch/logs/mlx_20260322t192814z.log
+2026-03-22T22:00:02+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t214228z	final_int8_zlib_roundtrip_exact	1.99521869	7015812	keep	loop:tune_warmdown_iters_1500	autoresearch/logs/mlx_20260322t214228z.log
+2026-03-22T22:20:35+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t220450z	final_int8_zlib_roundtrip_exact	1.95635756	7306979	keep	loop:loop:doc_slide_eval256	autoresearch/logs/mlx_20260322t220450z.log
+2026-03-22T22:36:10+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t222035z	final_int8_zlib_roundtrip_exact	1.92239270	7289953	keep	loop:tune_scalar_lr_0p049002	autoresearch/logs/mlx_20260322t222035z.log
+exec
+/bin/zsh -lc 'for f in records/track_10min_16mb/*/README.md; do echo "FILE $f"; sed -n '"'1,220p' \""'$f"; done' in /Users/matthewzhao/workspace/parameter-golf succeeded in 31ms:
+# Sliding Window + FP16 Embed + 10L + Muon WD + Overtone Init
+
+**Mean val_bpb: 1.1748** (3 seeds, p<0.001)
+
+## Key Techniques
+
+1. **Sliding window evaluation** (stride=64, seq_len=1024): Every token scored with 960+ context instead of 0-1023 average. Compiled `forward_logits` method for efficient batch inference.
+
+2. **FP16 tied embedding export**: Keep `tok_emb.weight` in fp16 — int8 errors compound through both input and output paths.
+
+3. **10 transformer layers** (up from 9): Muon weight decay compresses enough to fit the extra layer.
+
+4. **Decoupled weight decay for Muon optimizer** (0.02): Improves generalization and quantization robustness.
+
+5. **Overtone spectral embedding init**: SVD power-law spectrum shaping (`S_k ~ k^{-0.5}`).
+
+6. **Phase-transition residual mixing**: Sigmoid-scheduled `resid_mix` initialization.
+
+## Results
+
+Plan update
+Local prior art points toward trying a new test-time compute mechanism rather than another tokenizer feature or schedule tweak. I’m checking evaluation-time adaptation ideas that stay cheap enough for the MLX proxy and remain distinct from the existing LoRA TTT record.
+  ✓ Inspect local prior art, results, and target MLX file to choose a non-redundant idea family
+  → Do a short targeted literature/prior-art check for the chosen family
+  • Implement one bounded change in train_gpt_mlx.py and sanity-check the edit
+exec
+/bin/zsh -lc "sed -n '620,980p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+            for k, p in params.items()
+            if (
+                p.ndim < 2
+                and any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)
+            )
+            or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)
+        ]
+        self.scalar_keys = [
+            k
+            for k, p in params.items()
+            if (
+                k.startswith("blocks.") and p.ndim < 2 and k not in self.control_keys
+            )
+        ]
+
+        self.muon = Muon(self.matrix_keys, params, args)
+        self.adam_embed = optim.Adam(
+            learning_rate=args.tied_embed_lr,
+            betas=[args.beta1, args.beta2],
+            eps=args.adam_eps,
+exec
+/bin/zsh -lc 'rg -n "def evaluate|def eval|validation|val_bpb|final_int8_zlib_roundtrip_exact|BOS|doc" train_gpt_mlx.py -S' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+869:    # The shard directory and tokenizer are coupled: val_bpb is only meaningful if we
+905:def load_validation_tokens(pattern: str, seq_len: int) -> np.ndarray:
+909:    # The export pipeline writes the fixed first-50k-doc validation set to fineweb_val_*.
+937:def eval_val(
+948:    # - val_bpb: tokenizer-agnostic compression metric used by the challenge
+994:    val_bpb = bits_per_token * (total_tokens / total_bytes)
+995:    return val_loss, val_bpb
+1053:    val_tokens = load_validation_tokens(args.val_files, args.train_seq_len)
+1139:    log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
+1194:            # Validation always scans the same fixed full validation split.
+1195:            val_loss, val_bpb = eval_val(
+1206:                    f"step:{step}/{args.iterations} val_loss:{val_loss:.4f} val_bpb:{val_bpb:.4f} "
+1251:    # model and running one final validation pass.
+1276:    q_val_loss, q_val_bpb = eval_val(
+1286:    log(f"final_int8_zlib_roundtrip val_loss:{q_val_loss:.4f} val_bpb:{q_val_bpb:.4f} eval_time:{q_eval_ms:.0f}ms")
+1287:    log(f"final_int8_zlib_roundtrip_exact val_loss:{q_val_loss:.8f} val_bpb:{q_val_bpb:.8f}")
+exec
+/bin/zsh -lc "sed -n '980,1105p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        prev_ids = x_np.reshape(-1)
+        tgt_ids = y_np.reshape(-1)
+        bytes_np = base_bytes_lut[tgt_ids].astype(np.int16, copy=True)
+        bytes_np += (
+            has_leading_space_lut[tgt_ids] & ~is_boundary_token_lut[prev_ids]
+        ).astype(np.int16, copy=False)
+        total_tokens += chunk_token_count
+        total_bytes += float(bytes_np.astype(np.float64).sum())
+        if log_fn is not None and total_batches > 1 and (
+            batch_idx == 1 or batch_idx == total_batches or batch_idx % 25 == 0
+        ):
+            log_fn(f"val_progress:{batch_idx}/{total_batches}")
+    val_loss = total_loss_sum / total_tokens
+    bits_per_token = val_loss / math.log(2.0)
+    val_bpb = bits_per_token * (total_tokens / total_bytes)
+    return val_loss, val_bpb
+
+# -----------------------------
+# TRAINING
+# -----------------------------
+🌐 Searching the web...
+🌐 Searched: neural cache model for language modeling paper arxiv
+🌐 Searching the web...
+🌐 Searched: arXiv neural cache language models 2016 grave
+Plan update
+The targeted prior-art check supports a cheap cache-based eval adapter: Grave et al. (continuous cache) and Merity et al. (pointer/pointer-mixture) both show recent-context reuse can improve LM predictions without retraining, and this repo’s local prior art only includes gradient-based LoRA TTT, not a training-free cache. I’m editing the MLX script to add a bounded document-reset recent-token cache mixture during validation.
+  ✓ Inspect local prior art, results, and target MLX file to choose a non-redundant idea family
+  ✓ Do a short targeted literature/prior-art check for the chosen family
+  → Implement one bounded change in train_gpt_mlx.py and sanity-check the edit
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -17,2 +17,3 @@
+ import zlib
++from collections import deque
+ from collections.abc import Callable
+@@ -85,2 +86,5 @@
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_cache_size: int = int(os.environ.get("EVAL_CACHE_SIZE", 256))
++    eval_cache_lambda: float = float(os.environ.get("EVAL_CACHE_LAMBDA", 0.10))
++    eval_cache_min_count: int = int(os.environ.get("EVAL_CACHE_MIN_COUNT", 2))
+ 
+@@ -552,4 +556,7 @@
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
++        logits = self.forward_logits(input_ids).reshape(-1, self.tok_emb.weight.shape[0])
++        return nn.losses.cross_entropy(logits.astype(mx.float32), target_ids.reshape(-1), reduction="mean")
++
++    def forward_logits(self, input_ids: mx.array) -> mx.array:
+         x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
+-        y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+@@ -558,5 +565,5 @@
+             logits = self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features, x.dtype))
+-            return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
++            return logits.reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+-        loss_sum = mx.array(0.0, dtype=mx.float32)
++        logits_chunks: list[mx.array] = []
+         n = int(x.shape[0])
+@@ -565,7 +572,6 @@
+             logits_proj = x[s:e] @ self.tok_emb.weight.astype(x.dtype).T
+-            logits = self.softcap(
+-                logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype)
++            logits_chunks.append(
++                self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype))
+             )
+-            loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+-        return loss_sum / float(n)
++        return mx.concatenate(logits_chunks, axis=0).reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+apply_patch(auto_approved=true) exited 0 in 101ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index f4f6317e62f778100f6c35c9a6e72baf67f77741..a9403563a7f0cd3bbcce834eba3ce8743e61d9b3
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -15,6 +15,7 @@
+ import time
+ import uuid
+ import zlib
++from collections import deque
+ from collections.abc import Callable
+ from pathlib import Path
+ 
+@@ -83,6 +84,9 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_cache_size: int = int(os.environ.get("EVAL_CACHE_SIZE", 256))
++    eval_cache_lambda: float = float(os.environ.get("EVAL_CACHE_LAMBDA", 0.10))
++    eval_cache_min_count: int = int(os.environ.get("EVAL_CACHE_MIN_COUNT", 2))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -550,24 +554,26 @@
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
++        logits = self.forward_logits(input_ids).reshape(-1, self.tok_emb.weight.shape[0])
++        return nn.losses.cross_entropy(logits.astype(mx.float32), target_ids.reshape(-1), reduction="mean")
++
++    def forward_logits(self, input_ids: mx.array) -> mx.array:
+         x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
+-        y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+             logits = self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features, x.dtype))
+-            return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
++            return logits.reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+-        loss_sum = mx.array(0.0, dtype=mx.float32)
++        logits_chunks: list[mx.array] = []
+         n = int(x.shape[0])
+         for s in range(0, n, self.logit_chunk_tokens):
+             e = min(s + self.logit_chunk_tokens, n)
+             logits_proj = x[s:e] @ self.tok_emb.weight.astype(x.dtype).T
+-            logits = self.softcap(
+-                logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype)
++            logits_chunks.append(
++                self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype))
+             )
+-            loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+-        return loss_sum / float(n)
++        return mx.concatenate(logits_chunks, axis=0).reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+ # ==============================================================================
+ # OPTIMIZERS (MUON + ADAM SPLIT)
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index f4f6317e62f778100f6c35c9a6e72baf67f77741..a9403563a7f0cd3bbcce834eba3ce8743e61d9b3
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -15,6 +15,7 @@
+ import time
+ import uuid
+ import zlib
++from collections import deque
+ from collections.abc import Callable
+ from pathlib import Path
+ 
+@@ -83,6 +84,9 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_cache_size: int = int(os.environ.get("EVAL_CACHE_SIZE", 256))
++    eval_cache_lambda: float = float(os.environ.get("EVAL_CACHE_LAMBDA", 0.10))
++    eval_cache_min_count: int = int(os.environ.get("EVAL_CACHE_MIN_COUNT", 2))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -550,24 +554,26 @@
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
++        logits = self.forward_logits(input_ids).reshape(-1, self.tok_emb.weight.shape[0])
++        return nn.losses.cross_entropy(logits.astype(mx.float32), target_ids.reshape(-1), reduction="mean")
++
++    def forward_logits(self, input_ids: mx.array) -> mx.array:
+         x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
+-        y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+             logits = self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features, x.dtype))
+-            return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
++            return logits.reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+-        loss_sum = mx.array(0.0, dtype=mx.float32)
++        logits_chunks: list[mx.array] = []
+         n = int(x.shape[0])
+         for s in range(0, n, self.logit_chunk_tokens):
+             e = min(s + self.logit_chunk_tokens, n)
+             logits_proj = x[s:e] @ self.tok_emb.weight.astype(x.dtype).T
+-            logits = self.softcap(
+-                logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype)
++            logits_chunks.append(
++                self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype))
+             )
+-            loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+-        return loss_sum / float(n)
++        return mx.concatenate(logits_chunks, axis=0).reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+ # ==============================================================================
+ # OPTIMIZERS (MUON + ADAM SPLIT)
+
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -944,3 +944,3 @@
+     args: Hyperparameters,
+-    compiled_loss,
++    compiled_forward_logits,
+     val_tokens: np.ndarray,
+@@ -949,2 +949,3 @@
+     is_boundary_token_lut: np.ndarray,
++    bos_token_id: int,
+     log_fn: Callable[[str], None] | None = None,
+@@ -969,2 +970,38 @@
+     total_bytes = 0.0
++    use_eval_cache = args.eval_cache_size > 0 and args.eval_cache_lambda > 0.0
++    if not 0.0 <= args.eval_cache_lambda < 1.0:
++        raise ValueError(f"EVAL_CACHE_LAMBDA must be in [0, 1), got {args.eval_cache_lambda}")
++    if args.eval_cache_min_count <= 0:
++        raise ValueError(f"EVAL_CACHE_MIN_COUNT must be positive, got {args.eval_cache_min_count}")
++    cache_counts = np.zeros((args.vocab_size,), dtype=np.int32)
++    cache_tokens: deque[int] = deque()
++    eligible_cache_mass = 0
++    log_cache_mix = math.log(args.eval_cache_lambda) if use_eval_cache else float("-inf")
++    log_model_mix = math.log1p(-args.eval_cache_lambda) if use_eval_cache else 0.0
++
++    def reset_eval_cache() -> None:
++        nonlocal eligible_cache_mass
++        cache_counts.fill(0)
++        cache_tokens.clear()
++        eligible_cache_mass = 0
++
++    def add_cache_token(token_id: int) -> None:
++        nonlocal eligible_cache_mass
++        prev = int(cache_counts[token_id])
++        cache_counts[token_id] = prev + 1
++        cur = prev + 1
++        if cur == args.eval_cache_min_count:
++            eligible_cache_mass += cur
++        elif cur > args.eval_cache_min_count:
++            eligible_cache_mass += 1
++        cache_tokens.append(token_id)
++        if len(cache_tokens) > args.eval_cache_size:
++            old = cache_tokens.popleft()
++            old_prev = int(cache_counts[old])
++            if old_prev == args.eval_cache_min_count:
++                eligible_cache_mass -= old_prev
++            elif old_prev > args.eval_cache_min_count:
++                eligible_cache_mass -= 1
++            cache_counts[old] = old_prev - 1
++
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+@@ -982,7 +1019,27 @@
+         chunk_token_count = float(y.size)
+-        batch_loss = compiled_loss(x, y).astype(mx.float32)
+-        mx.eval(batch_loss)
+-        total_loss_sum += float(batch_loss.item()) * chunk_token_count
+         prev_ids = x_np.reshape(-1)
+         tgt_ids = y_np.reshape(-1)
++        logits = compiled_forward_logits(x).astype(mx.float32)
++        mx.eval(logits)
++        logits_np = np.array(logits, dtype=np.float32, copy=False).reshape(-1, args.vocab_size)
++        target_logits = logits_np[np.arange(logits_np.shape[0]), tgt_ids]
++        max_logits = logits_np.max(axis=1)
++        log_denom = max_logits + np.log(np.exp(logits_np - max_logits[:, None]).sum(axis=1))
++        batch_nll = -(target_logits - log_denom)
++        if use_eval_cache:
++            for token_idx, (prev_id, tgt_id) in enumerate(zip(prev_ids, tgt_ids, strict=True)):
++                if prev_id == bos_token_id:
++                    reset_eval_cache()
++                elif 0 <= prev_id < args.vocab_size:
++                    add_cache_token(int(prev_id))
++                if eligible_cache_mass > 0:
++                    tgt_count = int(cache_counts[tgt_id])
++                    if tgt_count >= args.eval_cache_min_count:
++                        cache_logprob = math.log(tgt_count / eligible_cache_mass)
++                        model_logprob = -float(batch_nll[token_idx])
++                        batch_nll[token_idx] = -np.logaddexp(
++                            log_model_mix + model_logprob,
++                            log_cache_mix + cache_logprob,
++                        )
++        total_loss_sum += float(batch_nll.astype(np.float64).sum())
+         bytes_np = base_bytes_lut[tgt_ids].astype(np.int16, copy=True)
+apply_patch(auto_approved=true) exited 0 in 133ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index f4f6317e62f778100f6c35c9a6e72baf67f77741..5e18845f9a00a36ebf2072982ec6db41d057ab8e
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -15,6 +15,7 @@
+ import time
+ import uuid
+ import zlib
++from collections import deque
+ from collections.abc import Callable
+ from pathlib import Path
+ 
+@@ -83,6 +84,9 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_cache_size: int = int(os.environ.get("EVAL_CACHE_SIZE", 256))
++    eval_cache_lambda: float = float(os.environ.get("EVAL_CACHE_LAMBDA", 0.10))
++    eval_cache_min_count: int = int(os.environ.get("EVAL_CACHE_MIN_COUNT", 2))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -550,24 +554,26 @@
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
++        logits = self.forward_logits(input_ids).reshape(-1, self.tok_emb.weight.shape[0])
++        return nn.losses.cross_entropy(logits.astype(mx.float32), target_ids.reshape(-1), reduction="mean")
++
++    def forward_logits(self, input_ids: mx.array) -> mx.array:
+         x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
+-        y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+             logits = self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features, x.dtype))
+-            return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
++            return logits.reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+-        loss_sum = mx.array(0.0, dtype=mx.float32)
++        logits_chunks: list[mx.array] = []
+         n = int(x.shape[0])
+         for s in range(0, n, self.logit_chunk_tokens):
+             e = min(s + self.logit_chunk_tokens, n)
+             logits_proj = x[s:e] @ self.tok_emb.weight.astype(x.dtype).T
+-            logits = self.softcap(
+-                logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype)
++            logits_chunks.append(
++                self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype))
+             )
+-            loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+-        return loss_sum / float(n)
++        return mx.concatenate(logits_chunks, axis=0).reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+ # ==============================================================================
+ # OPTIMIZERS (MUON + ADAM SPLIT)
+@@ -936,11 +942,12 @@
+ 
+ def eval_val(
+     args: Hyperparameters,
+-    compiled_loss,
++    compiled_forward_logits,
+     val_tokens: np.ndarray,
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    bos_token_id: int,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -961,6 +968,42 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    use_eval_cache = args.eval_cache_size > 0 and args.eval_cache_lambda > 0.0
++    if not 0.0 <= args.eval_cache_lambda < 1.0:
++        raise ValueError(f"EVAL_CACHE_LAMBDA must be in [0, 1), got {args.eval_cache_lambda}")
++    if args.eval_cache_min_count <= 0:
++        raise ValueError(f"EVAL_CACHE_MIN_COUNT must be positive, got {args.eval_cache_min_count}")
++    cache_counts = np.zeros((args.vocab_size,), dtype=np.int32)
++    cache_tokens: deque[int] = deque()
++    eligible_cache_mass = 0
++    log_cache_mix = math.log(args.eval_cache_lambda) if use_eval_cache else float("-inf")
++    log_model_mix = math.log1p(-args.eval_cache_lambda) if use_eval_cache else 0.0
++
++    def reset_eval_cache() -> None:
++        nonlocal eligible_cache_mass
++        cache_counts.fill(0)
++        cache_tokens.clear()
++        eligible_cache_mass = 0
++
++    def add_cache_token(token_id: int) -> None:
++        nonlocal eligible_cache_mass
++        prev = int(cache_counts[token_id])
++        cache_counts[token_id] = prev + 1
++        cur = prev + 1
++        if cur == args.eval_cache_min_count:
++            eligible_cache_mass += cur
++        elif cur > args.eval_cache_min_count:
++            eligible_cache_mass += 1
++        cache_tokens.append(token_id)
++        if len(cache_tokens) > args.eval_cache_size:
++            old = cache_tokens.popleft()
++            old_prev = int(cache_counts[old])
++            if old_prev == args.eval_cache_min_count:
++                eligible_cache_mass -= old_prev
++            elif old_prev > args.eval_cache_min_count:
++                eligible_cache_mass -= 1
++            cache_counts[old] = old_prev - 1
++
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -974,11 +1017,31 @@
+         x = mx.array(x_np, dtype=mx.int32)
+         y = mx.array(y_np, dtype=mx.int32)
+         chunk_token_count = float(y.size)
+-        batch_loss = compiled_loss(x, y).astype(mx.float32)
+-        mx.eval(batch_loss)
+-        total_loss_sum += float(batch_loss.item()) * chunk_token_count
+         prev_ids = x_np.reshape(-1)
+         tgt_ids = y_np.reshape(-1)
++        logits = compiled_forward_logits(x).astype(mx.float32)
++        mx.eval(logits)
++        logits_np = np.array(logits, dtype=np.float32, copy=False).reshape(-1, args.vocab_size)
++        target_logits = logits_np[np.arange(logits_np.shape[0]), tgt_ids]
++        max_logits = logits_np.max(axis=1)
++        log_denom = max_logits + np.log(np.exp(logits_np - max_logits[:, None]).sum(axis=1))
++        batch_nll = -(target_logits - log_denom)
++        if use_eval_cache:
++            for token_idx, (prev_id, tgt_id) in enumerate(zip(prev_ids, tgt_ids, strict=True)):
++                if prev_id == bos_token_id:
++                    reset_eval_cache()
++                elif 0 <= prev_id < args.vocab_size:
++                    add_cache_token(int(prev_id))
++                if eligible_cache_mass > 0:
++                    tgt_count = int(cache_counts[tgt_id])
++                    if tgt_count >= args.eval_cache_min_count:
++                        cache_logprob = math.log(tgt_count / eligible_cache_mass)
++                        model_logprob = -float(batch_nll[token_idx])
++                        batch_nll[token_idx] = -np.logaddexp(
++                            log_model_mix + model_logprob,
++                            log_cache_mix + cache_logprob,
++                        )
++        total_loss_sum += float(batch_nll.astype(np.float64).sum())
+         bytes_np = base_bytes_lut[tgt_ids].astype(np.int16, copy=True)
+         bytes_np += (
+             has_leading_space_lut[tgt_ids] & ~is_boundary_token_lut[prev_ids]
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index f4f6317e62f778100f6c35c9a6e72baf67f77741..5e18845f9a00a36ebf2072982ec6db41d057ab8e
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -15,6 +15,7 @@
+ import time
+ import uuid
+ import zlib
++from collections import deque
+ from collections.abc import Callable
+ from pathlib import Path
+ 
+@@ -83,6 +84,9 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_cache_size: int = int(os.environ.get("EVAL_CACHE_SIZE", 256))
++    eval_cache_lambda: float = float(os.environ.get("EVAL_CACHE_LAMBDA", 0.10))
++    eval_cache_min_count: int = int(os.environ.get("EVAL_CACHE_MIN_COUNT", 2))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -550,24 +554,26 @@
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
++        logits = self.forward_logits(input_ids).reshape(-1, self.tok_emb.weight.shape[0])
++        return nn.losses.cross_entropy(logits.astype(mx.float32), target_ids.reshape(-1), reduction="mean")
++
++    def forward_logits(self, input_ids: mx.array) -> mx.array:
+         x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
+-        y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+             logits = self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features, x.dtype))
+-            return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
++            return logits.reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+-        loss_sum = mx.array(0.0, dtype=mx.float32)
++        logits_chunks: list[mx.array] = []
+         n = int(x.shape[0])
+         for s in range(0, n, self.logit_chunk_tokens):
+             e = min(s + self.logit_chunk_tokens, n)
+             logits_proj = x[s:e] @ self.tok_emb.weight.astype(x.dtype).T
+-            logits = self.softcap(
+-                logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype)
++            logits_chunks.append(
++                self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype))
+             )
+-            loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+-        return loss_sum / float(n)
++        return mx.concatenate(logits_chunks, axis=0).reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+ # ==============================================================================
+ # OPTIMIZERS (MUON + ADAM SPLIT)
+@@ -936,11 +942,12 @@
+ 
+ def eval_val(
+     args: Hyperparameters,
+-    compiled_loss,
++    compiled_forward_logits,
+     val_tokens: np.ndarray,
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    bos_token_id: int,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -961,6 +968,42 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    use_eval_cache = args.eval_cache_size > 0 and args.eval_cache_lambda > 0.0
++    if not 0.0 <= args.eval_cache_lambda < 1.0:
++        raise ValueError(f"EVAL_CACHE_LAMBDA must be in [0, 1), got {args.eval_cache_lambda}")
++    if args.eval_cache_min_count <= 0:
++        raise ValueError(f"EVAL_CACHE_MIN_COUNT must be positive, got {args.eval_cache_min_count}")
++    cache_counts = np.zeros((args.vocab_size,), dtype=np.int32)
++    cache_tokens: deque[int] = deque()
++    eligible_cache_mass = 0
++    log_cache_mix = math.log(args.eval_cache_lambda) if use_eval_cache else float("-inf")
++    log_model_mix = math.log1p(-args.eval_cache_lambda) if use_eval_cache else 0.0
++
++    def reset_eval_cache() -> None:
++        nonlocal eligible_cache_mass
++        cache_counts.fill(0)
++        cache_tokens.clear()
++        eligible_cache_mass = 0
++
++    def add_cache_token(token_id: int) -> None:
++        nonlocal eligible_cache_mass
++        prev = int(cache_counts[token_id])
++        cache_counts[token_id] = prev + 1
++        cur = prev + 1
++        if cur == args.eval_cache_min_count:
++            eligible_cache_mass += cur
++        elif cur > args.eval_cache_min_count:
++            eligible_cache_mass += 1
++        cache_tokens.append(token_id)
++        if len(cache_tokens) > args.eval_cache_size:
++            old = cache_tokens.popleft()
++            old_prev = int(cache_counts[old])
++            if old_prev == args.eval_cache_min_count:
++                eligible_cache_mass -= old_prev
++            elif old_prev > args.eval_cache_min_count:
++                eligible_cache_mass -= 1
++            cache_counts[old] = old_prev - 1
++
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -974,11 +1017,31 @@
+         x = mx.array(x_np, dtype=mx.int32)
+         y = mx.array(y_np, dtype=mx.int32)
+         chunk_token_count = float(y.size)
+-        batch_loss = compiled_loss(x, y).astype(mx.float32)
+-        mx.eval(batch_loss)
+-        total_loss_sum += float(batch_loss.item()) * chunk_token_count
+         prev_ids = x_np.reshape(-1)
+         tgt_ids = y_np.reshape(-1)
++        logits = compiled_forward_logits(x).astype(mx.float32)
++        mx.eval(logits)
++        logits_np = np.array(logits, dtype=np.float32, copy=False).reshape(-1, args.vocab_size)
++        target_logits = logits_np[np.arange(logits_np.shape[0]), tgt_ids]
++        max_logits = logits_np.max(axis=1)
++        log_denom = max_logits + np.log(np.exp(logits_np - max_logits[:, None]).sum(axis=1))
++        batch_nll = -(target_logits - log_denom)
++        if use_eval_cache:
++            for token_idx, (prev_id, tgt_id) in enumerate(zip(prev_ids, tgt_ids, strict=True)):
++                if prev_id == bos_token_id:
++                    reset_eval_cache()
++                elif 0 <= prev_id < args.vocab_size:
++                    add_cache_token(int(prev_id))
++                if eligible_cache_mass > 0:
++                    tgt_count = int(cache_counts[tgt_id])
++                    if tgt_count >= args.eval_cache_min_count:
++                        cache_logprob = math.log(tgt_count / eligible_cache_mass)
++                        model_logprob = -float(batch_nll[token_idx])
++                        batch_nll[token_idx] = -np.logaddexp(
++                            log_model_mix + model_logprob,
++                            log_cache_mix + cache_logprob,
++                        )
++        total_loss_sum += float(batch_nll.astype(np.float64).sum())
+         bytes_np = base_bytes_lut[tgt_ids].astype(np.int16, copy=True)
+         bytes_np += (
+             has_leading_space_lut[tgt_ids] & ~is_boundary_token_lut[prev_ids]
+
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -1157,2 +1157,3 @@
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_forward_logits = mx.compile(lambda x: model.forward_logits(x), inputs=model.state, outputs=model.state)
+     compiled_loss_and_grad = mx.compile(
+@@ -1202,2 +1203,6 @@
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_cache:size:{args.eval_cache_size} lambda:{args.eval_cache_lambda} "
++        f"min_count:{args.eval_cache_min_count}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+@@ -1259,3 +1264,3 @@
+                 args,
+-                compiled_loss,
++                compiled_forward_logits,
+                 val_tokens,
+@@ -1264,2 +1269,3 @@
+                 is_boundary_token_lut,
++                int(sp.bos_id()),
+                 log_fn=log,
+@@ -1340,3 +1346,3 @@
+         args,
+-        compiled_loss,
++        compiled_forward_logits,
+         val_tokens,
+@@ -1345,2 +1351,3 @@
+         is_boundary_token_lut,
++        int(sp.bos_id()),
+         log_fn=log,
+apply_patch(auto_approved=true) exited 0 in 89ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index f4f6317e62f778100f6c35c9a6e72baf67f77741..2e7b1478d693c564c628cee3b150e0f19b87225e
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -15,6 +15,7 @@
+ import time
+ import uuid
+ import zlib
++from collections import deque
+ from collections.abc import Callable
+ from pathlib import Path
+ 
+@@ -83,6 +84,9 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_cache_size: int = int(os.environ.get("EVAL_CACHE_SIZE", 256))
++    eval_cache_lambda: float = float(os.environ.get("EVAL_CACHE_LAMBDA", 0.10))
++    eval_cache_min_count: int = int(os.environ.get("EVAL_CACHE_MIN_COUNT", 2))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -550,24 +554,26 @@
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
++        logits = self.forward_logits(input_ids).reshape(-1, self.tok_emb.weight.shape[0])
++        return nn.losses.cross_entropy(logits.astype(mx.float32), target_ids.reshape(-1), reduction="mean")
++
++    def forward_logits(self, input_ids: mx.array) -> mx.array:
+         x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
+-        y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+             logits = self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features, x.dtype))
+-            return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
++            return logits.reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+-        loss_sum = mx.array(0.0, dtype=mx.float32)
++        logits_chunks: list[mx.array] = []
+         n = int(x.shape[0])
+         for s in range(0, n, self.logit_chunk_tokens):
+             e = min(s + self.logit_chunk_tokens, n)
+             logits_proj = x[s:e] @ self.tok_emb.weight.astype(x.dtype).T
+-            logits = self.softcap(
+-                logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype)
++            logits_chunks.append(
++                self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype))
+             )
+-            loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+-        return loss_sum / float(n)
++        return mx.concatenate(logits_chunks, axis=0).reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+ # ==============================================================================
+ # OPTIMIZERS (MUON + ADAM SPLIT)
+@@ -936,11 +942,12 @@
+ 
+ def eval_val(
+     args: Hyperparameters,
+-    compiled_loss,
++    compiled_forward_logits,
+     val_tokens: np.ndarray,
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    bos_token_id: int,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -961,6 +968,42 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    use_eval_cache = args.eval_cache_size > 0 and args.eval_cache_lambda > 0.0
++    if not 0.0 <= args.eval_cache_lambda < 1.0:
++        raise ValueError(f"EVAL_CACHE_LAMBDA must be in [0, 1), got {args.eval_cache_lambda}")
++    if args.eval_cache_min_count <= 0:
++        raise ValueError(f"EVAL_CACHE_MIN_COUNT must be positive, got {args.eval_cache_min_count}")
++    cache_counts = np.zeros((args.vocab_size,), dtype=np.int32)
++    cache_tokens: deque[int] = deque()
++    eligible_cache_mass = 0
++    log_cache_mix = math.log(args.eval_cache_lambda) if use_eval_cache else float("-inf")
++    log_model_mix = math.log1p(-args.eval_cache_lambda) if use_eval_cache else 0.0
++
++    def reset_eval_cache() -> None:
++        nonlocal eligible_cache_mass
++        cache_counts.fill(0)
++        cache_tokens.clear()
++        eligible_cache_mass = 0
++
++    def add_cache_token(token_id: int) -> None:
++        nonlocal eligible_cache_mass
++        prev = int(cache_counts[token_id])
++        cache_counts[token_id] = prev + 1
++        cur = prev + 1
++        if cur == args.eval_cache_min_count:
++            eligible_cache_mass += cur
++        elif cur > args.eval_cache_min_count:
++            eligible_cache_mass += 1
++        cache_tokens.append(token_id)
++        if len(cache_tokens) > args.eval_cache_size:
++            old = cache_tokens.popleft()
++            old_prev = int(cache_counts[old])
++            if old_prev == args.eval_cache_min_count:
++                eligible_cache_mass -= old_prev
++            elif old_prev > args.eval_cache_min_count:
++                eligible_cache_mass -= 1
++            cache_counts[old] = old_prev - 1
++
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -974,11 +1017,31 @@
+         x = mx.array(x_np, dtype=mx.int32)
+         y = mx.array(y_np, dtype=mx.int32)
+         chunk_token_count = float(y.size)
+-        batch_loss = compiled_loss(x, y).astype(mx.float32)
+-        mx.eval(batch_loss)
+-        total_loss_sum += float(batch_loss.item()) * chunk_token_count
+         prev_ids = x_np.reshape(-1)
+         tgt_ids = y_np.reshape(-1)
++        logits = compiled_forward_logits(x).astype(mx.float32)
++        mx.eval(logits)
++        logits_np = np.array(logits, dtype=np.float32, copy=False).reshape(-1, args.vocab_size)
++        target_logits = logits_np[np.arange(logits_np.shape[0]), tgt_ids]
++        max_logits = logits_np.max(axis=1)
++        log_denom = max_logits + np.log(np.exp(logits_np - max_logits[:, None]).sum(axis=1))
++        batch_nll = -(target_logits - log_denom)
++        if use_eval_cache:
++            for token_idx, (prev_id, tgt_id) in enumerate(zip(prev_ids, tgt_ids, strict=True)):
++                if prev_id == bos_token_id:
++                    reset_eval_cache()
++                elif 0 <= prev_id < args.vocab_size:
++                    add_cache_token(int(prev_id))
++                if eligible_cache_mass > 0:
++                    tgt_count = int(cache_counts[tgt_id])
++                    if tgt_count >= args.eval_cache_min_count:
++                        cache_logprob = math.log(tgt_count / eligible_cache_mass)
++                        model_logprob = -float(batch_nll[token_idx])
++                        batch_nll[token_idx] = -np.logaddexp(
++                            log_model_mix + model_logprob,
++                            log_cache_mix + cache_logprob,
++                        )
++        total_loss_sum += float(batch_nll.astype(np.float64).sum())
+         bytes_np = base_bytes_lut[tgt_ids].astype(np.int16, copy=True)
+         bytes_np += (
+             has_leading_space_lut[tgt_ids] & ~is_boundary_token_lut[prev_ids]
+@@ -1092,6 +1155,7 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_forward_logits = mx.compile(lambda x: model.forward_logits(x), inputs=model.state, outputs=model.state)
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1137,6 +1201,10 @@
+         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_cache:size:{args.eval_cache_size} lambda:{args.eval_cache_lambda} "
++        f"min_count:{args.eval_cache_min_count}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+     log(
+         f"dtypes tok_emb:{model.tok_emb.weight.dtype} "
+@@ -1194,11 +1262,12 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_forward_logits,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                int(sp.bos_id()),
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1275,11 +1344,12 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_forward_logits,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        int(sp.bos_id()),
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index f4f6317e62f778100f6c35c9a6e72baf67f77741..2e7b1478d693c564c628cee3b150e0f19b87225e
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -15,6 +15,7 @@
+ import time
+ import uuid
+ import zlib
++from collections import deque
+ from collections.abc import Callable
+ from pathlib import Path
+ 
+@@ -83,6 +84,9 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_cache_size: int = int(os.environ.get("EVAL_CACHE_SIZE", 256))
++    eval_cache_lambda: float = float(os.environ.get("EVAL_CACHE_LAMBDA", 0.10))
++    eval_cache_min_count: int = int(os.environ.get("EVAL_CACHE_MIN_COUNT", 2))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -550,24 +554,26 @@
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
++        logits = self.forward_logits(input_ids).reshape(-1, self.tok_emb.weight.shape[0])
++        return nn.losses.cross_entropy(logits.astype(mx.float32), target_ids.reshape(-1), reduction="mean")
++
++    def forward_logits(self, input_ids: mx.array) -> mx.array:
+         x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
+-        y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+             logits = self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features, x.dtype))
+-            return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
++            return logits.reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+-        loss_sum = mx.array(0.0, dtype=mx.float32)
++        logits_chunks: list[mx.array] = []
+         n = int(x.shape[0])
+         for s in range(0, n, self.logit_chunk_tokens):
+             e = min(s + self.logit_chunk_tokens, n)
+             logits_proj = x[s:e] @ self.tok_emb.weight.astype(x.dtype).T
+-            logits = self.softcap(
+-                logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype)
++            logits_chunks.append(
++                self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype))
+             )
+-            loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+-        return loss_sum / float(n)
++        return mx.concatenate(logits_chunks, axis=0).reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+ # ==============================================================================
+ # OPTIMIZERS (MUON + ADAM SPLIT)
+@@ -936,11 +942,12 @@
+ 
+ def eval_val(
+     args: Hyperparameters,
+-    compiled_loss,
++    compiled_forward_logits,
+     val_tokens: np.ndarray,
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    bos_token_id: int,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -961,6 +968,42 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    use_eval_cache = args.eval_cache_size > 0 and args.eval_cache_lambda > 0.0
++    if not 0.0 <= args.eval_cache_lambda < 1.0:
++        raise ValueError(f"EVAL_CACHE_LAMBDA must be in [0, 1), got {args.eval_cache_lambda}")
++    if args.eval_cache_min_count <= 0:
++        raise ValueError(f"EVAL_CACHE_MIN_COUNT must be positive, got {args.eval_cache_min_count}")
++    cache_counts = np.zeros((args.vocab_size,), dtype=np.int32)
++    cache_tokens: deque[int] = deque()
++    eligible_cache_mass = 0
++    log_cache_mix = math.log(args.eval_cache_lambda) if use_eval_cache else float("-inf")
++    log_model_mix = math.log1p(-args.eval_cache_lambda) if use_eval_cache else 0.0
++
++    def reset_eval_cache() -> None:
++        nonlocal eligible_cache_mass
++        cache_counts.fill(0)
++        cache_tokens.clear()
++        eligible_cache_mass = 0
++
++    def add_cache_token(token_id: int) -> None:
++        nonlocal eligible_cache_mass
++        prev = int(cache_counts[token_id])
++        cache_counts[token_id] = prev + 1
++        cur = prev + 1
++        if cur == args.eval_cache_min_count:
++            eligible_cache_mass += cur
++        elif cur > args.eval_cache_min_count:
++            eligible_cache_mass += 1
++        cache_tokens.append(token_id)
++        if len(cache_tokens) > args.eval_cache_size:
++            old = cache_tokens.popleft()
++            old_prev = int(cache_counts[old])
++            if old_prev == args.eval_cache_min_count:
++                eligible_cache_mass -= old_prev
++            elif old_prev > args.eval_cache_min_count:
++                eligible_cache_mass -= 1
++            cache_counts[old] = old_prev - 1
++
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -974,11 +1017,31 @@
+         x = mx.array(x_np, dtype=mx.int32)
+         y = mx.array(y_np, dtype=mx.int32)
+         chunk_token_count = float(y.size)
+-        batch_loss = compiled_loss(x, y).astype(mx.float32)
+-        mx.eval(batch_loss)
+-        total_loss_sum += float(batch_loss.item()) * chunk_token_count
+         prev_ids = x_np.reshape(-1)
+         tgt_ids = y_np.reshape(-1)
++        logits = compiled_forward_logits(x).astype(mx.float32)
++        mx.eval(logits)
++        logits_np = np.array(logits, dtype=np.float32, copy=False).reshape(-1, args.vocab_size)
++        target_logits = logits_np[np.arange(logits_np.shape[0]), tgt_ids]
++        max_logits = logits_np.max(axis=1)
++        log_denom = max_logits + np.log(np.exp(logits_np - max_logits[:, None]).sum(axis=1))
++        batch_nll = -(target_logits - log_denom)
++        if use_eval_cache:
++            for token_idx, (prev_id, tgt_id) in enumerate(zip(prev_ids, tgt_ids, strict=True)):
++                if prev_id == bos_token_id:
++                    reset_eval_cache()
++                elif 0 <= prev_id < args.vocab_size:
++                    add_cache_token(int(prev_id))
++                if eligible_cache_mass > 0:
++                    tgt_count = int(cache_counts[tgt_id])
++                    if tgt_count >= args.eval_cache_min_count:
++                        cache_logprob = math.log(tgt_count / eligible_cache_mass)
++                        model_logprob = -float(batch_nll[token_idx])
++                        batch_nll[token_idx] = -np.logaddexp(
++                            log_model_mix + model_logprob,
++                            log_cache_mix + cache_logprob,
++                        )
++        total_loss_sum += float(batch_nll.astype(np.float64).sum())
+         bytes_np = base_bytes_lut[tgt_ids].astype(np.int16, copy=True)
+         bytes_np += (
+             has_leading_space_lut[tgt_ids] & ~is_boundary_token_lut[prev_ids]
+@@ -1092,6 +1155,7 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_forward_logits = mx.compile(lambda x: model.forward_logits(x), inputs=model.state, outputs=model.state)
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1137,6 +1201,10 @@
+         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_cache:size:{args.eval_cache_size} lambda:{args.eval_cache_lambda} "
++        f"min_count:{args.eval_cache_min_count}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+     log(
+         f"dtypes tok_emb:{model.tok_emb.weight.dtype} "
+@@ -1194,11 +1262,12 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_forward_logits,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                int(sp.bos_id()),
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1275,11 +1344,12 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_forward_logits,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        int(sp.bos_id()),
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+exec
+/bin/zsh -lc "sed -n '1,140p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections import deque
+from collections.abc import Callable
+from pathlib import Path
+exec
+/bin/zsh -lc "sed -n '500,1045p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        x = x + prev_token_features[:, :, 2:3] * self.prev_token_boundary_scale.astype(x.dtype)[None, None, :]
+        x0 = x
+        skips: list[mx.array] = []
+
+        for i in range(self.num_encoder_layers):
+            x = self.blocks[i](x, x0)
+            skips.append(x)
+        for i in range(self.num_decoder_layers):
+            # Odd layer counts have one more decoder block than encoder block. The baseline only
+            # applies a skip connection when one exists, then runs the remaining decoder block(s)
+            # without an added skip.
+            if skips:
+                skip = skips.pop()
+                skip_gate_logits = mx.sum(
+                    rms_norm(x) * self.skip_gate[i].astype(x.dtype)[None, None, :],
+                    axis=-1,
+                    keepdims=True,
+                )
+                skip_gate_logits = skip_gate_logits + mx.sum(
+                    rms_norm(skip) * self.skip_gate_skip[i].astype(x.dtype)[None, None, :],
+exec
+/bin/zsh -lc 'python3 -m py_compile train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 23ms:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index f4f6317e62f778100f6c35c9a6e72baf67f77741..2e7b1478d693c564c628cee3b150e0f19b87225e
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -15,6 +15,7 @@
+ import time
+ import uuid
+ import zlib
++from collections import deque
+ from collections.abc import Callable
+ from pathlib import Path
+ 
+@@ -83,6 +84,9 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_cache_size: int = int(os.environ.get("EVAL_CACHE_SIZE", 256))
++    eval_cache_lambda: float = float(os.environ.get("EVAL_CACHE_LAMBDA", 0.10))
++    eval_cache_min_count: int = int(os.environ.get("EVAL_CACHE_MIN_COUNT", 2))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -550,24 +554,26 @@
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
++        logits = self.forward_logits(input_ids).reshape(-1, self.tok_emb.weight.shape[0])
++        return nn.losses.cross_entropy(logits.astype(mx.float32), target_ids.reshape(-1), reduction="mean")
++
++    def forward_logits(self, input_ids: mx.array) -> mx.array:
+         x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
+-        y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+             logits = self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features, x.dtype))
+-            return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
++            return logits.reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+-        loss_sum = mx.array(0.0, dtype=mx.float32)
++        logits_chunks: list[mx.array] = []
+         n = int(x.shape[0])
+         for s in range(0, n, self.logit_chunk_tokens):
+             e = min(s + self.logit_chunk_tokens, n)
+             logits_proj = x[s:e] @ self.tok_emb.weight.astype(x.dtype).T
+-            logits = self.softcap(
+-                logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype)
++            logits_chunks.append(
++                self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype))
+             )
+-            loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+-        return loss_sum / float(n)
++        return mx.concatenate(logits_chunks, axis=0).reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+ # ==============================================================================
+ # OPTIMIZERS (MUON + ADAM SPLIT)
+@@ -936,11 +942,12 @@
+ 
+ def eval_val(
+     args: Hyperparameters,
+-    compiled_loss,
++    compiled_forward_logits,
+     val_tokens: np.ndarray,
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    bos_token_id: int,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -961,6 +968,42 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    use_eval_cache = args.eval_cache_size > 0 and args.eval_cache_lambda > 0.0
++    if not 0.0 <= args.eval_cache_lambda < 1.0:
++        raise ValueError(f"EVAL_CACHE_LAMBDA must be in [0, 1), got {args.eval_cache_lambda}")
++    if args.eval_cache_min_count <= 0:
++        raise ValueError(f"EVAL_CACHE_MIN_COUNT must be positive, got {args.eval_cache_min_count}")
++    cache_counts = np.zeros((args.vocab_size,), dtype=np.int32)
++    cache_tokens: deque[int] = deque()
++    eligible_cache_mass = 0
++    log_cache_mix = math.log(args.eval_cache_lambda) if use_eval_cache else float("-inf")
++    log_model_mix = math.log1p(-args.eval_cache_lambda) if use_eval_cache else 0.0
++
++    def reset_eval_cache() -> None:
++        nonlocal eligible_cache_mass
++        cache_counts.fill(0)
++        cache_tokens.clear()
++        eligible_cache_mass = 0
++
++    def add_cache_token(token_id: int) -> None:
++        nonlocal eligible_cache_mass
++        prev = int(cache_counts[token_id])
++        cache_counts[token_id] = prev + 1
++        cur = prev + 1
++        if cur == args.eval_cache_min_count:
++            eligible_cache_mass += cur
++        elif cur > args.eval_cache_min_count:
++            eligible_cache_mass += 1
++        cache_tokens.append(token_id)
++        if len(cache_tokens) > args.eval_cache_size:
++            old = cache_tokens.popleft()
++            old_prev = int(cache_counts[old])
++            if old_prev == args.eval_cache_min_count:
++                eligible_cache_mass -= old_prev
++            elif old_prev > args.eval_cache_min_count:
++                eligible_cache_mass -= 1
++            cache_counts[old] = old_prev - 1
++
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -974,11 +1017,31 @@
+         x = mx.array(x_np, dtype=mx.int32)
+         y = mx.array(y_np, dtype=mx.int32)
+         chunk_token_count = float(y.size)
+-        batch_loss = compiled_loss(x, y).astype(mx.float32)
+-        mx.eval(batch_loss)
+-        total_loss_sum += float(batch_loss.item()) * chunk_token_count
+         prev_ids = x_np.reshape(-1)
+         tgt_ids = y_np.reshape(-1)
++        logits = compiled_forward_logits(x).astype(mx.float32)
++        mx.eval(logits)
++        logits_np = np.array(logits, dtype=np.float32, copy=False).reshape(-1, args.vocab_size)
++        target_logits = logits_np[np.arange(logits_np.shape[0]), tgt_ids]
++        max_logits = logits_np.max(axis=1)
++        log_denom = max_logits + np.log(np.exp(logits_np - max_logits[:, None]).sum(axis=1))
++        batch_nll = -(target_logits - log_denom)
++        if use_eval_cache:
++            for token_idx, (prev_id, tgt_id) in enumerate(zip(prev_ids, tgt_ids, strict=True)):
++                if prev_id == bos_token_id:
++                    reset_eval_cache()
++                elif 0 <= prev_id < args.vocab_size:
++                    add_cache_token(int(prev_id))
++                if eligible_cache_mass > 0:
++                    tgt_count = int(cache_counts[tgt_id])
++                    if tgt_count >= args.eval_cache_min_count:
++                        cache_logprob = math.log(tgt_count / eligible_cache_mass)
++                        model_logprob = -float(batch_nll[token_idx])
++                        batch_nll[token_idx] = -np.logaddexp(
++                            log_model_mix + model_logprob,
++                            log_cache_mix + cache_logprob,
++                        )
++        total_loss_sum += float(batch_nll.astype(np.float64).sum())
+         bytes_np = base_bytes_lut[tgt_ids].astype(np.int16, copy=True)
+         bytes_np += (
+             has_leading_space_lut[tgt_ids] & ~is_boundary_token_lut[prev_ids]
+@@ -1092,6 +1155,7 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_forward_logits = mx.compile(lambda x: model.forward_logits(x), inputs=model.state, outputs=model.state)
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1137,6 +1201,10 @@
+         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_cache:size:{args.eval_cache_size} lambda:{args.eval_cache_lambda} "
++        f"min_count:{args.eval_cache_min_count}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+     log(
+         f"dtypes tok_emb:{model.tok_emb.weight.dtype} "
+@@ -1194,11 +1262,12 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_forward_logits,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                int(sp.bos_id()),
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1275,11 +1344,12 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_forward_logits,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        int(sp.bos_id()),
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+exec
+/bin/zsh -lc "sed -n '1105,1305p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+    if not args.tokenizer_path.endswith(".model"):
+        raise ValueError(f"TOKENIZER_PATH must point to a SentencePiece .model file: {args.tokenizer_path}")
+    sp = spm.SentencePieceProcessor(model_file=args.tokenizer_path)
+    if int(sp.vocab_size()) != args.vocab_size:
+        raise ValueError(
+            f"VOCAB_SIZE={args.vocab_size} does not match tokenizer vocab_size={int(sp.vocab_size())}"
+        )
+    dataset_name, actual_train_files, expected_train_files = validate_dataset_tokenizer_pair(
+        args.data_path,
+        args.tokenizer_path,
+    )
+    val_tokens = load_validation_tokens(args.val_files, args.train_seq_len)
+
+    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut = build_sentencepiece_luts(
+        sp, args.vocab_size
+    )
+
+    # ==============================================================================
+    # TRAINING SETUP
+    # ==============================================================================
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index f4f6317e62f778100f6c35c9a6e72baf67f77741..2e7b1478d693c564c628cee3b150e0f19b87225e
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -15,6 +15,7 @@
+ import time
+ import uuid
+ import zlib
++from collections import deque
+ from collections.abc import Callable
+ from pathlib import Path
+ 
+@@ -83,6 +84,9 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_cache_size: int = int(os.environ.get("EVAL_CACHE_SIZE", 256))
++    eval_cache_lambda: float = float(os.environ.get("EVAL_CACHE_LAMBDA", 0.10))
++    eval_cache_min_count: int = int(os.environ.get("EVAL_CACHE_MIN_COUNT", 2))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -550,24 +554,26 @@
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
++        logits = self.forward_logits(input_ids).reshape(-1, self.tok_emb.weight.shape[0])
++        return nn.losses.cross_entropy(logits.astype(mx.float32), target_ids.reshape(-1), reduction="mean")
++
++    def forward_logits(self, input_ids: mx.array) -> mx.array:
+         x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
+-        y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+             logits = self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features, x.dtype))
+-            return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
++            return logits.reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+-        loss_sum = mx.array(0.0, dtype=mx.float32)
++        logits_chunks: list[mx.array] = []
+         n = int(x.shape[0])
+         for s in range(0, n, self.logit_chunk_tokens):
+             e = min(s + self.logit_chunk_tokens, n)
+             logits_proj = x[s:e] @ self.tok_emb.weight.astype(x.dtype).T
+-            logits = self.softcap(
+-                logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype)
++            logits_chunks.append(
++                self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype))
+             )
+-            loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+-        return loss_sum / float(n)
++        return mx.concatenate(logits_chunks, axis=0).reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+ # ==============================================================================
+ # OPTIMIZERS (MUON + ADAM SPLIT)
+@@ -936,11 +942,12 @@
+ 
+ def eval_val(
+     args: Hyperparameters,
+-    compiled_loss,
++    compiled_forward_logits,
+     val_tokens: np.ndarray,
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    bos_token_id: int,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -961,6 +968,42 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    use_eval_cache = args.eval_cache_size > 0 and args.eval_cache_lambda > 0.0
++    if not 0.0 <= args.eval_cache_lambda < 1.0:
++        raise ValueError(f"EVAL_CACHE_LAMBDA must be in [0, 1), got {args.eval_cache_lambda}")
++    if args.eval_cache_min_count <= 0:
++        raise ValueError(f"EVAL_CACHE_MIN_COUNT must be positive, got {args.eval_cache_min_count}")
++    cache_counts = np.zeros((args.vocab_size,), dtype=np.int32)
++    cache_tokens: deque[int] = deque()
++    eligible_cache_mass = 0
++    log_cache_mix = math.log(args.eval_cache_lambda) if use_eval_cache else float("-inf")
++    log_model_mix = math.log1p(-args.eval_cache_lambda) if use_eval_cache else 0.0
++
++    def reset_eval_cache() -> None:
++        nonlocal eligible_cache_mass
++        cache_counts.fill(0)
++        cache_tokens.clear()
++        eligible_cache_mass = 0
++
++    def add_cache_token(token_id: int) -> None:
++        nonlocal eligible_cache_mass
++        prev = int(cache_counts[token_id])
++        cache_counts[token_id] = prev + 1
++        cur = prev + 1
++        if cur == args.eval_cache_min_count:
++            eligible_cache_mass += cur
++        elif cur > args.eval_cache_min_count:
++            eligible_cache_mass += 1
++        cache_tokens.append(token_id)
++        if len(cache_tokens) > args.eval_cache_size:
++            old = cache_tokens.popleft()
++            old_prev = int(cache_counts[old])
++            if old_prev == args.eval_cache_min_count:
++                eligible_cache_mass -= old_prev
++            elif old_prev > args.eval_cache_min_count:
++                eligible_cache_mass -= 1
++            cache_counts[old] = old_prev - 1
++
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -974,11 +1017,31 @@
+         x = mx.array(x_np, dtype=mx.int32)
+         y = mx.array(y_np, dtype=mx.int32)
+         chunk_token_count = float(y.size)
+-        batch_loss = compiled_loss(x, y).astype(mx.float32)
+-        mx.eval(batch_loss)
+-        total_loss_sum += float(batch_loss.item()) * chunk_token_count
+         prev_ids = x_np.reshape(-1)
+         tgt_ids = y_np.reshape(-1)
++        logits = compiled_forward_logits(x).astype(mx.float32)
++        mx.eval(logits)
++        logits_np = np.array(logits, dtype=np.float32, copy=False).reshape(-1, args.vocab_size)
++        target_logits = logits_np[np.arange(logits_np.shape[0]), tgt_ids]
++        max_logits = logits_np.max(axis=1)
++        log_denom = max_logits + np.log(np.exp(logits_np - max_logits[:, None]).sum(axis=1))
++        batch_nll = -(target_logits - log_denom)
++        if use_eval_cache:
++            for token_idx, (prev_id, tgt_id) in enumerate(zip(prev_ids, tgt_ids, strict=True)):
++                if prev_id == bos_token_id:
++                    reset_eval_cache()
++                elif 0 <= prev_id < args.vocab_size:
++                    add_cache_token(int(prev_id))
++                if eligible_cache_mass > 0:
++                    tgt_count = int(cache_counts[tgt_id])
++                    if tgt_count >= args.eval_cache_min_count:
++                        cache_logprob = math.log(tgt_count / eligible_cache_mass)
++                        model_logprob = -float(batch_nll[token_idx])
++                        batch_nll[token_idx] = -np.logaddexp(
++                            log_model_mix + model_logprob,
++                            log_cache_mix + cache_logprob,
++                        )
++        total_loss_sum += float(batch_nll.astype(np.float64).sum())
+         bytes_np = base_bytes_lut[tgt_ids].astype(np.int16, copy=True)
+         bytes_np += (
+             has_leading_space_lut[tgt_ids] & ~is_boundary_token_lut[prev_ids]
+@@ -1092,6 +1155,7 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_forward_logits = mx.compile(lambda x: model.forward_logits(x), inputs=model.state, outputs=model.state)
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1137,6 +1201,10 @@
+         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_cache:size:{args.eval_cache_size} lambda:{args.eval_cache_lambda} "
++        f"min_count:{args.eval_cache_min_count}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+     log(
+         f"dtypes tok_emb:{model.tok_emb.weight.dtype} "
+@@ -1194,11 +1262,12 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_forward_logits,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                int(sp.bos_id()),
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1275,11 +1344,12 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_forward_logits,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        int(sp.bos_id()),
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -1246,4 +1246,9 @@
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
+-        mx.eval(warm_val_loss)
++        warm_val_logits = compiled_forward_logits(x_val)
++        warm_val_loss = nn.losses.cross_entropy(
++            warm_val_logits.reshape(-1, args.vocab_size).astype(mx.float32),
++            y_val.reshape(-1),
++            reduction="mean",
++        )
++        mx.eval(warm_val_logits, warm_val_loss)
+         mx.synchronize()
+apply_patch(auto_approved=true) exited 0 in 100ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index f4f6317e62f778100f6c35c9a6e72baf67f77741..705c6bdba49388b7a77db84745f910dcd654e905
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -15,6 +15,7 @@
+ import time
+ import uuid
+ import zlib
++from collections import deque
+ from collections.abc import Callable
+ from pathlib import Path
+ 
+@@ -83,6 +84,9 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_cache_size: int = int(os.environ.get("EVAL_CACHE_SIZE", 256))
++    eval_cache_lambda: float = float(os.environ.get("EVAL_CACHE_LAMBDA", 0.10))
++    eval_cache_min_count: int = int(os.environ.get("EVAL_CACHE_MIN_COUNT", 2))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -550,24 +554,26 @@
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
++        logits = self.forward_logits(input_ids).reshape(-1, self.tok_emb.weight.shape[0])
++        return nn.losses.cross_entropy(logits.astype(mx.float32), target_ids.reshape(-1), reduction="mean")
++
++    def forward_logits(self, input_ids: mx.array) -> mx.array:
+         x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
+-        y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+             logits = self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features, x.dtype))
+-            return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
++            return logits.reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+-        loss_sum = mx.array(0.0, dtype=mx.float32)
++        logits_chunks: list[mx.array] = []
+         n = int(x.shape[0])
+         for s in range(0, n, self.logit_chunk_tokens):
+             e = min(s + self.logit_chunk_tokens, n)
+             logits_proj = x[s:e] @ self.tok_emb.weight.astype(x.dtype).T
+-            logits = self.softcap(
+-                logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype)
++            logits_chunks.append(
++                self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype))
+             )
+-            loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+-        return loss_sum / float(n)
++        return mx.concatenate(logits_chunks, axis=0).reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+ # ==============================================================================
+ # OPTIMIZERS (MUON + ADAM SPLIT)
+@@ -936,11 +942,12 @@
+ 
+ def eval_val(
+     args: Hyperparameters,
+-    compiled_loss,
++    compiled_forward_logits,
+     val_tokens: np.ndarray,
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    bos_token_id: int,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -961,6 +968,42 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    use_eval_cache = args.eval_cache_size > 0 and args.eval_cache_lambda > 0.0
++    if not 0.0 <= args.eval_cache_lambda < 1.0:
++        raise ValueError(f"EVAL_CACHE_LAMBDA must be in [0, 1), got {args.eval_cache_lambda}")
++    if args.eval_cache_min_count <= 0:
++        raise ValueError(f"EVAL_CACHE_MIN_COUNT must be positive, got {args.eval_cache_min_count}")
++    cache_counts = np.zeros((args.vocab_size,), dtype=np.int32)
++    cache_tokens: deque[int] = deque()
++    eligible_cache_mass = 0
++    log_cache_mix = math.log(args.eval_cache_lambda) if use_eval_cache else float("-inf")
++    log_model_mix = math.log1p(-args.eval_cache_lambda) if use_eval_cache else 0.0
++
++    def reset_eval_cache() -> None:
++        nonlocal eligible_cache_mass
++        cache_counts.fill(0)
++        cache_tokens.clear()
++        eligible_cache_mass = 0
++
++    def add_cache_token(token_id: int) -> None:
++        nonlocal eligible_cache_mass
++        prev = int(cache_counts[token_id])
++        cache_counts[token_id] = prev + 1
++        cur = prev + 1
++        if cur == args.eval_cache_min_count:
++            eligible_cache_mass += cur
++        elif cur > args.eval_cache_min_count:
++            eligible_cache_mass += 1
++        cache_tokens.append(token_id)
++        if len(cache_tokens) > args.eval_cache_size:
++            old = cache_tokens.popleft()
++            old_prev = int(cache_counts[old])
++            if old_prev == args.eval_cache_min_count:
++                eligible_cache_mass -= old_prev
++            elif old_prev > args.eval_cache_min_count:
++                eligible_cache_mass -= 1
++            cache_counts[old] = old_prev - 1
++
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -974,11 +1017,31 @@
+         x = mx.array(x_np, dtype=mx.int32)
+         y = mx.array(y_np, dtype=mx.int32)
+         chunk_token_count = float(y.size)
+-        batch_loss = compiled_loss(x, y).astype(mx.float32)
+-        mx.eval(batch_loss)
+-        total_loss_sum += float(batch_loss.item()) * chunk_token_count
+         prev_ids = x_np.reshape(-1)
+         tgt_ids = y_np.reshape(-1)
++        logits = compiled_forward_logits(x).astype(mx.float32)
++        mx.eval(logits)
++        logits_np = np.array(logits, dtype=np.float32, copy=False).reshape(-1, args.vocab_size)
++        target_logits = logits_np[np.arange(logits_np.shape[0]), tgt_ids]
++        max_logits = logits_np.max(axis=1)
++        log_denom = max_logits + np.log(np.exp(logits_np - max_logits[:, None]).sum(axis=1))
++        batch_nll = -(target_logits - log_denom)
++        if use_eval_cache:
++            for token_idx, (prev_id, tgt_id) in enumerate(zip(prev_ids, tgt_ids, strict=True)):
++                if prev_id == bos_token_id:
++                    reset_eval_cache()
++                elif 0 <= prev_id < args.vocab_size:
++                    add_cache_token(int(prev_id))
++                if eligible_cache_mass > 0:
++                    tgt_count = int(cache_counts[tgt_id])
++                    if tgt_count >= args.eval_cache_min_count:
++                        cache_logprob = math.log(tgt_count / eligible_cache_mass)
++                        model_logprob = -float(batch_nll[token_idx])
++                        batch_nll[token_idx] = -np.logaddexp(
++                            log_model_mix + model_logprob,
++                            log_cache_mix + cache_logprob,
++                        )
++        total_loss_sum += float(batch_nll.astype(np.float64).sum())
+         bytes_np = base_bytes_lut[tgt_ids].astype(np.int16, copy=True)
+         bytes_np += (
+             has_leading_space_lut[tgt_ids] & ~is_boundary_token_lut[prev_ids]
+@@ -1092,6 +1155,7 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_forward_logits = mx.compile(lambda x: model.forward_logits(x), inputs=model.state, outputs=model.state)
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1137,6 +1201,10 @@
+         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_cache:size:{args.eval_cache_size} lambda:{args.eval_cache_lambda} "
++        f"min_count:{args.eval_cache_min_count}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+     log(
+         f"dtypes tok_emb:{model.tok_emb.weight.dtype} "
+@@ -1176,8 +1244,13 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
+-        mx.eval(warm_val_loss)
++        warm_val_logits = compiled_forward_logits(x_val)
++        warm_val_loss = nn.losses.cross_entropy(
++            warm_val_logits.reshape(-1, args.vocab_size).astype(mx.float32),
++            y_val.reshape(-1),
++            reduction="mean",
++        )
++        mx.eval(warm_val_logits, warm_val_loss)
+         mx.synchronize()
+ 
+         train_loader = TokenLoader(args.train_files, log_fn=log, dataset_name=dataset_name)
+@@ -1194,11 +1267,12 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_forward_logits,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                int(sp.bos_id()),
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1275,11 +1349,12 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_forward_logits,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        int(sp.bos_id()),
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index f4f6317e62f778100f6c35c9a6e72baf67f77741..705c6bdba49388b7a77db84745f910dcd654e905
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -15,6 +15,7 @@
+ import time
+ import uuid
+ import zlib
++from collections import deque
+ from collections.abc import Callable
+ from pathlib import Path
+ 
+@@ -83,6 +84,9 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_cache_size: int = int(os.environ.get("EVAL_CACHE_SIZE", 256))
++    eval_cache_lambda: float = float(os.environ.get("EVAL_CACHE_LAMBDA", 0.10))
++    eval_cache_min_count: int = int(os.environ.get("EVAL_CACHE_MIN_COUNT", 2))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -550,24 +554,26 @@
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
++        logits = self.forward_logits(input_ids).reshape(-1, self.tok_emb.weight.shape[0])
++        return nn.losses.cross_entropy(logits.astype(mx.float32), target_ids.reshape(-1), reduction="mean")
++
++    def forward_logits(self, input_ids: mx.array) -> mx.array:
+         x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
+-        y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+             logits = self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features, x.dtype))
+-            return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
++            return logits.reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+-        loss_sum = mx.array(0.0, dtype=mx.float32)
++        logits_chunks: list[mx.array] = []
+         n = int(x.shape[0])
+         for s in range(0, n, self.logit_chunk_tokens):
+             e = min(s + self.logit_chunk_tokens, n)
+             logits_proj = x[s:e] @ self.tok_emb.weight.astype(x.dtype).T
+-            logits = self.softcap(
+-                logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype)
++            logits_chunks.append(
++                self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype))
+             )
+-            loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+-        return loss_sum / float(n)
++        return mx.concatenate(logits_chunks, axis=0).reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+ # ==============================================================================
+ # OPTIMIZERS (MUON + ADAM SPLIT)
+@@ -936,11 +942,12 @@
+ 
+ def eval_val(
+     args: Hyperparameters,
+-    compiled_loss,
++    compiled_forward_logits,
+     val_tokens: np.ndarray,
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    bos_token_id: int,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -961,6 +968,42 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    use_eval_cache = args.eval_cache_size > 0 and args.eval_cache_lambda > 0.0
++    if not 0.0 <= args.eval_cache_lambda < 1.0:
++        raise ValueError(f"EVAL_CACHE_LAMBDA must be in [0, 1), got {args.eval_cache_lambda}")
++    if args.eval_cache_min_count <= 0:
++        raise ValueError(f"EVAL_CACHE_MIN_COUNT must be positive, got {args.eval_cache_min_count}")
++    cache_counts = np.zeros((args.vocab_size,), dtype=np.int32)
++    cache_tokens: deque[int] = deque()
++    eligible_cache_mass = 0
++    log_cache_mix = math.log(args.eval_cache_lambda) if use_eval_cache else float("-inf")
++    log_model_mix = math.log1p(-args.eval_cache_lambda) if use_eval_cache else 0.0
++
++    def reset_eval_cache() -> None:
++        nonlocal eligible_cache_mass
++        cache_counts.fill(0)
++        cache_tokens.clear()
++        eligible_cache_mass = 0
++
++    def add_cache_token(token_id: int) -> None:
++        nonlocal eligible_cache_mass
++        prev = int(cache_counts[token_id])
++        cache_counts[token_id] = prev + 1
++        cur = prev + 1
++        if cur == args.eval_cache_min_count:
++            eligible_cache_mass += cur
++        elif cur > args.eval_cache_min_count:
++            eligible_cache_mass += 1
++        cache_tokens.append(token_id)
++        if len(cache_tokens) > args.eval_cache_size:
++            old = cache_tokens.popleft()
++            old_prev = int(cache_counts[old])
++            if old_prev == args.eval_cache_min_count:
++                eligible_cache_mass -= old_prev
++            elif old_prev > args.eval_cache_min_count:
++                eligible_cache_mass -= 1
++            cache_counts[old] = old_prev - 1
++
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -974,11 +1017,31 @@
+         x = mx.array(x_np, dtype=mx.int32)
+         y = mx.array(y_np, dtype=mx.int32)
+         chunk_token_count = float(y.size)
+-        batch_loss = compiled_loss(x, y).astype(mx.float32)
+-        mx.eval(batch_loss)
+-        total_loss_sum += float(batch_loss.item()) * chunk_token_count
+         prev_ids = x_np.reshape(-1)
+         tgt_ids = y_np.reshape(-1)
++        logits = compiled_forward_logits(x).astype(mx.float32)
++        mx.eval(logits)
++        logits_np = np.array(logits, dtype=np.float32, copy=False).reshape(-1, args.vocab_size)
++        target_logits = logits_np[np.arange(logits_np.shape[0]), tgt_ids]
++        max_logits = logits_np.max(axis=1)
++        log_denom = max_logits + np.log(np.exp(logits_np - max_logits[:, None]).sum(axis=1))
++        batch_nll = -(target_logits - log_denom)
++        if use_eval_cache:
++            for token_idx, (prev_id, tgt_id) in enumerate(zip(prev_ids, tgt_ids, strict=True)):
++                if prev_id == bos_token_id:
++                    reset_eval_cache()
++                elif 0 <= prev_id < args.vocab_size:
++                    add_cache_token(int(prev_id))
++                if eligible_cache_mass > 0:
++                    tgt_count = int(cache_counts[tgt_id])
++                    if tgt_count >= args.eval_cache_min_count:
++                        cache_logprob = math.log(tgt_count / eligible_cache_mass)
++                        model_logprob = -float(batch_nll[token_idx])
++                        batch_nll[token_idx] = -np.logaddexp(
++                            log_model_mix + model_logprob,
++                            log_cache_mix + cache_logprob,
++                        )
++        total_loss_sum += float(batch_nll.astype(np.float64).sum())
+         bytes_np = base_bytes_lut[tgt_ids].astype(np.int16, copy=True)
+         bytes_np += (
+             has_leading_space_lut[tgt_ids] & ~is_boundary_token_lut[prev_ids]
+@@ -1092,6 +1155,7 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_forward_logits = mx.compile(lambda x: model.forward_logits(x), inputs=model.state, outputs=model.state)
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1137,6 +1201,10 @@
+         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_cache:size:{args.eval_cache_size} lambda:{args.eval_cache_lambda} "
++        f"min_count:{args.eval_cache_min_count}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+     log(
+         f"dtypes tok_emb:{model.tok_emb.weight.dtype} "
+@@ -1176,8 +1244,13 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
+-        mx.eval(warm_val_loss)
++        warm_val_logits = compiled_forward_logits(x_val)
++        warm_val_loss = nn.losses.cross_entropy(
++            warm_val_logits.reshape(-1, args.vocab_size).astype(mx.float32),
++            y_val.reshape(-1),
++            reduction="mean",
++        )
++        mx.eval(warm_val_logits, warm_val_loss)
+         mx.synchronize()
+ 
+         train_loader = TokenLoader(args.train_files, log_fn=log, dataset_name=dataset_name)
+@@ -1194,11 +1267,12 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_forward_logits,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                int(sp.bos_id()),
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1275,11 +1349,12 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_forward_logits,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        int(sp.bos_id()),
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+exec
+/bin/zsh -lc 'python3 -m py_compile train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 9ms:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index f4f6317e62f778100f6c35c9a6e72baf67f77741..705c6bdba49388b7a77db84745f910dcd654e905
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -15,6 +15,7 @@
+ import time
+ import uuid
+ import zlib
++from collections import deque
+ from collections.abc import Callable
+ from pathlib import Path
+ 
+@@ -83,6 +84,9 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_cache_size: int = int(os.environ.get("EVAL_CACHE_SIZE", 256))
++    eval_cache_lambda: float = float(os.environ.get("EVAL_CACHE_LAMBDA", 0.10))
++    eval_cache_min_count: int = int(os.environ.get("EVAL_CACHE_MIN_COUNT", 2))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -550,24 +554,26 @@
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
++        logits = self.forward_logits(input_ids).reshape(-1, self.tok_emb.weight.shape[0])
++        return nn.losses.cross_entropy(logits.astype(mx.float32), target_ids.reshape(-1), reduction="mean")
++
++    def forward_logits(self, input_ids: mx.array) -> mx.array:
+         x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
+-        y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+             logits = self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features, x.dtype))
+-            return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
++            return logits.reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+-        loss_sum = mx.array(0.0, dtype=mx.float32)
++        logits_chunks: list[mx.array] = []
+         n = int(x.shape[0])
+         for s in range(0, n, self.logit_chunk_tokens):
+             e = min(s + self.logit_chunk_tokens, n)
+             logits_proj = x[s:e] @ self.tok_emb.weight.astype(x.dtype).T
+-            logits = self.softcap(
+-                logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype)
++            logits_chunks.append(
++                self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype))
+             )
+-            loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+-        return loss_sum / float(n)
++        return mx.concatenate(logits_chunks, axis=0).reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+ # ==============================================================================
+ # OPTIMIZERS (MUON + ADAM SPLIT)
+@@ -936,11 +942,12 @@
+ 
+ def eval_val(
+     args: Hyperparameters,
+-    compiled_loss,
++    compiled_forward_logits,
+     val_tokens: np.ndarray,
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    bos_token_id: int,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -961,6 +968,42 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    use_eval_cache = args.eval_cache_size > 0 and args.eval_cache_lambda > 0.0
++    if not 0.0 <= args.eval_cache_lambda < 1.0:
++        raise ValueError(f"EVAL_CACHE_LAMBDA must be in [0, 1), got {args.eval_cache_lambda}")
++    if args.eval_cache_min_count <= 0:
++        raise ValueError(f"EVAL_CACHE_MIN_COUNT must be positive, got {args.eval_cache_min_count}")
++    cache_counts = np.zeros((args.vocab_size,), dtype=np.int32)
++    cache_tokens: deque[int] = deque()
++    eligible_cache_mass = 0
++    log_cache_mix = math.log(args.eval_cache_lambda) if use_eval_cache else float("-inf")
++    log_model_mix = math.log1p(-args.eval_cache_lambda) if use_eval_cache else 0.0
++
++    def reset_eval_cache() -> None:
++        nonlocal eligible_cache_mass
++        cache_counts.fill(0)
++        cache_tokens.clear()
++        eligible_cache_mass = 0
++
++    def add_cache_token(token_id: int) -> None:
++        nonlocal eligible_cache_mass
++        prev = int(cache_counts[token_id])
++        cache_counts[token_id] = prev + 1
++        cur = prev + 1
++        if cur == args.eval_cache_min_count:
++            eligible_cache_mass += cur
++        elif cur > args.eval_cache_min_count:
++            eligible_cache_mass += 1
++        cache_tokens.append(token_id)
++        if len(cache_tokens) > args.eval_cache_size:
++            old = cache_tokens.popleft()
++            old_prev = int(cache_counts[old])
++            if old_prev == args.eval_cache_min_count:
++                eligible_cache_mass -= old_prev
++            elif old_prev > args.eval_cache_min_count:
++                eligible_cache_mass -= 1
++            cache_counts[old] = old_prev - 1
++
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -974,11 +1017,31 @@
+         x = mx.array(x_np, dtype=mx.int32)
+         y = mx.array(y_np, dtype=mx.int32)
+         chunk_token_count = float(y.size)
+-        batch_loss = compiled_loss(x, y).astype(mx.float32)
+-        mx.eval(batch_loss)
+-        total_loss_sum += float(batch_loss.item()) * chunk_token_count
+         prev_ids = x_np.reshape(-1)
+         tgt_ids = y_np.reshape(-1)
++        logits = compiled_forward_logits(x).astype(mx.float32)
++        mx.eval(logits)
++        logits_np = np.array(logits, dtype=np.float32, copy=False).reshape(-1, args.vocab_size)
++        target_logits = logits_np[np.arange(logits_np.shape[0]), tgt_ids]
++        max_logits = logits_np.max(axis=1)
++        log_denom = max_logits + np.log(np.exp(logits_np - max_logits[:, None]).sum(axis=1))
++        batch_nll = -(target_logits - log_denom)
++        if use_eval_cache:
++            for token_idx, (prev_id, tgt_id) in enumerate(zip(prev_ids, tgt_ids, strict=True)):
++                if prev_id == bos_token_id:
++                    reset_eval_cache()
++                elif 0 <= prev_id < args.vocab_size:
++                    add_cache_token(int(prev_id))
++                if eligible_cache_mass > 0:
++                    tgt_count = int(cache_counts[tgt_id])
++                    if tgt_count >= args.eval_cache_min_count:
++                        cache_logprob = math.log(tgt_count / eligible_cache_mass)
++                        model_logprob = -float(batch_nll[token_idx])
++                        batch_nll[token_idx] = -np.logaddexp(
++                            log_model_mix + model_logprob,
++                            log_cache_mix + cache_logprob,
++                        )
++        total_loss_sum += float(batch_nll.astype(np.float64).sum())
+         bytes_np = base_bytes_lut[tgt_ids].astype(np.int16, copy=True)
+         bytes_np += (
+             has_leading_space_lut[tgt_ids] & ~is_boundary_token_lut[prev_ids]
+@@ -1092,6 +1155,7 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_forward_logits = mx.compile(lambda x: model.forward_logits(x), inputs=model.state, outputs=model.state)
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1137,6 +1201,10 @@
+         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_cache:size:{args.eval_cache_size} lambda:{args.eval_cache_lambda} "
++        f"min_count:{args.eval_cache_min_count}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+     log(
+         f"dtypes tok_emb:{model.tok_emb.weight.dtype} "
+@@ -1176,8 +1244,13 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
+-        mx.eval(warm_val_loss)
++        warm_val_logits = compiled_forward_logits(x_val)
++        warm_val_loss = nn.losses.cross_entropy(
++            warm_val_logits.reshape(-1, args.vocab_size).astype(mx.float32),
++            y_val.reshape(-1),
++            reduction="mean",
++        )
++        mx.eval(warm_val_logits, warm_val_loss)
+         mx.synchronize()
+ 
+         train_loader = TokenLoader(args.train_files, log_fn=log, dataset_name=dataset_name)
+@@ -1194,11 +1267,12 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_forward_logits,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                int(sp.bos_id()),
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1275,11 +1349,12 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_forward_logits,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        int(sp.bos_id()),
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+exec
+/bin/zsh -lc 'git diff -- train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..705c6bd 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -15,6 +15,7 @@ import sys
+ import time
+ import uuid
+ import zlib
++from collections import deque
+ from collections.abc import Callable
+ from pathlib import Path
+ 
+@@ -52,6 +53,7 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index f4f6317e62f778100f6c35c9a6e72baf67f77741..705c6bdba49388b7a77db84745f910dcd654e905
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -15,6 +15,7 @@
+ import time
+ import uuid
+ import zlib
++from collections import deque
+ from collections.abc import Callable
+ from pathlib import Path
+ 
+@@ -83,6 +84,9 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_cache_size: int = int(os.environ.get("EVAL_CACHE_SIZE", 256))
++    eval_cache_lambda: float = float(os.environ.get("EVAL_CACHE_LAMBDA", 0.10))
++    eval_cache_min_count: int = int(os.environ.get("EVAL_CACHE_MIN_COUNT", 2))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -550,24 +554,26 @@
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
++        logits = self.forward_logits(input_ids).reshape(-1, self.tok_emb.weight.shape[0])
++        return nn.losses.cross_entropy(logits.astype(mx.float32), target_ids.reshape(-1), reduction="mean")
++
++    def forward_logits(self, input_ids: mx.array) -> mx.array:
+         x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
+-        y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+             logits = self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features, x.dtype))
+-            return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
++            return logits.reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+-        loss_sum = mx.array(0.0, dtype=mx.float32)
++        logits_chunks: list[mx.array] = []
+         n = int(x.shape[0])
+         for s in range(0, n, self.logit_chunk_tokens):
+             e = min(s + self.logit_chunk_tokens, n)
+             logits_proj = x[s:e] @ self.tok_emb.weight.astype(x.dtype).T
+-            logits = self.softcap(
+-                logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype)
++            logits_chunks.append(
++                self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype))
+             )
+-            loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+-        return loss_sum / float(n)
++        return mx.concatenate(logits_chunks, axis=0).reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+ # ==============================================================================
+ # OPTIMIZERS (MUON + ADAM SPLIT)
+@@ -936,11 +942,12 @@
+ 
+ def eval_val(
+     args: Hyperparameters,
+-    compiled_loss,
++    compiled_forward_logits,
+     val_tokens: np.ndarray,
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    bos_token_id: int,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -961,6 +968,42 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    use_eval_cache = args.eval_cache_size > 0 and args.eval_cache_lambda > 0.0
++    if not 0.0 <= args.eval_cache_lambda < 1.0:
++        raise ValueError(f"EVAL_CACHE_LAMBDA must be in [0, 1), got {args.eval_cache_lambda}")
++    if args.eval_cache_min_count <= 0:
++        raise ValueError(f"EVAL_CACHE_MIN_COUNT must be positive, got {args.eval_cache_min_count}")
++    cache_counts = np.zeros((args.vocab_size,), dtype=np.int32)
++    cache_tokens: deque[int] = deque()
++    eligible_cache_mass = 0
++    log_cache_mix = math.log(args.eval_cache_lambda) if use_eval_cache else float("-inf")
++    log_model_mix = math.log1p(-args.eval_cache_lambda) if use_eval_cache else 0.0
++
++    def reset_eval_cache() -> None:
++        nonlocal eligible_cache_mass
++        cache_counts.fill(0)
++        cache_tokens.clear()
++        eligible_cache_mass = 0
++
++    def add_cache_token(token_id: int) -> None:
++        nonlocal eligible_cache_mass
++        prev = int(cache_counts[token_id])
++        cache_counts[token_id] = prev + 1
++        cur = prev + 1
++        if cur == args.eval_cache_min_count:
++            eligible_cache_mass += cur
++        elif cur > args.eval_cache_min_count:
++            eligible_cache_mass += 1
++        cache_tokens.append(token_id)
++        if len(cache_tokens) > args.eval_cache_size:
++            old = cache_tokens.popleft()
++            old_prev = int(cache_counts[old])
++            if old_prev == args.eval_cache_min_count:
++                eligible_cache_mass -= old_prev
++            elif old_prev > args.eval_cache_min_count:
++                eligible_cache_mass -= 1
++            cache_counts[old] = old_prev - 1
++
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -974,11 +1017,31 @@
+         x = mx.array(x_np, dtype=mx.int32)
+         y = mx.array(y_np, dtype=mx.int32)
+         chunk_token_count = float(y.size)
+-        batch_loss = compiled_loss(x, y).astype(mx.float32)
+-        mx.eval(batch_loss)
+-        total_loss_sum += float(batch_loss.item()) * chunk_token_count
+         prev_ids = x_np.reshape(-1)
+         tgt_ids = y_np.reshape(-1)
++        logits = compiled_forward_logits(x).astype(mx.float32)
++        mx.eval(logits)
++        logits_np = np.array(logits, dtype=np.float32, copy=False).reshape(-1, args.vocab_size)
++        target_logits = logits_np[np.arange(logits_np.shape[0]), tgt_ids]
++        max_logits = logits_np.max(axis=1)
++        log_denom = max_logits + np.log(np.exp(logits_np - max_logits[:, None]).sum(axis=1))
++        batch_nll = -(target_logits - log_denom)
++        if use_eval_cache:
++            for token_idx, (prev_id, tgt_id) in enumerate(zip(prev_ids, tgt_ids, strict=True)):
++                if prev_id == bos_token_id:
++                    reset_eval_cache()
++                elif 0 <= prev_id < args.vocab_size:
++                    add_cache_token(int(prev_id))
++                if eligible_cache_mass > 0:
++                    tgt_count = int(cache_counts[tgt_id])
++                    if tgt_count >= args.eval_cache_min_count:
++                        cache_logprob = math.log(tgt_count / eligible_cache_mass)
++                        model_logprob = -float(batch_nll[token_idx])
++                        batch_nll[token_idx] = -np.logaddexp(
++                            log_model_mix + model_logprob,
++                            log_cache_mix + cache_logprob,
++                        )
++        total_loss_sum += float(batch_nll.astype(np.float64).sum())
+         bytes_np = base_bytes_lut[tgt_ids].astype(np.int16, copy=True)
+         bytes_np += (
+             has_leading_space_lut[tgt_ids] & ~is_boundary_token_lut[prev_ids]
+@@ -1092,6 +1155,7 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_forward_logits = mx.compile(lambda x: model.forward_logits(x), inputs=model.state, outputs=model.state)
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1137,6 +1201,10 @@
+         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_cache:size:{args.eval_cache_size} lambda:{args.eval_cache_lambda} "
++        f"min_count:{args.eval_cache_min_count}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+     log(
+         f"dtypes tok_emb:{model.tok_emb.weight.dtype} "
+@@ -1176,8 +1244,13 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
+-        mx.eval(warm_val_loss)
++        warm_val_logits = compiled_forward_logits(x_val)
++        warm_val_loss = nn.losses.cross_entropy(
++            warm_val_logits.reshape(-1, args.vocab_size).astype(mx.float32),
++            y_val.reshape(-1),
++            reduction="mean",
++        )
++        mx.eval(warm_val_logits, warm_val_loss)
+         mx.synchronize()
+ 
+         train_loader = TokenLoader(args.train_files, log_fn=log, dataset_name=dataset_name)
+@@ -1194,11 +1267,12 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_forward_logits,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                int(sp.bos_id()),
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1275,11 +1349,12 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_forward_logits,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        int(sp.bos_id()),
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+codex
+{"idea_family":"test_time_compute","research_summary":"Checked local prior art first: `autoresearch/results.tsv` showed recent wins came from tokenizer metadata (`charclass_meta_lut`, `meta_logit_bilinear`) while eval-only changes like `doc_causal_eval` and `doc_slide_eval256` underperformed. Read the record READMEs for `2026-03-17_LoRA_TTT` and `2026-03-19_SlidingWindowEval`; the public test-time-compute prior art here is gradient-based LoRA adaptation plus richer-context scoring, not cache-based adaptation. I then did a short targeted literature pass on cache LMs; Grave et al.'s continuous cache model and pointer/pointer-mixture LM work support the idea that recent-context reuse can improve token prediction without backprop. That pushed this iteration toward a bounded evaluation-time recent-token cache mixture rather than another tokenizer feature or schedule tweak. No controller diagnostics were available, so I targeted a general document-local repetition weakness common in web text.","research_queries":["local: autoresearch/results.tsv recent MLX loop history","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","web: neural cache model language modeling paper","web: pointer sentinel mixture model language model paper"],"description":"loop:recent_cache_eval256","hypothesis":"FineWeb documents contain short-range entity and phrase repetition that the current MLX validator does not exploit beyond the base model forward pass. Adding a BOS-reset recent-token cache mixture at evaluation should provide cheap test-time adaptation for repeated local tokens, improving tokenizer-agnostic BPB without changing artifact bytes or train cost.","novelty_vs_prior_art":"This is not the existing LoRA TTT path and not another context-accounting tweak like sliding/doc-causal eval. It is a training-free, document-reset recency cache mixed directly into validation-time token probabilities, implemented as a lightweight unigram recent-context adapter rather than gradient updates or an architectural change.","files_touched":["train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index f4f6317e62f778100f6c35c9a6e72baf67f77741..705c6bdba49388b7a77db84745f910dcd654e905
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -15,6 +15,7 @@
+ import time
+ import uuid
+ import zlib
++from collections import deque
+ from collections.abc import Callable
+ from pathlib import Path
+ 
+@@ -83,6 +84,9 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_cache_size: int = int(os.environ.get("EVAL_CACHE_SIZE", 256))
++    eval_cache_lambda: float = float(os.environ.get("EVAL_CACHE_LAMBDA", 0.10))
++    eval_cache_min_count: int = int(os.environ.get("EVAL_CACHE_MIN_COUNT", 2))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -550,24 +554,26 @@
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
++        logits = self.forward_logits(input_ids).reshape(-1, self.tok_emb.weight.shape[0])
++        return nn.losses.cross_entropy(logits.astype(mx.float32), target_ids.reshape(-1), reduction="mean")
++
++    def forward_logits(self, input_ids: mx.array) -> mx.array:
+         x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
+-        y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+             logits = self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features, x.dtype))
+-            return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
++            return logits.reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+-        loss_sum = mx.array(0.0, dtype=mx.float32)
++        logits_chunks: list[mx.array] = []
+         n = int(x.shape[0])
+         for s in range(0, n, self.logit_chunk_tokens):
+             e = min(s + self.logit_chunk_tokens, n)
+             logits_proj = x[s:e] @ self.tok_emb.weight.astype(x.dtype).T
+-            logits = self.softcap(
+-                logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype)
++            logits_chunks.append(
++                self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features[s:e], x.dtype))
+             )
+-            loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+-        return loss_sum / float(n)
++        return mx.concatenate(logits_chunks, axis=0).reshape(*input_ids.shape, self.tok_emb.weight.shape[0])
+ 
+ # ==============================================================================
+ # OPTIMIZERS (MUON + ADAM SPLIT)
+@@ -936,11 +942,12 @@
+ 
+ def eval_val(
+     args: Hyperparameters,
+-    compiled_loss,
++    compiled_forward_logits,
+     val_tokens: np.ndarray,
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    bos_token_id: int,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -961,6 +968,42 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    use_eval_cache = args.eval_cache_size > 0 and args.eval_cache_lambda > 0.0
++    if not 0.0 <= args.eval_cache_lambda < 1.0:
++        raise ValueError(f"EVAL_CACHE_LAMBDA must be in [0, 1), got {args.eval_cache_lambda}")
++    if args.eval_cache_min_count <= 0:
++        raise ValueError(f"EVAL_CACHE_MIN_COUNT must be positive, got {args.eval_cache_min_count}")
++    cache_counts = np.zeros((args.vocab_size,), dtype=np.int32)
++    cache_tokens: deque[int] = deque()
++    eligible_cache_mass = 0
++    log_cache_mix = math.log(args.eval_cache_lambda) if use_eval_cache else float("-inf")
++    log_model_mix = math.log1p(-args.eval_cache_lambda) if use_eval_cache else 0.0
++
++    def reset_eval_cache() -> None:
++        nonlocal eligible_cache_mass
++        cache_counts.fill(0)
++        cache_tokens.clear()
++        eligible_cache_mass = 0
++
++    def add_cache_token(token_id: int) -> None:
++        nonlocal eligible_cache_mass
++        prev = int(cache_counts[token_id])
++        cache_counts[token_id] = prev + 1
++        cur = prev + 1
++        if cur == args.eval_cache_min_count:
++            eligible_cache_mass += cur
++        elif cur > args.eval_cache_min_count:
++            eligible_cache_mass += 1
++        cache_tokens.append(token_id)
++        if len(cache_tokens) > args.eval_cache_size:
++            old = cache_tokens.popleft()
++            old_prev = int(cache_counts[old])
++            if old_prev == args.eval_cache_min_count:
++                eligible_cache_mass -= old_prev
++            elif old_prev > args.eval_cache_min_count:
++                eligible_cache_mass -= 1
++            cache_counts[old] = old_prev - 1
++
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -974,11 +1017,31 @@
+         x = mx.array(x_np, dtype=mx.int32)
+         y = mx.array(y_np, dtype=mx.int32)
+         chunk_token_count = float(y.size)
+-        batch_loss = compiled_loss(x, y).astype(mx.float32)
+-        mx.eval(batch_loss)
+-        total_loss_sum += float(batch_loss.item()) * chunk_token_count
+         prev_ids = x_np.reshape(-1)
+         tgt_ids = y_np.reshape(-1)
++        logits = compiled_forward_logits(x).astype(mx.float32)
++        mx.eval(logits)
++        logits_np = np.array(logits, dtype=np.float32, copy=False).reshape(-1, args.vocab_size)
++        target_logits = logits_np[np.arange(logits_np.shape[0]), tgt_ids]
++        max_logits = logits_np.max(axis=1)
++        log_denom = max_logits + np.log(np.exp(logits_np - max_logits[:, None]).sum(axis=1))
++        batch_nll = -(target_logits - log_denom)
++        if use_eval_cache:
++            for token_idx, (prev_id, tgt_id) in enumerate(zip(prev_ids, tgt_ids, strict=True)):
++                if prev_id == bos_token_id:
++                    reset_eval_cache()
++                elif 0 <= prev_id < args.vocab_size:
++                    add_cache_token(int(prev_id))
++                if eligible_cache_mass > 0:
++                    tgt_count = int(cache_counts[tgt_id])
++                    if tgt_count >= args.eval_cache_min_count:
++                        cache_logprob = math.log(tgt_count / eligible_cache_mass)
++                        model_logprob = -float(batch_nll[token_idx])
++                        batch_nll[token_idx] = -np.logaddexp(
++                            log_model_mix + model_logprob,
++                            log_cache_mix + cache_logprob,
++                        )
++        total_loss_sum += float(batch_nll.astype(np.float64).sum())
+         bytes_np = base_bytes_lut[tgt_ids].astype(np.int16, copy=True)
+         bytes_np += (
+             has_leading_space_lut[tgt_ids] & ~is_boundary_token_lut[prev_ids]
+@@ -1092,6 +1155,7 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_forward_logits = mx.compile(lambda x: model.forward_logits(x), inputs=model.state, outputs=model.state)
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1137,6 +1201,10 @@
+         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_cache:size:{args.eval_cache_size} lambda:{args.eval_cache_lambda} "
++        f"min_count:{args.eval_cache_min_count}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+     log(
+         f"dtypes tok_emb:{model.tok_emb.weight.dtype} "
+@@ -1176,8 +1244,13 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
+-        mx.eval(warm_val_loss)
++        warm_val_logits = compiled_forward_logits(x_val)
++        warm_val_loss = nn.losses.cross_entropy(
++            warm_val_logits.reshape(-1, args.vocab_size).astype(mx.float32),
++            y_val.reshape(-1),
++            reduction="mean",
++        )
++        mx.eval(warm_val_logits, warm_val_loss)
+         mx.synchronize()
+ 
+         train_loader = TokenLoader(args.train_files, log_fn=log, dataset_name=dataset_name)
+@@ -1194,11 +1267,12 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_forward_logits,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                int(sp.bos_id()),
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1275,11 +1349,12 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_forward_logits,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        int(sp.bos_id()),
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+tokens used
+90,548
+{"idea_family":"test_time_compute","research_summary":"Checked local prior art first: `autoresearch/results.tsv` showed recent wins came from tokenizer metadata (`charclass_meta_lut`, `meta_logit_bilinear`) while eval-only changes like `doc_causal_eval` and `doc_slide_eval256` underperformed. Read the record READMEs for `2026-03-17_LoRA_TTT` and `2026-03-19_SlidingWindowEval`; the public test-time-compute prior art here is gradient-based LoRA adaptation plus richer-context scoring, not cache-based adaptation. I then did a short targeted literature pass on cache LMs; Grave et al.'s continuous cache model and pointer/pointer-mixture LM work support the idea that recent-context reuse can improve token prediction without backprop. That pushed this iteration toward a bounded evaluation-time recent-token cache mixture rather than another tokenizer feature or schedule tweak. No controller diagnostics were available, so I targeted a general document-local repetition weakness common in web text.","research_queries":["local: autoresearch/results.tsv recent MLX loop history","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","web: neural cache model language modeling paper","web: pointer sentinel mixture model language model paper"],"description":"loop:recent_cache_eval256","hypothesis":"FineWeb documents contain short-range entity and phrase repetition that the current MLX validator does not exploit beyond the base model forward pass. Adding a BOS-reset recent-token cache mixture at evaluation should provide cheap test-time adaptation for repeated local tokens, improving tokenizer-agnostic BPB without changing artifact bytes or train cost.","novelty_vs_prior_art":"This is not the existing LoRA TTT path and not another context-accounting tweak like sliding/doc-causal eval. It is a training-free, document-reset recency cache mixed directly into validation-time token probabilities, implemented as a lightweight unigram recent-context adapter rather than gradient updates or an architectural change.","files_touched":["train_gpt_mlx.py"]}

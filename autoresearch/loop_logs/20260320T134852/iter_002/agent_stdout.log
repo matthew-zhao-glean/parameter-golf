@@ -1,0 +1,479 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d0d0f-5200-72b1-b9d6-365054e99974
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 2/3
+- Current best local result: val_bpb=2.17165901 description=baseline local mlx fast artifact_bytes=7077574.
+
+Recent local results:
+- 2026-03-20T06:50:02+00:00 desc=baseline local mlx val_bpb=0.000000 status=crash artifact=50195
+- 2026-03-20T10:32:57+00:00 desc=baseline local mlx val_bpb=8.280699 status=keep artifact=5141583
+- 2026-03-20T19:50:51+00:00 desc=baseline local mlx fast val_bpb=2.171659 status=keep artifact=7077574
+- 2026-03-20T21:03:20+00:00 desc=loop:recur6_shared_core val_bpb=0.000000 status=crash artifact=51688
+
+Instructions for this iteration:
+1. Inspect the target file and current results.
+2. Make exactly one coherent improvement attempt in the target file.
+3. Do not run training yourself. The controller will run the experiment after you finish editing.
+4. Do not modify files outside the target file.
+5. Do not edit the autoresearch scripts or prompt files.
+6. Keep the change bounded and explain why it is novel relative to existing prior art.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment.
+
+mcp: glean_default starting
+2026-03-20T21:03:21.557789Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer resource_metadata=\"https://scio-prod-be.glean.com/.well-known/oauth-protected-resource/mcp/default\", error=\"invalid_token\", error_description=\"Authentication required\"" })
+mcp: glean_default failed: The glean_default MCP server is not logged in. Run `codex mcp login glean_default`.
+mcp startup: failed: glean_default
+exec
+/bin/zsh -lc "sed -n '1,260p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc 'tail -n 20 autoresearch/results.tsv' in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '261,520p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 2ms:
+timestamp	commit	backend	script	run_id	metric_name	val_bpb	artifact_bytes	status	description	log_path
+2026-03-20T06:50:02+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065002z	missing	0.00000000	50195	crash	baseline local mlx	autoresearch/logs/mlx_20260320t065002z.log
+2026-03-20T10:32:57+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065032z	final_int8_zlib_roundtrip_exact	8.28069876	5141583	keep	baseline local mlx	autoresearch/logs/mlx_20260320t065032z.log
+2026-03-20T19:50:51+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t193451z	final_int8_zlib_roundtrip_exact	2.17165901	7077574	keep	baseline local mlx fast	autoresearch/logs/mlx_20260320t193451z.log
+2026-03-20T21:03:20+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t205111z	missing	0.00000000	51688	crash	loop:recur6_shared_core	autoresearch/logs/mlx_20260320t205111z.log
+ succeeded in 2ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+
+ succeeded in 2ms:
+        pattern: str,
+        log_fn: Callable[[str], None] | None = None,
+        dataset_name: str = "",
+    ):
+        self.stream = TokenStream(pattern, log_fn=log_fn, dataset_name=dataset_name)
+
+    def next_batch(self, batch_tokens: int, seq_len: int) -> tuple[mx.array, mx.array]:
+        usable = (batch_tokens // seq_len) * seq_len
+        if usable <= 0:
+            raise ValueError(f"token budget too small for seq_len={seq_len}")
+        chunk = self.stream.take(usable + 1)
+        x = chunk[:-1].reshape(-1, seq_len)
+        y = chunk[1:].reshape(-1, seq_len)
+        return mx.array(x, dtype=mx.int32), mx.array(y, dtype=mx.int32)
+
+
+# ==============================================================================
+# MODEL BLOCKS
+# ==============================================================================
+
+exec
+/bin/zsh -lc "sed -n '521,920p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        params = dict(tree_flatten(model.parameters()))
+        grads = dict(tree_flatten(grads_tree))
+        updated = dict(params)
+
+        updated.update(self.muon.step(params, grads, step=step, lr_mul=lr_mul))
+
+        self.adam_embed.learning_rate = self.args.tied_embed_lr * lr_mul
+        updated.update(
+            self.adam_embed.apply_gradients(
+                {self.embed_key: grads[self.embed_key]},
+                {self.embed_key: params[self.embed_key]},
+            )
+        )
+
+        self.adam_scalar.learning_rate = self.args.scalar_lr * lr_mul
+        scalar_grads = {k: grads[k] for k in self.scalar_keys}
+        scalar_params = {k: params[k] for k in self.scalar_keys}
+        updated.update(self.adam_scalar.apply_gradients(scalar_grads, scalar_params))
+
+        model.update(tree_unflatten(list(updated.items())))
+exec
+/bin/zsh -lc "rg -n \"recur|skip_weights|logit_softcap|TokenLoader|VAL|loss\\(\" train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+52:    val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+54:    val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
+55:    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
+65:    # Disable on 32GB+ unified memory for better throughput (MLX_EAGER_EVAL=0).
+66:    mlx_eager_eval: bool = bool(int(os.environ.get("MLX_EAGER_EVAL", "1")))
+81:    logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+128:        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights",
+258:class TokenLoader:
+386:    # - decoder half consumes reversed skips with learned skip_weights
+389:                 logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+392:        if logit_softcap <= 0.0:
+393:            raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+395:        self.logit_softcap = logit_softcap
+400:        self.num_skip_weights = min(self.num_encoder_layers, self.num_decoder_layers)
+401:        self.skip_weights = mx.ones((self.num_skip_weights, dim), dtype=mx.float32)
+416:        c = self.logit_softcap
+432:                x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+436:    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+503:            if k == "skip_weights" or (k.startswith("blocks.") and (p.ndim < 2 or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)))
+744:    train_loader: TokenLoader,
+exec
+/bin/zsh -lc "sed -n '920,1135p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        outputs=model.state,
+    )
+
+    # Print config once so logs are self-describing.
+    n_params = sum(int(np.prod(p.shape)) for _, p in tree_flatten(model.parameters()))
+    log(f"run_id:{args.run_id}")
+    log(f"mlx_version:{mx.__version__}")
+    log(f"train_loader:shards pattern={args.train_files}")
+    log(f"val_loader:shards pattern={args.val_files} tokens:{val_tokens.size - 1}")
+    if expected_train_files is None:
+        log(f"train_loader:dataset:{dataset_name} train_shards:{actual_train_files}")
+    elif actual_train_files < expected_train_files:
+        log(
+            f"WARNING: train_loader:subset dataset:{dataset_name} "
+            f"train_shards:{actual_train_files}/{expected_train_files} "
+            f"new epochs will arrive sooner than the full dataset"
+        )
+    else:
+        log(f"train_loader:dataset:{dataset_name} train_shards:{actual_train_files}/{expected_train_files}")
+    log(f"tokenizer_path:{args.tokenizer_path}")
+exec
+/bin/zsh -lc 'git status --short' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+ M train_gpt_mlx.py
+?? autoresearch/
+exec
+/bin/zsh -lc 'git diff -- train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..23ce55b 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -52,6 +52,7 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -780,10 +781,15 @@ def eval_val(
+     val_batch_seqs = val_batch_tokens // args.train_seq_len
+     total_seqs = (val_tokens.size - 1) // args.train_seq_len
+     total_batches = max((total_seqs + val_batch_seqs - 1) // val_batch_seqs, 1)
++    if args.val_max_batches > 0:
++        total_batches = min(total_batches, args.val_max_batches)
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+exec
+/bin/zsh -lc "rg -n \"MLX|recur|LoRA|tokenizer|shared|recurr|test-time|TTT\" records README.md -g '*.md'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+README.md:6:**OpenAI Model Craft Challenge: Parameter Golf** is a challenge to train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set (tokenizer-agnostic, bits per byte).
+README.md:8:This challenge is heavily inspired by the [NanoGPT Speedrunning](https://github.com/KellerJordan/modded-nanogpt) challenge, where participants compete to train a model that reaches 3.28 FineWeb validation loss as quickly as possible. We're excited to see how optimizing for a parameter-constrained setting pushes people toward unique architectures (test-time compute, aggressive parameter tying, depth recurrence, low-rank training, ...), compression schemes (low precision, QAT, bitnets, novel tokenizers, ...), and other creative submissions (test-time training, long context, megakernels ...). 
+README.md:36:| Lora TTT | 1.1928 | samacqua | Test-time training with LORAs | 2026-03-19 | [info](records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md) |
+README.md:53:If you have an Apple laptop or desktop with Apple Silicon, we've set up a simple MLX training script to help you start iterating locally.
+README.md:55:If you don't have a Mac with Apple Silicon, you can run an adapted version of this script without MLX support. Just ask [Codex](https://openai.com/codex/) to refactor it; the change is straightforward. It may still be fairly slow, so we recommend jumping straight to cloud GPUs with Runpod.
+README.md:57:First, clone the repository, create a fresh Python environment, and install the packages needed for the MLX path plus dataset download:
+README.md:74:This populates `./data/datasets/fineweb10B_sp1024/` and `./data/tokenizers/`.
+README.md:77:Then run a small MLX training job:
+README.md:125:TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+README.md:134:For dataset export, tokenizer export, and docs-cache rebuild instructions, see [data/README.md](data/README.md).
+README.md:168:2. If changes are made to the tokenizer or dataset, prove with certainty that the val_bpb is correctly calculated. Submissions that edit the tokenizer will be examined much more carefully, since bugs may unjustly improve your score.
+records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md:5:- published `fineweb10B_sp1024` dataset and tokenizer loaded from the new Hugging Face export
+records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md:20:TOKENIZER_PATH=/root/code/parameter-golf/data/tokenizers/fineweb_1024_bpe.model \
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/README.md:16:TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/README.md:69:- The only inputs expected at runtime are the cached dataset and tokenizer paths described in the main repo README.
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md:19:TOKENIZER_PATH=/tmp/fineweb_quasi10Bfrom50B_50keval_sp1024_v0/tokenizers/fineweb_1024_bpe.model \
+records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md:41:TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+records/track_10min_16mb/2026-03-19_10L_MixedPrecision/README.md:26:TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+records/track_10min_16mb/2026-03-18_FP16Embed_WD3600/README.md:21:TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+records/track_10min_16mb/2026-03-18_FP16Embed_WD3600/README.md:49:- **depth recurrence** (looping layers): promising idea but needs way more steps than 10 min allows.
+exec
+/bin/zsh -lc 'rg --files records | head -n 20' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train.log
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/submission.json
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train_gpt.py
+records/track_10min_16mb/2026-03-17_NaiveBaseline/train.log
+records/track_10min_16mb/2026-03-17_NaiveBaseline/submission.json
+records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md
+records/track_10min_16mb/2026-03-17_NaiveBaseline/train_gpt.py
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/submission.json
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train_seed1338.log
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train_seed1339.log
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/README.md
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train_gpt.py
+records/track_10min_16mb/2026-03-17_LoRA_TTT/submission.json
+records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md
+records/track_10min_16mb/2026-03-17_LoRA_TTT/train_gpt.py
+records/track_10min_16mb/2026-03-17_LoRA_TTT/ablations.png
+records/track_10min_16mb/2026-03-17_LoRA_TTT/train_v0.txt
+records/track_10min_16mb/2026-03-17_LoRA_TTT/train_v1.txt
+exec
+/bin/zsh -lc "nl -ba train_gpt_mlx.py | sed -n '420,438p'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 63ms:
+   420	        x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+   421	        x0 = x
+   422	        skips: list[mx.array] = []
+   423	
+   424	        for i in range(self.num_encoder_layers):
+   425	            x = self.blocks[i](x, x0)
+   426	            skips.append(x)
+   427	        for i in range(self.num_decoder_layers):
+   428	            # Odd layer counts have one more decoder block than encoder block. The baseline only
+   429	            # applies a skip connection when one exists, then runs the remaining decoder block(s)
+   430	            # without an added skip.
+   431	            if skips:
+   432	                x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+   433	            x = self.blocks[self.num_encoder_layers + i](x, x0)
+   434	        return self.final_norm(x)
+   435	
+   436	    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+   437	        # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+   438	        # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -431,3 +431,7 @@
+             if skips:
+-                x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
++                # Normalize encoder skips before gating them into the decoder so
++                # the learned skip weights do not have to absorb layer-to-layer
++                # scale drift from the encoder half.
++                skip = rms_norm(skips.pop())
++                x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skip
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+apply_patch(auto_approved=true) exited 0 in 99ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 23ce55b581352448bee860bb5aada627554a5639..ce78e133c6c78d5a4e594228e719efa872dfebc0
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -429,7 +429,11 @@
+             # applies a skip connection when one exists, then runs the remaining decoder block(s)
+             # without an added skip.
+             if skips:
+-                x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
++                # Normalize encoder skips before gating them into the decoder so
++                # the learned skip weights do not have to absorb layer-to-layer
++                # scale drift from the encoder half.
++                skip = rms_norm(skips.pop())
++                x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skip
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+         return self.final_norm(x)
+ 
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 23ce55b581352448bee860bb5aada627554a5639..ce78e133c6c78d5a4e594228e719efa872dfebc0
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -429,7 +429,11 @@
+             # applies a skip connection when one exists, then runs the remaining decoder block(s)
+             # without an added skip.
+             if skips:
+-                x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
++                # Normalize encoder skips before gating them into the decoder so
++                # the learned skip weights do not have to absorb layer-to-layer
++                # scale drift from the encoder half.
++                skip = rms_norm(skips.pop())
++                x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skip
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+         return self.final_norm(x)
+ 
+
+exec
+/bin/zsh -lc "nl -ba train_gpt_mlx.py | sed -n '427,437p'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+   427	        for i in range(self.num_decoder_layers):
+   428	            # Odd layer counts have one more decoder block than encoder block. The baseline only
+   429	            # applies a skip connection when one exists, then runs the remaining decoder block(s)
+   430	            # without an added skip.
+   431	            if skips:
+   432	                # Normalize encoder skips before gating them into the decoder so
+   433	                # the learned skip weights do not have to absorb layer-to-layer
+   434	                # scale drift from the encoder half.
+   435	                skip = rms_norm(skips.pop())
+   436	                x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skip
+   437	            x = self.blocks[self.num_encoder_layers + i](x, x0)
+exec
+/bin/zsh -lc 'git diff -- train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..ce78e13 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -52,6 +52,7 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -428,7 +429,11 @@ class GPT(nn.Module):
+             # applies a skip connection when one exists, then runs the remaining decoder block(s)
+             # without an added skip.
+             if skips:
+-                x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
++                # Normalize encoder skips before gating them into the decoder so
++                # the learned skip weights do not have to absorb layer-to-layer
++                # scale drift from the encoder half.
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 23ce55b581352448bee860bb5aada627554a5639..ce78e133c6c78d5a4e594228e719efa872dfebc0
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -429,7 +429,11 @@
+             # applies a skip connection when one exists, then runs the remaining decoder block(s)
+             # without an added skip.
+             if skips:
+-                x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
++                # Normalize encoder skips before gating them into the decoder so
++                # the learned skip weights do not have to absorb layer-to-layer
++                # scale drift from the encoder half.
++                skip = rms_norm(skips.pop())
++                x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skip
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+         return self.final_norm(x)
+ 
+
+codex
+{"description":"skip_rms_norm","hypothesis":"Normalize encoder-to-decoder skip activations with RMSNorm before applying the learned skip weights. This should make the U-Net-style skip path more stable across depth and reduce the burden on per-channel skip gates to compensate for activation scale drift, improving parameter efficiency at essentially zero artifact cost.","novelty_vs_prior_art":"This is not just reproducing longer context, LoRA TTT, mixed precision, or prior recurrence work. The change specifically targets the existing mirrored skip architecture in the MLX baseline by normalizing the transferred skip state before gated injection, which is a distinct architectural tweak to the baseline path.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 23ce55b581352448bee860bb5aada627554a5639..ce78e133c6c78d5a4e594228e719efa872dfebc0
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -429,7 +429,11 @@
+             # applies a skip connection when one exists, then runs the remaining decoder block(s)
+             # without an added skip.
+             if skips:
+-                x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
++                # Normalize encoder skips before gating them into the decoder so
++                # the learned skip weights do not have to absorb layer-to-layer
++                # scale drift from the encoder half.
++                skip = rms_norm(skips.pop())
++                x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skip
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+         return self.final_norm(x)
+ 
+
+tokens used
+32,945
+{"description":"skip_rms_norm","hypothesis":"Normalize encoder-to-decoder skip activations with RMSNorm before applying the learned skip weights. This should make the U-Net-style skip path more stable across depth and reduce the burden on per-channel skip gates to compensate for activation scale drift, improving parameter efficiency at essentially zero artifact cost.","novelty_vs_prior_art":"This is not just reproducing longer context, LoRA TTT, mixed precision, or prior recurrence work. The change specifically targets the existing mirrored skip architecture in the MLX baseline by normalizing the transferred skip state before gated injection, which is a distinct architectural tweak to the baseline path.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}

@@ -1,0 +1,32 @@
+backend: mlx
+script: train_gpt_mlx.py
+run_id: mlx_20260320t205111z
+commit: 45bbccf
+profile: local-mlx
+log: /Users/matthewzhao/workspace/parameter-golf/autoresearch/logs/mlx_20260320t205111z.log
+command: /Users/matthewzhao/workspace/parameter-golf/.venv/bin/python3 /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+status: crash
+metric_name: missing
+val_bpb: 0.00000000
+artifact_bytes: 51688
+log tail:
+step:100/200 train_loss:4.1305 train_time:342960ms step_avg:3429.60ms tok_s:19314
+val_progress:1/16
+val_progress:16/16
+step:100/200 val_loss:4.0663 val_bpb:2.4080 train_time:342961ms step_avg:3429.61ms
+step:125/200 train_loss:3.9468 train_time:428616ms step_avg:3428.93ms tok_s:18740
+step:150/200 train_loss:3.7241 train_time:514656ms step_avg:3431.04ms tok_s:17188
+val_progress:1/16
+val_progress:16/16
+step:150/200 val_loss:3.7497 val_bpb:2.2205 train_time:514657ms step_avg:3431.04ms
+step:175/200 train_loss:3.7215 train_time:605584ms step_avg:3460.48ms tok_s:17883
+step:200/200 train_loss:3.7100 train_time:694322ms step_avg:3471.61ms tok_s:19012
+val_progress:1/16
+val_progress:16/16
+step:200/200 val_loss:3.6179 val_bpb:2.1424 train_time:694323ms step_avg:3471.61ms
+Traceback (most recent call last):
+  File "/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py", line 1138, in <module>
+    main()
+  File "/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py", line 1101, in main
+    mx.savez(str(out_path), **flat_state)
+RuntimeError: std::bad_cast

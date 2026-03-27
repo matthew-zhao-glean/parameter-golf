@@ -1,0 +1,2895 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d0d94-7b20-70a1-9d5a-4426e07db0b7
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Exploration Rule
+
+Do not get trapped in a local minimum around one idea family.
+
+- If the last two attempts were recurrence-focused, the next attempt must come from a different family.
+- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+- Incremental tweaks to an already-winning mechanism are lower priority than exploring a new mechanism with comparable upside.
+- Recurrence refinements are allowed only when fixing a concrete bug or when the controller explicitly permits that family.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 1/6
+- Current best local result: val_bpb=1.98093028 description=loop:loop:loop:embed_shift_lexical artifact_bytes=7256851.
+
+Recent local results:
+- 2026-03-20T22:22:28+00:00 desc=loop:loop:token_recur_gate val_bpb=2.168084 status=keep artifact=7089741
+- 2026-03-20T22:37:38+00:00 desc=loop:loop:delta_recur_gate val_bpb=2.167197 status=keep artifact=7092596
+- 2026-03-20T22:54:10+00:00 desc=loop:loop:causal_shift_mix val_bpb=2.034630 status=keep artifact=7206334
+- 2026-03-20T23:09:59+00:00 desc=loop:loop:control_lr_boost val_bpb=1.991249 status=keep artifact=7201940
+- 2026-03-20T23:26:08+00:00 desc=loop:loop:loop:embed_shift_lexical val_bpb=1.980930 status=keep artifact=7256851
+
+Prior loop attempts:
+- family=recurrence desc=loop:recur6_shared_core decision=revert status=crash val_bpb=0.000000 hypothesis=Tie the heavy attention and MLP matrices across depth by reusing a 6-block core over 9 effective layers, while keeping per-layer residual-mix and scale tensors. This should improve quality per artifact byte by adding effective depth recurrence without collapsing all layer-specific behavior. crash_excerpt=Traceback (most recent call last): | RuntimeError: std::bad_cast
+- family=architecture_non_recurrent desc=loop:skip_rms_norm decision=revert status=keep val_bpb=2.186455 hypothesis=Normalize encoder-to-decoder skip activations with RMSNorm before applying the learned skip weights. This should make the U-Net-style skip path more stable across depth and reduce the burden on per-channel skip gates to compensate for activation scale drift, improving parameter efficiency at essentially zero artifact cost.
+- family=recurrence desc=loop:loop:last_block_recur1 decision=keep status=keep val_bpb=2.169912 hypothesis=Add one zero-initialized recurrent refinement pass over the final decoder block, gated by a learned vector. This keeps the model exactly at baseline at initialization, adds negligible parameters, and tests whether a small amount of extra shared-depth compute improves local MLX quality without the instability of fully shared-core recurrence.
+- family=recurrence desc=loop:loop:train_recur_scale decision=keep status=keep val_bpb=2.168682 hypothesis=The current MLX optimizer split leaves top-level control tensors like `recur_scale` outside every optimizer group, so the zero-init final-block recurrence cannot actually learn. Training that gate should turn the existing extra-depth path from a no-op into a real parameter-efficient recurrence signal with negligible artifact cost.
+- family=recurrence desc=loop:loop:token_recur_gate decision=keep status=keep val_bpb=2.168084 hypothesis=The current last-block recurrence uses a fixed learned vector, so every token gets the same amount of extra depth. Reusing that vector as a token-conditioned router should focus recurrence on harder states while keeping parameter cost essentially unchanged, improving quality per artifact byte.
+- family=recurrence desc=loop:loop:delta_recur_gate decision=keep status=keep val_bpb=2.167197 hypothesis=The current token-conditioned recurrence gate only looks at the pre-update hidden state, so it may spend extra depth on tokens that are salient but not actually in need of refinement. Adding a second zero-init control vector that gates on the normalized recurrent delta should focus the final shared block on tokens where the proposed update is large and coherent, improving quality per parameter with only one extra dim-sized tensor.
+- family=architecture_non_recurrent desc=loop:loop:causal_shift_mix decision=keep status=keep val_bpb=2.034630 hypothesis=Add a zero-initialized per-channel causal token-shift path inside every block so the model can cheaply interpolate each state toward the previous token before attention/MLP. This gives the small SP1024 model an explicit bigram/local-smoothing mechanism at negligible artifact cost while preserving exact baseline behavior at initialization.
+- family=optimizer_schedule desc=loop:loop:control_lr_boost decision=keep status=keep val_bpb=1.991249 hypothesis=The zero-init control tensors introduced by recent recurrence and causal-shift changes likely learn too slowly when they share the generic scalar Adam schedule. Giving only those routing and mixing controls their own boosted LR should help them leave the baseline manifold earlier without destabilizing the large matrix updates.
+- family=architecture_non_recurrent desc=loop:loop:loop:embed_shift_lexical decision=keep status=keep val_bpb=1.980930 hypothesis=The current causal shift path only mixes each block toward the previous token's current hidden state, which can lose lexical bigram information after several layers. Adding a separate zero-initialized per-channel shortcut from the previous token's original embedding should preserve cheap token-identity context across depth and improve compression at negligible artifact cost.
+
+Family constraint:
+No family is blocked this iteration, but prefer exploration over local hill-climbing.
+
+Instructions for this iteration:
+1. Inspect the target file and current results.
+2. Make exactly one coherent improvement attempt in the target file.
+3. Do not run training yourself. The controller will run the experiment after you finish editing.
+4. Do not modify files outside the target file.
+5. Do not edit the autoresearch scripts or prompt files.
+6. Keep the change bounded and explain why it is novel relative to existing prior art.
+7. Avoid repeating prior failed ideas unless you are explicitly fixing the failure mode and can state how.
+8. Your chosen `idea_family` must respect the family constraint.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment.
+
+mcp: glean_default starting
+2026-03-20T23:28:48.461019Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer resource_metadata=\"https://scio-prod-be.glean.com/.well-known/oauth-protected-resource/mcp/default\", error=\"invalid_token\", error_description=\"Authentication required\"" })
+mcp: glean_default failed: The glean_default MCP server is not logged in. Run `codex mcp login glean_default`.
+mcp startup: failed: glean_default
+exec
+/bin/zsh -lc "sed -n '1,260p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc 'rg -n "embed_shift|causal_shift|recur|optimizer|lr_boost|skip|LoRA|TTT|sliding|window|tokenizer|eval" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc 'tail -n 20 autoresearch/results.tsv' in /Users/matthewzhao/workspace/parameter-golf succeeded in 30ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+
+ succeeded in 14ms:
+timestamp	commit	backend	script	run_id	metric_name	val_bpb	artifact_bytes	status	description	log_path
+2026-03-20T06:50:02+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065002z	missing	0.00000000	50195	crash	baseline local mlx	autoresearch/logs/mlx_20260320t065002z.log
+2026-03-20T10:32:57+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065032z	final_int8_zlib_roundtrip_exact	8.28069876	5141583	keep	baseline local mlx	autoresearch/logs/mlx_20260320t065032z.log
+2026-03-20T19:50:51+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t193451z	final_int8_zlib_roundtrip_exact	2.17165901	7077574	keep	baseline local mlx fast	autoresearch/logs/mlx_20260320t193451z.log
+2026-03-20T21:03:20+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t205111z	missing	0.00000000	51688	crash	loop:recur6_shared_core	autoresearch/logs/mlx_20260320t205111z.log
+2026-03-20T21:18:06+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t210452z	final_int8_zlib_roundtrip_exact	2.18645483	7090798	keep	loop:skip_rms_norm	autoresearch/logs/mlx_20260320t210452z.log
+2026-03-20T21:34:12+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t211952z	final_int8_zlib_roundtrip_exact	2.16991185	7078014	keep	loop:loop:last_block_recur1	autoresearch/logs/mlx_20260320t211952z.log
+2026-03-20T22:07:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t215243z	final_int8_zlib_roundtrip_exact	2.16868237	7079932	keep	loop:loop:train_recur_scale	autoresearch/logs/mlx_20260320t215243z.log
+2026-03-20T22:22:28+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t220834z	final_int8_zlib_roundtrip_exact	2.16808440	7089741	keep	loop:loop:token_recur_gate	autoresearch/logs/mlx_20260320t220834z.log
+2026-03-20T22:37:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t222334z	final_int8_zlib_roundtrip_exact	2.16719703	7092596	keep	loop:loop:delta_recur_gate	autoresearch/logs/mlx_20260320t222334z.log
+2026-03-20T22:54:10+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t224002z	final_int8_zlib_roundtrip_exact	2.03463047	7206334	keep	loop:loop:causal_shift_mix	autoresearch/logs/mlx_20260320t224002z.log
+2026-03-20T23:09:59+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t225541z	final_int8_zlib_roundtrip_exact	1.99124863	7201940	keep	loop:loop:control_lr_boost	autoresearch/logs/mlx_20260320t225541z.log
+2026-03-20T23:26:08+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t231055z	final_int8_zlib_roundtrip_exact	1.98093028	7256851	keep	loop:loop:loop:embed_shift_lexical	autoresearch/logs/mlx_20260320t231055z.log
+ succeeded in 40ms:
+26:import mlx.optimizers as optim
+44:    # Data / tokenizer.
+46:    tokenizer_path: str = os.environ.get("TOKENIZER_PATH", "./data/tokenizers/fineweb_1024_bpe.model")
+61:    # memory pressure without changing the effective optimizer batch.
+66:    mlx_eager_eval: bool = bool(int(os.environ.get("MLX_EAGER_EVAL", "1")))
+84:    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+130:        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales",
+375:        self.embed_shift_scale = mx.zeros((dim,), dtype=mx.float32)
+388:        x = x + self.embed_shift_scale.astype(x.dtype)[None, None, :] * x0_shifted
+397:    # - encoder half accumulates skip tensors
+398:    # - decoder half consumes reversed skips with learned skip_weights
+399:    # - optional learned token-conditioned recurrence on the final decoder block for extra depth per parameter
+403:                 qk_gain_init: float, decoder_recurrence_steps: int):
+407:        if decoder_recurrence_steps < 0:
+408:            raise ValueError(f"decoder_recurrence_steps must be non-negative, got {decoder_recurrence_steps}")
+411:        self.decoder_recurrence_steps = decoder_recurrence_steps
+416:        self.num_skip_weights = min(self.num_encoder_layers, self.num_decoder_layers)
+417:        self.skip_weights = mx.ones((self.num_skip_weights, dim), dtype=mx.float32)
+418:        self.recur_scale = mx.zeros((dim,), dtype=mx.float32)
+419:        self.recur_scale_delta = mx.zeros((dim,), dtype=mx.float32)
+exec
+/bin/zsh -lc "sed -n '560,940p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '260,560p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+class TokenLoader:
+    def __init__(
+        self,
+        pattern: str,
+        log_fn: Callable[[str], None] | None = None,
+        dataset_name: str = "",
+    ):
+        self.stream = TokenStream(pattern, log_fn=log_fn, dataset_name=dataset_name)
+
+    def next_batch(self, batch_tokens: int, seq_len: int) -> tuple[mx.array, mx.array]:
+        usable = (batch_tokens // seq_len) * seq_len
+        if usable <= 0:
+            raise ValueError(f"token budget too small for seq_len={seq_len}")
+        chunk = self.stream.take(usable + 1)
+        x = chunk[:-1].reshape(-1, seq_len)
+        y = chunk[1:].reshape(-1, seq_len)
+        return mx.array(x, dtype=mx.int32), mx.array(y, dtype=mx.int32)
+
+
+# ==============================================================================
+ succeeded in 0ms:
+        )
+        self.adam_control = optim.Adam(
+            learning_rate=args.scalar_lr * args.control_lr_scale,
+            betas=[args.beta1, args.beta2],
+            eps=args.adam_eps,
+            bias_correction=True,
+        )
+        self.adam_scalar = optim.Adam(
+            learning_rate=args.scalar_lr,
+            betas=[args.beta1, args.beta2],
+            eps=args.adam_eps,
+            bias_correction=True,
+        )
+
+    def step(self, model: GPT, grads_tree: dict, step: int, lr_mul: float) -> None:
+        params = dict(tree_flatten(model.parameters()))
+        grads = dict(tree_flatten(grads_tree))
+        updated = dict(params)
+
+        updated.update(self.muon.step(params, grads, step=step, lr_mul=lr_mul))
+exec
+/bin/zsh -lc "sed -n '940,1220p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        sp, args.vocab_size
+    )
+
+    # ==============================================================================
+    # TRAINING SETUP
+    # ==============================================================================
+    mx.random.seed(args.seed)
+
+    train_loader = TokenLoader(args.train_files, log_fn=log, dataset_name=dataset_name)
+
+    # ==============================================================================
+    # MODEL + OPTIMIZER SETUP
+    # ==============================================================================
+    model = GPT(
+        vocab_size=args.vocab_size,
+        num_layers=args.num_layers,
+        dim=args.model_dim,
+        num_heads=args.num_heads,
+        num_kv_heads=args.num_kv_heads,
+        mlp_mult=args.mlp_mult,
+exec
+/bin/zsh -lc "rg --files records | rg 'README'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md
+records/track_10min_16mb/2026-03-18_FP16Embed_WD3600/README.md
+records/track_10min_16mb/2026-03-18_LongContextSeq2048/README.md
+records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md
+records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md
+records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md
+records/track_10min_16mb/2026-03-18_LowerLR/README.md
+records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/README.md
+records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md
+records/track_10min_16mb/2026-03-19_10L_MixedPrecision/README.md
+exec
+/bin/zsh -lc "rg -n \"test-time|TTT|recurr|recur|sliding window|tokenizer|bitnet|quant|muon wd|embed shift|causal shift\" records README.md autoresearch -g 'README*'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+README.md:6:**OpenAI Model Craft Challenge: Parameter Golf** is a challenge to train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set (tokenizer-agnostic, bits per byte).
+README.md:8:This challenge is heavily inspired by the [NanoGPT Speedrunning](https://github.com/KellerJordan/modded-nanogpt) challenge, where participants compete to train a model that reaches 3.28 FineWeb validation loss as quickly as possible. We're excited to see how optimizing for a parameter-constrained setting pushes people toward unique architectures (test-time compute, aggressive parameter tying, depth recurrence, low-rank training, ...), compression schemes (low precision, QAT, bitnets, novel tokenizers, ...), and other creative submissions (test-time training, long context, megakernels ...). 
+README.md:36:| Lora TTT | 1.1928 | samacqua | Test-time training with LORAs | 2026-03-19 | [info](records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md) |
+README.md:74:This populates `./data/datasets/fineweb10B_sp1024/` and `./data/tokenizers/`.
+README.md:125:TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+README.md:134:For dataset export, tokenizer export, and docs-cache rebuild instructions, see [data/README.md](data/README.md).
+README.md:168:2. If changes are made to the tokenizer or dataset, prove with certainty that the val_bpb is correctly calculated. Submissions that edit the tokenizer will be examined much more carefully, since bugs may unjustly improve your score.
+autoresearch/README.md:10:The target is the actual Parameter Golf objective: train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set with a tokenizer-agnostic bits-per-byte metric.
+autoresearch/README.md:20:- LoRA test-time training
+autoresearch/README.md:22:- mixed-precision quantization schemes
+autoresearch/README.md:46:  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+autoresearch/README.md:58:  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+autoresearch/README.md:72:  --experiment-env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md:19:TOKENIZER_PATH=/tmp/fineweb_quasi10Bfrom50B_50keval_sp1024_v0/tokenizers/fineweb_1024_bpe.model \
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md:40:- Best pre-quant eval at stop: `val_loss:1.9837`, `val_bpb:1.1749`
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md:41:- Post-quant roundtrip eval: `val_loss:2.0386`, `val_bpb:1.2074`
+records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md:5:- published `fineweb10B_sp1024` dataset and tokenizer loaded from the new Hugging Face export
+records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md:20:TOKENIZER_PATH=/root/code/parameter-golf/data/tokenizers/fineweb_1024_bpe.model \
+records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md:30:- Pre-quant eval at stop: `val_loss:2.0606`, `val_bpb:1.2172`
+records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md:31:- Post-quant roundtrip eval: `val_loss:2.0727`, `val_bpb:1.2244`
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+This record captures `LoRA TTT`: the naive baseline model with document-aware LoRA test-time training at evaluation.
+
+## Method
+
+**Training** is identical to the naive baseline.
+
+**Evaluation** adds per-document LoRA test-time training (TTT). For each document in the validation set:
+1. Find document boundaries using BOS tokens
+2. Split the document into overlapping chunks (chunk_size=256 within eval_seq_len=1024 context windows)
+3. For each chunk, score it (accumulate loss/bytes for BPB), *then* train rank-8 LoRA adapters on that chunk's loss (so you only train on the context -- no leakage)
+4. Reset LoRA parameters between documents (no leakake across documents)
+
+Documents are batched (batch_size=64) and sorted by length for efficiency. The LoRA adapters target `lm_head`, `c_q`, and `c_v` projections in all transformer blocks. A single Adam optimizer with `lr=0.01, betas=(0.9, 0.95)` trains all LoRA parameters with one gradient step per chunk.
+
+## Notes
+
+This is very similar to [a record I submmited to the modded nano-gpt speedrun repo](https://samacquaviva.com/projects/nanogpt/).
+The major addition is to make the test-time training ~5x faster by using LoRAs: this let's you have per-sequence adaptation (no leaking between validation sequences) while still batching.
+
+This is not a heavily optimized run: I just wanted to plant the TTT seed.
+exec
+/bin/zsh -lc "sed -n '1,160p' records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+# Sliding Window + FP16 Embed + 10L + Muon WD + Overtone Init
+
+**Mean val_bpb: 1.1748** (3 seeds, p<0.001)
+
+## Key Techniques
+
+1. **Sliding window evaluation** (stride=64, seq_len=1024): Every token scored with 960+ context instead of 0-1023 average. Compiled `forward_logits` method for efficient batch inference.
+
+2. **FP16 tied embedding export**: Keep `tok_emb.weight` in fp16 — int8 errors compound through both input and output paths.
+
+3. **10 transformer layers** (up from 9): Muon weight decay compresses enough to fit the extra layer.
+
+4. **Decoupled weight decay for Muon optimizer** (0.02): Improves generalization and quantization robustness.
+
+5. **Overtone spectral embedding init**: SVD power-law spectrum shaping (`S_k ~ k^{-0.5}`).
+
+6. **Phase-transition residual mixing**: Sigmoid-scheduled `resid_mix` initialization.
+
+## Results
+
+exec
+/bin/zsh -lc "sed -n '1,180p' records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+This record implements sliding window evaluation, showing that eval strategies alone can provide significant improvements.
+
+**Note on `train_gpt.py`:** The included script contains some unused experimental code paths (QAT, looped architectures) that are **all disabled by default** and were not active during this run. Only the sliding window evaluation code (`eval_val_sliding`, `forward_logits`, `EVAL_STRIDE`, `EVAL_BATCH_SEQS`) is used. The command below shows the exact invocation.
+
+## Key Idea: Sliding Window Evaluation
+
+The baseline evaluates by chopping the validation set into non-overlapping 1024-token chunks. The problem is that the first token in each chunk has zero context. On average, each token gets ~512 tokens of context.
+
+Sliding window evaluation uses overlapping windows with a configurable stride. With `EVAL_STRIDE=64` and `TRAIN_SEQ_LEN=1024`, each window advances by 64 tokens, but only the rightmost 64 tokens (which have 960+ tokens of context) are scored. Every token in the validation set is scored exactly once, but with near-maximum context.
+
+## Results
+
+| Metric | Naive Baseline | This Submission |
+|---|---|---|
+| Pre-quant val_bpb | 1.2172 | 1.2196 |
+| **Post-quant val_bpb** | **1.2244** | **1.1925** |
+| **Improvement** | — | **-0.0319** |
+| Training steps | 13,780 | 13,450 |
+| Eval time (8xH100) | ~16s | 70s |
+| Artifact size | 15,863,489 bytes | 15,874,829 bytes |
+Plan update
+I inspected the current MLX script, local results, and the relevant record READMEs. The next attempt will stay bounded to `train_gpt_mlx.py` and explore `test_time_compute` rather than another training-side recurrence tweak.
+  → Factor the existing final-block recurrence into a helper so training behavior stays unchanged
+  • Add eval-only adaptive extra recurrence passes gated by the learned recurrence router
+  • Wire the eval path/logging to use the new test-time compute setting and sanity-check the file
+exec
+/bin/zsh -lc "sed -n '320,500p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+            raise ValueError("head_dim must be even for RoPE")
+        kv_dim = self.num_kv_heads * self.head_dim
+        self.c_q = CastedLinear(dim, dim)
+        self.c_k = CastedLinear(dim, kv_dim)
+        self.c_v = CastedLinear(dim, kv_dim)
+        self.proj = CastedLinear(dim, dim)
+        self.q_gain = mx.ones((num_heads,), dtype=mx.float32) * qk_gain_init
+        self.rope = nn.RoPE(self.head_dim, traditional=False, base=rope_base)
+        self.scale = self.head_dim ** -0.5
+
+    def __call__(self, x: mx.array) -> mx.array:
+        bsz, seqlen, dim = x.shape
+        q = self.c_q(x).reshape(bsz, seqlen, self.num_heads, self.head_dim).transpose(0, 2, 1, 3)
+        k = self.c_k(x).reshape(bsz, seqlen, self.num_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
+        v = self.c_v(x).reshape(bsz, seqlen, self.num_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
+
+        q = self.rope(rms_norm(q).astype(COMPUTE_DTYPE))
+        k = self.rope(rms_norm(k).astype(COMPUTE_DTYPE))
+        q = q * self.q_gain.astype(q.dtype)[None, :, None, None]
+        y = mx.fast.scaled_dot_product_attention(q, k, v, scale=self.scale, mask="causal")
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -84,2 +84,5 @@
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_steps: int = int(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_threshold: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_THRESHOLD", 0.05))
++    eval_adaptive_recurrence_scale: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_SCALE", 0.5))
+ 
+@@ -436,3 +439,40 @@
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def apply_final_block_recurrence(
++        self,
++        x: mx.array,
++        x0: mx.array,
++        steps: int,
++        gate_threshold: float | None = None,
++        delta_scale: float = 1.0,
++    ) -> mx.array:
++        if steps <= 0:
++            return x
++        # The learned recurrence router already estimates which token states want extra depth.
++        # At evaluation we can reuse that signal to spend additional shared-block compute only
++        # where the model is still asking for refinement, without changing the training path.
++        recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
++        recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
++        last_block = self.blocks[-1]
++        for _ in range(steps):
++            refined = last_block(x, x0)
++            recur_delta = refined - x
++            recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
++            recur_gate_logits = recur_gate_logits + mx.sum(
++                rms_norm(recur_delta) * recur_delta_router,
++                axis=-1,
++                keepdims=True,
++            )
++            recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
++            if gate_threshold is not None:
++                recur_gate = recur_gate * (recur_gate > gate_threshold).astype(recur_gate.dtype)
++            x = x + (delta_scale * recur_gate) * recur_delta
++        return x
++
++    def hidden_states(
++        self,
++        input_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+@@ -451,26 +491,31 @@
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+-        if self.decoder_recurrence_steps:
+-            # Route extra-depth compute using both the current token state and the proposed update.
+-            # The delta term biases recurrence toward tokens whose shared extra block wants to make
+-            # a large, coherent change, instead of only routing on the pre-update hidden state.
+-            recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+-            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+-            last_block = self.blocks[-1]
+-            for _ in range(self.decoder_recurrence_steps):
+-                refined = last_block(x, x0)
+-                recur_delta = refined - x
+-                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+-                recur_gate_logits = recur_gate_logits + mx.sum(
+-                    rms_norm(recur_delta) * recur_delta_router,
+-                    axis=-1,
+-                    keepdims=True,
+-                )
+-                recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+-                x = x + recur_gate * recur_delta
++        x = self.apply_final_block_recurrence(x, x0, self.decoder_recurrence_steps)
++        x = self.apply_final_block_recurrence(
++            x,
++            x0,
++            eval_adaptive_recurrence_steps,
++            gate_threshold=eval_adaptive_recurrence_threshold,
++            delta_scale=eval_adaptive_recurrence_scale,
++        )
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids)
++
++    def loss(
++        self,
++        input_ids: mx.array,
++        target_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(
++            input_ids,
++            eval_adaptive_recurrence_steps=eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=eval_adaptive_recurrence_scale,
++        ).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+apply_patch(auto_approved=true) exited 0 in 146ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 3f5c4cf5be8557077d887523cfe1de710201af3c..71f6ee474dd8651027e3a113a8034237957aaa62
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -82,6 +82,9 @@
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_steps: int = int(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_threshold: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_THRESHOLD", 0.05))
++    eval_adaptive_recurrence_scale: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_SCALE", 0.5))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -434,7 +437,44 @@
+         c = self.logit_softcap
+         return c * mx.tanh(logits / c)
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def apply_final_block_recurrence(
++        self,
++        x: mx.array,
++        x0: mx.array,
++        steps: int,
++        gate_threshold: float | None = None,
++        delta_scale: float = 1.0,
++    ) -> mx.array:
++        if steps <= 0:
++            return x
++        # The learned recurrence router already estimates which token states want extra depth.
++        # At evaluation we can reuse that signal to spend additional shared-block compute only
++        # where the model is still asking for refinement, without changing the training path.
++        recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
++        recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
++        last_block = self.blocks[-1]
++        for _ in range(steps):
++            refined = last_block(x, x0)
++            recur_delta = refined - x
++            recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
++            recur_gate_logits = recur_gate_logits + mx.sum(
++                rms_norm(recur_delta) * recur_delta_router,
++                axis=-1,
++                keepdims=True,
++            )
++            recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
++            if gate_threshold is not None:
++                recur_gate = recur_gate * (recur_gate > gate_threshold).astype(recur_gate.dtype)
++            x = x + (delta_scale * recur_gate) * recur_delta
++        return x
++
++    def hidden_states(
++        self,
++        input_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         x0 = x
+         skips: list[mx.array] = []
+@@ -449,30 +489,35 @@
+             if skips:
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+-        if self.decoder_recurrence_steps:
+-            # Route extra-depth compute using both the current token state and the proposed update.
+-            # The delta term biases recurrence toward tokens whose shared extra block wants to make
+-            # a large, coherent change, instead of only routing on the pre-update hidden state.
+-            recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+-            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+-            last_block = self.blocks[-1]
+-            for _ in range(self.decoder_recurrence_steps):
+-                refined = last_block(x, x0)
+-                recur_delta = refined - x
+-                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+-                recur_gate_logits = recur_gate_logits + mx.sum(
+-                    rms_norm(recur_delta) * recur_delta_router,
+-                    axis=-1,
+-                    keepdims=True,
+-                )
+-                recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+-                x = x + recur_gate * recur_delta
++        x = self.apply_final_block_recurrence(x, x0, self.decoder_recurrence_steps)
++        x = self.apply_final_block_recurrence(
++            x,
++            x0,
++            eval_adaptive_recurrence_steps,
++            gate_threshold=eval_adaptive_recurrence_threshold,
++            delta_scale=eval_adaptive_recurrence_scale,
++        )
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids)
++
++    def loss(
++        self,
++        input_ids: mx.array,
++        target_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(
++            input_ids,
++            eval_adaptive_recurrence_steps=eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=eval_adaptive_recurrence_scale,
++        ).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 3f5c4cf5be8557077d887523cfe1de710201af3c..71f6ee474dd8651027e3a113a8034237957aaa62
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -82,6 +82,9 @@
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_steps: int = int(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_threshold: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_THRESHOLD", 0.05))
++    eval_adaptive_recurrence_scale: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_SCALE", 0.5))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -434,7 +437,44 @@
+         c = self.logit_softcap
+         return c * mx.tanh(logits / c)
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def apply_final_block_recurrence(
++        self,
++        x: mx.array,
++        x0: mx.array,
++        steps: int,
++        gate_threshold: float | None = None,
++        delta_scale: float = 1.0,
++    ) -> mx.array:
++        if steps <= 0:
++            return x
++        # The learned recurrence router already estimates which token states want extra depth.
++        # At evaluation we can reuse that signal to spend additional shared-block compute only
++        # where the model is still asking for refinement, without changing the training path.
++        recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
++        recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
++        last_block = self.blocks[-1]
++        for _ in range(steps):
++            refined = last_block(x, x0)
++            recur_delta = refined - x
++            recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
++            recur_gate_logits = recur_gate_logits + mx.sum(
++                rms_norm(recur_delta) * recur_delta_router,
++                axis=-1,
++                keepdims=True,
++            )
++            recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
++            if gate_threshold is not None:
++                recur_gate = recur_gate * (recur_gate > gate_threshold).astype(recur_gate.dtype)
++            x = x + (delta_scale * recur_gate) * recur_delta
++        return x
++
++    def hidden_states(
++        self,
++        input_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         x0 = x
+         skips: list[mx.array] = []
+@@ -449,30 +489,35 @@
+             if skips:
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+-        if self.decoder_recurrence_steps:
+-            # Route extra-depth compute using both the current token state and the proposed update.
+-            # The delta term biases recurrence toward tokens whose shared extra block wants to make
+-            # a large, coherent change, instead of only routing on the pre-update hidden state.
+-            recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+-            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+-            last_block = self.blocks[-1]
+-            for _ in range(self.decoder_recurrence_steps):
+-                refined = last_block(x, x0)
+-                recur_delta = refined - x
+-                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+-                recur_gate_logits = recur_gate_logits + mx.sum(
+-                    rms_norm(recur_delta) * recur_delta_router,
+-                    axis=-1,
+-                    keepdims=True,
+-                )
+-                recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+-                x = x + recur_gate * recur_delta
++        x = self.apply_final_block_recurrence(x, x0, self.decoder_recurrence_steps)
++        x = self.apply_final_block_recurrence(
++            x,
++            x0,
++            eval_adaptive_recurrence_steps,
++            gate_threshold=eval_adaptive_recurrence_threshold,
++            delta_scale=eval_adaptive_recurrence_scale,
++        )
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids)
++
++    def loss(
++        self,
++        input_ids: mx.array,
++        target_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(
++            input_ids,
++            eval_adaptive_recurrence_steps=eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=eval_adaptive_recurrence_scale,
++        ).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -1021,2 +1021,13 @@
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(
++            x,
++            y,
++            eval_adaptive_recurrence_steps=args.eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=args.eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=args.eval_adaptive_recurrence_scale,
++        ),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+@@ -1048,3 +1059,4 @@
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+-        f"decoder_recurrence_steps:{args.decoder_recurrence_steps}"
++        f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
++        f"eval_adaptive_recurrence_steps:{args.eval_adaptive_recurrence_steps}"
+     )
+@@ -1065,2 +1077,6 @@
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_adaptive_recurrence:steps={args.eval_adaptive_recurrence_steps} "
++        f"threshold={args.eval_adaptive_recurrence_threshold} scale={args.eval_adaptive_recurrence_scale}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+@@ -1104,3 +1120,3 @@
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+@@ -1122,3 +1138,3 @@
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+@@ -1203,3 +1219,3 @@
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+apply_patch(auto_approved=true) exited 0 in 194ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 3f5c4cf5be8557077d887523cfe1de710201af3c..5d14891d0e80e730040bc9c3c915b4fe6f50c93f
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -82,6 +82,9 @@
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_steps: int = int(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_threshold: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_THRESHOLD", 0.05))
++    eval_adaptive_recurrence_scale: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_SCALE", 0.5))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -434,7 +437,44 @@
+         c = self.logit_softcap
+         return c * mx.tanh(logits / c)
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def apply_final_block_recurrence(
++        self,
++        x: mx.array,
++        x0: mx.array,
++        steps: int,
++        gate_threshold: float | None = None,
++        delta_scale: float = 1.0,
++    ) -> mx.array:
++        if steps <= 0:
++            return x
++        # The learned recurrence router already estimates which token states want extra depth.
++        # At evaluation we can reuse that signal to spend additional shared-block compute only
++        # where the model is still asking for refinement, without changing the training path.
++        recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
++        recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
++        last_block = self.blocks[-1]
++        for _ in range(steps):
++            refined = last_block(x, x0)
++            recur_delta = refined - x
++            recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
++            recur_gate_logits = recur_gate_logits + mx.sum(
++                rms_norm(recur_delta) * recur_delta_router,
++                axis=-1,
++                keepdims=True,
++            )
++            recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
++            if gate_threshold is not None:
++                recur_gate = recur_gate * (recur_gate > gate_threshold).astype(recur_gate.dtype)
++            x = x + (delta_scale * recur_gate) * recur_delta
++        return x
++
++    def hidden_states(
++        self,
++        input_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         x0 = x
+         skips: list[mx.array] = []
+@@ -449,30 +489,35 @@
+             if skips:
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+-        if self.decoder_recurrence_steps:
+-            # Route extra-depth compute using both the current token state and the proposed update.
+-            # The delta term biases recurrence toward tokens whose shared extra block wants to make
+-            # a large, coherent change, instead of only routing on the pre-update hidden state.
+-            recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+-            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+-            last_block = self.blocks[-1]
+-            for _ in range(self.decoder_recurrence_steps):
+-                refined = last_block(x, x0)
+-                recur_delta = refined - x
+-                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+-                recur_gate_logits = recur_gate_logits + mx.sum(
+-                    rms_norm(recur_delta) * recur_delta_router,
+-                    axis=-1,
+-                    keepdims=True,
+-                )
+-                recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+-                x = x + recur_gate * recur_delta
++        x = self.apply_final_block_recurrence(x, x0, self.decoder_recurrence_steps)
++        x = self.apply_final_block_recurrence(
++            x,
++            x0,
++            eval_adaptive_recurrence_steps,
++            gate_threshold=eval_adaptive_recurrence_threshold,
++            delta_scale=eval_adaptive_recurrence_scale,
++        )
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids)
++
++    def loss(
++        self,
++        input_ids: mx.array,
++        target_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(
++            input_ids,
++            eval_adaptive_recurrence_steps=eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=eval_adaptive_recurrence_scale,
++        ).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+@@ -974,6 +1019,17 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(
++            x,
++            y,
++            eval_adaptive_recurrence_steps=args.eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=args.eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=args.eval_adaptive_recurrence_scale,
++        ),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1001,7 +1057,8 @@
+         f"model_params:{n_params} vocab_size:{args.vocab_size} layers:{args.num_layers} "
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+-        f"decoder_recurrence_steps:{args.decoder_recurrence_steps}"
++        f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
++        f"eval_adaptive_recurrence_steps:{args.eval_adaptive_recurrence_steps}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+@@ -1018,6 +1075,10 @@
+         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_adaptive_recurrence:steps={args.eval_adaptive_recurrence_steps} "
++        f"threshold={args.eval_adaptive_recurrence_threshold} scale={args.eval_adaptive_recurrence_scale}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+     log(
+         f"dtypes tok_emb:{model.tok_emb.weight.dtype} "
+@@ -1057,7 +1118,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1075,7 +1136,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1156,7 +1217,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 3f5c4cf5be8557077d887523cfe1de710201af3c..5d14891d0e80e730040bc9c3c915b4fe6f50c93f
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -82,6 +82,9 @@
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_steps: int = int(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_threshold: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_THRESHOLD", 0.05))
++    eval_adaptive_recurrence_scale: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_SCALE", 0.5))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -434,7 +437,44 @@
+         c = self.logit_softcap
+         return c * mx.tanh(logits / c)
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def apply_final_block_recurrence(
++        self,
++        x: mx.array,
++        x0: mx.array,
++        steps: int,
++        gate_threshold: float | None = None,
++        delta_scale: float = 1.0,
++    ) -> mx.array:
++        if steps <= 0:
++            return x
++        # The learned recurrence router already estimates which token states want extra depth.
++        # At evaluation we can reuse that signal to spend additional shared-block compute only
++        # where the model is still asking for refinement, without changing the training path.
++        recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
++        recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
++        last_block = self.blocks[-1]
++        for _ in range(steps):
++            refined = last_block(x, x0)
++            recur_delta = refined - x
++            recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
++            recur_gate_logits = recur_gate_logits + mx.sum(
++                rms_norm(recur_delta) * recur_delta_router,
++                axis=-1,
++                keepdims=True,
++            )
++            recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
++            if gate_threshold is not None:
++                recur_gate = recur_gate * (recur_gate > gate_threshold).astype(recur_gate.dtype)
++            x = x + (delta_scale * recur_gate) * recur_delta
++        return x
++
++    def hidden_states(
++        self,
++        input_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         x0 = x
+         skips: list[mx.array] = []
+@@ -449,30 +489,35 @@
+             if skips:
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+-        if self.decoder_recurrence_steps:
+-            # Route extra-depth compute using both the current token state and the proposed update.
+-            # The delta term biases recurrence toward tokens whose shared extra block wants to make
+-            # a large, coherent change, instead of only routing on the pre-update hidden state.
+-            recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+-            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+-            last_block = self.blocks[-1]
+-            for _ in range(self.decoder_recurrence_steps):
+-                refined = last_block(x, x0)
+-                recur_delta = refined - x
+-                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+-                recur_gate_logits = recur_gate_logits + mx.sum(
+-                    rms_norm(recur_delta) * recur_delta_router,
+-                    axis=-1,
+-                    keepdims=True,
+-                )
+-                recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+-                x = x + recur_gate * recur_delta
++        x = self.apply_final_block_recurrence(x, x0, self.decoder_recurrence_steps)
++        x = self.apply_final_block_recurrence(
++            x,
++            x0,
++            eval_adaptive_recurrence_steps,
++            gate_threshold=eval_adaptive_recurrence_threshold,
++            delta_scale=eval_adaptive_recurrence_scale,
++        )
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids)
++
++    def loss(
++        self,
++        input_ids: mx.array,
++        target_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(
++            input_ids,
++            eval_adaptive_recurrence_steps=eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=eval_adaptive_recurrence_scale,
++        ).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+@@ -974,6 +1019,17 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(
++            x,
++            y,
++            eval_adaptive_recurrence_steps=args.eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=args.eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=args.eval_adaptive_recurrence_scale,
++        ),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1001,7 +1057,8 @@
+         f"model_params:{n_params} vocab_size:{args.vocab_size} layers:{args.num_layers} "
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+-        f"decoder_recurrence_steps:{args.decoder_recurrence_steps}"
++        f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
++        f"eval_adaptive_recurrence_steps:{args.eval_adaptive_recurrence_steps}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+@@ -1018,6 +1075,10 @@
+         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_adaptive_recurrence:steps={args.eval_adaptive_recurrence_steps} "
++        f"threshold={args.eval_adaptive_recurrence_threshold} scale={args.eval_adaptive_recurrence_scale}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+     log(
+         f"dtypes tok_emb:{model.tok_emb.weight.dtype} "
+@@ -1057,7 +1118,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1075,7 +1136,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1156,7 +1217,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+Plan update
+The edit is in place. I preserved the training forward path and added an eval-only adaptive recurrence branch that reuses the learned final-block router for extra test-time depth on selected tokens.
+  ✓ Factor the existing final-block recurrence into a helper so training behavior stays unchanged
+  ✓ Add eval-only adaptive extra recurrence passes gated by the learned recurrence router
+  → Wire the eval path/logging to use the new test-time compute setting and sanity-check the file
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 3f5c4cf5be8557077d887523cfe1de710201af3c..5d14891d0e80e730040bc9c3c915b4fe6f50c93f
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -82,6 +82,9 @@
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_steps: int = int(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_threshold: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_THRESHOLD", 0.05))
++    eval_adaptive_recurrence_scale: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_SCALE", 0.5))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -434,7 +437,44 @@
+         c = self.logit_softcap
+         return c * mx.tanh(logits / c)
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def apply_final_block_recurrence(
++        self,
++        x: mx.array,
++        x0: mx.array,
++        steps: int,
++        gate_threshold: float | None = None,
++        delta_scale: float = 1.0,
++    ) -> mx.array:
++        if steps <= 0:
++            return x
++        # The learned recurrence router already estimates which token states want extra depth.
++        # At evaluation we can reuse that signal to spend additional shared-block compute only
++        # where the model is still asking for refinement, without changing the training path.
++        recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
++        recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
++        last_block = self.blocks[-1]
++        for _ in range(steps):
++            refined = last_block(x, x0)
++            recur_delta = refined - x
++            recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
++            recur_gate_logits = recur_gate_logits + mx.sum(
++                rms_norm(recur_delta) * recur_delta_router,
++                axis=-1,
++                keepdims=True,
++            )
++            recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
++            if gate_threshold is not None:
++                recur_gate = recur_gate * (recur_gate > gate_threshold).astype(recur_gate.dtype)
++            x = x + (delta_scale * recur_gate) * recur_delta
++        return x
++
++    def hidden_states(
++        self,
++        input_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         x0 = x
+         skips: list[mx.array] = []
+@@ -449,30 +489,35 @@
+             if skips:
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+-        if self.decoder_recurrence_steps:
+-            # Route extra-depth compute using both the current token state and the proposed update.
+-            # The delta term biases recurrence toward tokens whose shared extra block wants to make
+-            # a large, coherent change, instead of only routing on the pre-update hidden state.
+-            recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+-            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+-            last_block = self.blocks[-1]
+-            for _ in range(self.decoder_recurrence_steps):
+-                refined = last_block(x, x0)
+-                recur_delta = refined - x
+-                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+-                recur_gate_logits = recur_gate_logits + mx.sum(
+-                    rms_norm(recur_delta) * recur_delta_router,
+-                    axis=-1,
+-                    keepdims=True,
+-                )
+-                recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+-                x = x + recur_gate * recur_delta
++        x = self.apply_final_block_recurrence(x, x0, self.decoder_recurrence_steps)
++        x = self.apply_final_block_recurrence(
++            x,
++            x0,
++            eval_adaptive_recurrence_steps,
++            gate_threshold=eval_adaptive_recurrence_threshold,
++            delta_scale=eval_adaptive_recurrence_scale,
++        )
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids)
++
++    def loss(
++        self,
++        input_ids: mx.array,
++        target_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(
++            input_ids,
++            eval_adaptive_recurrence_steps=eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=eval_adaptive_recurrence_scale,
++        ).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+@@ -974,6 +1019,17 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(
++            x,
++            y,
++            eval_adaptive_recurrence_steps=args.eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=args.eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=args.eval_adaptive_recurrence_scale,
++        ),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1001,7 +1057,8 @@
+         f"model_params:{n_params} vocab_size:{args.vocab_size} layers:{args.num_layers} "
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+-        f"decoder_recurrence_steps:{args.decoder_recurrence_steps}"
++        f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
++        f"eval_adaptive_recurrence_steps:{args.eval_adaptive_recurrence_steps}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+@@ -1018,6 +1075,10 @@
+         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_adaptive_recurrence:steps={args.eval_adaptive_recurrence_steps} "
++        f"threshold={args.eval_adaptive_recurrence_threshold} scale={args.eval_adaptive_recurrence_scale}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+     log(
+         f"dtypes tok_emb:{model.tok_emb.weight.dtype} "
+@@ -1057,7 +1118,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1075,7 +1136,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1156,7 +1217,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+exec
+/bin/zsh -lc 'python3 -m py_compile train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc 'git status --short train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+ M train_gpt_mlx.py
+exec
+/bin/zsh -lc 'git diff -- train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..5d14891 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -52,6 +52,7 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -80,6 +81,10 @@ class Hyperparameters:
+     logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
++    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_steps: int = int(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_threshold: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_THRESHOLD", 0.05))
++    eval_adaptive_recurrence_scale: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_SCALE", 0.5))
+ succeeded in 83ms:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 3f5c4cf5be8557077d887523cfe1de710201af3c..5d14891d0e80e730040bc9c3c915b4fe6f50c93f
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -82,6 +82,9 @@
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_steps: int = int(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_threshold: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_THRESHOLD", 0.05))
++    eval_adaptive_recurrence_scale: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_SCALE", 0.5))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -434,7 +437,44 @@
+         c = self.logit_softcap
+         return c * mx.tanh(logits / c)
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def apply_final_block_recurrence(
++        self,
++        x: mx.array,
++        x0: mx.array,
++        steps: int,
++        gate_threshold: float | None = None,
++        delta_scale: float = 1.0,
++    ) -> mx.array:
++        if steps <= 0:
++            return x
++        # The learned recurrence router already estimates which token states want extra depth.
++        # At evaluation we can reuse that signal to spend additional shared-block compute only
++        # where the model is still asking for refinement, without changing the training path.
++        recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
++        recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
++        last_block = self.blocks[-1]
++        for _ in range(steps):
++            refined = last_block(x, x0)
++            recur_delta = refined - x
++            recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
++            recur_gate_logits = recur_gate_logits + mx.sum(
++                rms_norm(recur_delta) * recur_delta_router,
++                axis=-1,
++                keepdims=True,
++            )
++            recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
++            if gate_threshold is not None:
++                recur_gate = recur_gate * (recur_gate > gate_threshold).astype(recur_gate.dtype)
++            x = x + (delta_scale * recur_gate) * recur_delta
++        return x
++
++    def hidden_states(
++        self,
++        input_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         x0 = x
+         skips: list[mx.array] = []
+@@ -449,30 +489,35 @@
+             if skips:
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+-        if self.decoder_recurrence_steps:
+-            # Route extra-depth compute using both the current token state and the proposed update.
+-            # The delta term biases recurrence toward tokens whose shared extra block wants to make
+-            # a large, coherent change, instead of only routing on the pre-update hidden state.
+-            recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+-            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+-            last_block = self.blocks[-1]
+-            for _ in range(self.decoder_recurrence_steps):
+-                refined = last_block(x, x0)
+-                recur_delta = refined - x
+-                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+-                recur_gate_logits = recur_gate_logits + mx.sum(
+-                    rms_norm(recur_delta) * recur_delta_router,
+-                    axis=-1,
+-                    keepdims=True,
+-                )
+-                recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+-                x = x + recur_gate * recur_delta
++        x = self.apply_final_block_recurrence(x, x0, self.decoder_recurrence_steps)
++        x = self.apply_final_block_recurrence(
++            x,
++            x0,
++            eval_adaptive_recurrence_steps,
++            gate_threshold=eval_adaptive_recurrence_threshold,
++            delta_scale=eval_adaptive_recurrence_scale,
++        )
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids)
++
++    def loss(
++        self,
++        input_ids: mx.array,
++        target_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(
++            input_ids,
++            eval_adaptive_recurrence_steps=eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=eval_adaptive_recurrence_scale,
++        ).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+@@ -974,6 +1019,17 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(
++            x,
++            y,
++            eval_adaptive_recurrence_steps=args.eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=args.eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=args.eval_adaptive_recurrence_scale,
++        ),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1001,7 +1057,8 @@
+         f"model_params:{n_params} vocab_size:{args.vocab_size} layers:{args.num_layers} "
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+-        f"decoder_recurrence_steps:{args.decoder_recurrence_steps}"
++        f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
++        f"eval_adaptive_recurrence_steps:{args.eval_adaptive_recurrence_steps}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+@@ -1018,6 +1075,10 @@
+         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_adaptive_recurrence:steps={args.eval_adaptive_recurrence_steps} "
++        f"threshold={args.eval_adaptive_recurrence_threshold} scale={args.eval_adaptive_recurrence_scale}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+     log(
+         f"dtypes tok_emb:{model.tok_emb.weight.dtype} "
+@@ -1057,7 +1118,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1075,7 +1136,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1156,7 +1217,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+exec
+/bin/zsh -lc 'git branch --show-current' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+main
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 3f5c4cf5be8557077d887523cfe1de710201af3c..5d14891d0e80e730040bc9c3c915b4fe6f50c93f
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -82,6 +82,9 @@
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_steps: int = int(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_threshold: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_THRESHOLD", 0.05))
++    eval_adaptive_recurrence_scale: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_SCALE", 0.5))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -434,7 +437,44 @@
+         c = self.logit_softcap
+         return c * mx.tanh(logits / c)
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def apply_final_block_recurrence(
++        self,
++        x: mx.array,
++        x0: mx.array,
++        steps: int,
++        gate_threshold: float | None = None,
++        delta_scale: float = 1.0,
++    ) -> mx.array:
++        if steps <= 0:
++            return x
++        # The learned recurrence router already estimates which token states want extra depth.
++        # At evaluation we can reuse that signal to spend additional shared-block compute only
++        # where the model is still asking for refinement, without changing the training path.
++        recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
++        recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
++        last_block = self.blocks[-1]
++        for _ in range(steps):
++            refined = last_block(x, x0)
++            recur_delta = refined - x
++            recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
++            recur_gate_logits = recur_gate_logits + mx.sum(
++                rms_norm(recur_delta) * recur_delta_router,
++                axis=-1,
++                keepdims=True,
++            )
++            recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
++            if gate_threshold is not None:
++                recur_gate = recur_gate * (recur_gate > gate_threshold).astype(recur_gate.dtype)
++            x = x + (delta_scale * recur_gate) * recur_delta
++        return x
++
++    def hidden_states(
++        self,
++        input_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         x0 = x
+         skips: list[mx.array] = []
+@@ -449,30 +489,35 @@
+             if skips:
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+-        if self.decoder_recurrence_steps:
+-            # Route extra-depth compute using both the current token state and the proposed update.
+-            # The delta term biases recurrence toward tokens whose shared extra block wants to make
+-            # a large, coherent change, instead of only routing on the pre-update hidden state.
+-            recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+-            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+-            last_block = self.blocks[-1]
+-            for _ in range(self.decoder_recurrence_steps):
+-                refined = last_block(x, x0)
+-                recur_delta = refined - x
+-                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+-                recur_gate_logits = recur_gate_logits + mx.sum(
+-                    rms_norm(recur_delta) * recur_delta_router,
+-                    axis=-1,
+-                    keepdims=True,
+-                )
+-                recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+-                x = x + recur_gate * recur_delta
++        x = self.apply_final_block_recurrence(x, x0, self.decoder_recurrence_steps)
++        x = self.apply_final_block_recurrence(
++            x,
++            x0,
++            eval_adaptive_recurrence_steps,
++            gate_threshold=eval_adaptive_recurrence_threshold,
++            delta_scale=eval_adaptive_recurrence_scale,
++        )
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids)
++
++    def loss(
++        self,
++        input_ids: mx.array,
++        target_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(
++            input_ids,
++            eval_adaptive_recurrence_steps=eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=eval_adaptive_recurrence_scale,
++        ).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+@@ -974,6 +1019,17 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(
++            x,
++            y,
++            eval_adaptive_recurrence_steps=args.eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=args.eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=args.eval_adaptive_recurrence_scale,
++        ),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1001,7 +1057,8 @@
+         f"model_params:{n_params} vocab_size:{args.vocab_size} layers:{args.num_layers} "
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+-        f"decoder_recurrence_steps:{args.decoder_recurrence_steps}"
++        f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
++        f"eval_adaptive_recurrence_steps:{args.eval_adaptive_recurrence_steps}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+@@ -1018,6 +1075,10 @@
+         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_adaptive_recurrence:steps={args.eval_adaptive_recurrence_steps} "
++        f"threshold={args.eval_adaptive_recurrence_threshold} scale={args.eval_adaptive_recurrence_scale}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+     log(
+         f"dtypes tok_emb:{model.tok_emb.weight.dtype} "
+@@ -1057,7 +1118,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1075,7 +1136,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1156,7 +1217,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+exec
+/bin/zsh -lc 'git checkout -b autoresearch/mlx-20260320' in /Users/matthewzhao/workspace/parameter-golf exited 128 in 0ms:
+fatal: cannot lock ref 'refs/heads/autoresearch/mlx-20260320': unable to create directory for .git/refs/heads/autoresearch/mlx-20260320
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 3f5c4cf5be8557077d887523cfe1de710201af3c..5d14891d0e80e730040bc9c3c915b4fe6f50c93f
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -82,6 +82,9 @@
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_steps: int = int(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_threshold: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_THRESHOLD", 0.05))
++    eval_adaptive_recurrence_scale: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_SCALE", 0.5))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -434,7 +437,44 @@
+         c = self.logit_softcap
+         return c * mx.tanh(logits / c)
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def apply_final_block_recurrence(
++        self,
++        x: mx.array,
++        x0: mx.array,
++        steps: int,
++        gate_threshold: float | None = None,
++        delta_scale: float = 1.0,
++    ) -> mx.array:
++        if steps <= 0:
++            return x
++        # The learned recurrence router already estimates which token states want extra depth.
++        # At evaluation we can reuse that signal to spend additional shared-block compute only
++        # where the model is still asking for refinement, without changing the training path.
++        recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
++        recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
++        last_block = self.blocks[-1]
++        for _ in range(steps):
++            refined = last_block(x, x0)
++            recur_delta = refined - x
++            recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
++            recur_gate_logits = recur_gate_logits + mx.sum(
++                rms_norm(recur_delta) * recur_delta_router,
++                axis=-1,
++                keepdims=True,
++            )
++            recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
++            if gate_threshold is not None:
++                recur_gate = recur_gate * (recur_gate > gate_threshold).astype(recur_gate.dtype)
++            x = x + (delta_scale * recur_gate) * recur_delta
++        return x
++
++    def hidden_states(
++        self,
++        input_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         x0 = x
+         skips: list[mx.array] = []
+@@ -449,30 +489,35 @@
+             if skips:
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+-        if self.decoder_recurrence_steps:
+-            # Route extra-depth compute using both the current token state and the proposed update.
+-            # The delta term biases recurrence toward tokens whose shared extra block wants to make
+-            # a large, coherent change, instead of only routing on the pre-update hidden state.
+-            recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+-            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+-            last_block = self.blocks[-1]
+-            for _ in range(self.decoder_recurrence_steps):
+-                refined = last_block(x, x0)
+-                recur_delta = refined - x
+-                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+-                recur_gate_logits = recur_gate_logits + mx.sum(
+-                    rms_norm(recur_delta) * recur_delta_router,
+-                    axis=-1,
+-                    keepdims=True,
+-                )
+-                recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+-                x = x + recur_gate * recur_delta
++        x = self.apply_final_block_recurrence(x, x0, self.decoder_recurrence_steps)
++        x = self.apply_final_block_recurrence(
++            x,
++            x0,
++            eval_adaptive_recurrence_steps,
++            gate_threshold=eval_adaptive_recurrence_threshold,
++            delta_scale=eval_adaptive_recurrence_scale,
++        )
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids)
++
++    def loss(
++        self,
++        input_ids: mx.array,
++        target_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(
++            input_ids,
++            eval_adaptive_recurrence_steps=eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=eval_adaptive_recurrence_scale,
++        ).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+@@ -974,6 +1019,17 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(
++            x,
++            y,
++            eval_adaptive_recurrence_steps=args.eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=args.eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=args.eval_adaptive_recurrence_scale,
++        ),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1001,7 +1057,8 @@
+         f"model_params:{n_params} vocab_size:{args.vocab_size} layers:{args.num_layers} "
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+-        f"decoder_recurrence_steps:{args.decoder_recurrence_steps}"
++        f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
++        f"eval_adaptive_recurrence_steps:{args.eval_adaptive_recurrence_steps}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+@@ -1018,6 +1075,10 @@
+         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_adaptive_recurrence:steps={args.eval_adaptive_recurrence_steps} "
++        f"threshold={args.eval_adaptive_recurrence_threshold} scale={args.eval_adaptive_recurrence_scale}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+     log(
+         f"dtypes tok_emb:{model.tok_emb.weight.dtype} "
+@@ -1057,7 +1118,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1075,7 +1136,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1156,7 +1217,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+exec
+/bin/zsh -lc 'git branch --list' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+* main
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 3f5c4cf5be8557077d887523cfe1de710201af3c..5d14891d0e80e730040bc9c3c915b4fe6f50c93f
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -82,6 +82,9 @@
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_steps: int = int(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_threshold: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_THRESHOLD", 0.05))
++    eval_adaptive_recurrence_scale: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_SCALE", 0.5))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -434,7 +437,44 @@
+         c = self.logit_softcap
+         return c * mx.tanh(logits / c)
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def apply_final_block_recurrence(
++        self,
++        x: mx.array,
++        x0: mx.array,
++        steps: int,
++        gate_threshold: float | None = None,
++        delta_scale: float = 1.0,
++    ) -> mx.array:
++        if steps <= 0:
++            return x
++        # The learned recurrence router already estimates which token states want extra depth.
++        # At evaluation we can reuse that signal to spend additional shared-block compute only
++        # where the model is still asking for refinement, without changing the training path.
++        recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
++        recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
++        last_block = self.blocks[-1]
++        for _ in range(steps):
++            refined = last_block(x, x0)
++            recur_delta = refined - x
++            recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
++            recur_gate_logits = recur_gate_logits + mx.sum(
++                rms_norm(recur_delta) * recur_delta_router,
++                axis=-1,
++                keepdims=True,
++            )
++            recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
++            if gate_threshold is not None:
++                recur_gate = recur_gate * (recur_gate > gate_threshold).astype(recur_gate.dtype)
++            x = x + (delta_scale * recur_gate) * recur_delta
++        return x
++
++    def hidden_states(
++        self,
++        input_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         x0 = x
+         skips: list[mx.array] = []
+@@ -449,30 +489,35 @@
+             if skips:
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+-        if self.decoder_recurrence_steps:
+-            # Route extra-depth compute using both the current token state and the proposed update.
+-            # The delta term biases recurrence toward tokens whose shared extra block wants to make
+-            # a large, coherent change, instead of only routing on the pre-update hidden state.
+-            recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+-            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+-            last_block = self.blocks[-1]
+-            for _ in range(self.decoder_recurrence_steps):
+-                refined = last_block(x, x0)
+-                recur_delta = refined - x
+-                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+-                recur_gate_logits = recur_gate_logits + mx.sum(
+-                    rms_norm(recur_delta) * recur_delta_router,
+-                    axis=-1,
+-                    keepdims=True,
+-                )
+-                recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+-                x = x + recur_gate * recur_delta
++        x = self.apply_final_block_recurrence(x, x0, self.decoder_recurrence_steps)
++        x = self.apply_final_block_recurrence(
++            x,
++            x0,
++            eval_adaptive_recurrence_steps,
++            gate_threshold=eval_adaptive_recurrence_threshold,
++            delta_scale=eval_adaptive_recurrence_scale,
++        )
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids)
++
++    def loss(
++        self,
++        input_ids: mx.array,
++        target_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(
++            input_ids,
++            eval_adaptive_recurrence_steps=eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=eval_adaptive_recurrence_scale,
++        ).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+@@ -974,6 +1019,17 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(
++            x,
++            y,
++            eval_adaptive_recurrence_steps=args.eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=args.eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=args.eval_adaptive_recurrence_scale,
++        ),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1001,7 +1057,8 @@
+         f"model_params:{n_params} vocab_size:{args.vocab_size} layers:{args.num_layers} "
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+-        f"decoder_recurrence_steps:{args.decoder_recurrence_steps}"
++        f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
++        f"eval_adaptive_recurrence_steps:{args.eval_adaptive_recurrence_steps}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+@@ -1018,6 +1075,10 @@
+         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_adaptive_recurrence:steps={args.eval_adaptive_recurrence_steps} "
++        f"threshold={args.eval_adaptive_recurrence_threshold} scale={args.eval_adaptive_recurrence_scale}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+     log(
+         f"dtypes tok_emb:{model.tok_emb.weight.dtype} "
+@@ -1057,7 +1118,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1075,7 +1136,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1156,7 +1217,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+exec
+/bin/zsh -lc 'ls -l .git/refs/heads .git/refs' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+.git/refs:
+total 0
+drwxr-xr-x  3 matthewzhao  staff  96 Mar 19 23:10 heads
+drwxr-xr-x  3 matthewzhao  staff  96 Mar 19 23:10 remotes
+drwxr-xr-x  2 matthewzhao  staff  64 Mar 19 23:10 tags
+
+.git/refs/heads:
+total 8
+-rw-r--r--  1 matthewzhao  staff  41 Mar 19 23:10 main
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 3f5c4cf5be8557077d887523cfe1de710201af3c..5d14891d0e80e730040bc9c3c915b4fe6f50c93f
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -82,6 +82,9 @@
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_steps: int = int(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_threshold: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_THRESHOLD", 0.05))
++    eval_adaptive_recurrence_scale: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_SCALE", 0.5))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -434,7 +437,44 @@
+         c = self.logit_softcap
+         return c * mx.tanh(logits / c)
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def apply_final_block_recurrence(
++        self,
++        x: mx.array,
++        x0: mx.array,
++        steps: int,
++        gate_threshold: float | None = None,
++        delta_scale: float = 1.0,
++    ) -> mx.array:
++        if steps <= 0:
++            return x
++        # The learned recurrence router already estimates which token states want extra depth.
++        # At evaluation we can reuse that signal to spend additional shared-block compute only
++        # where the model is still asking for refinement, without changing the training path.
++        recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
++        recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
++        last_block = self.blocks[-1]
++        for _ in range(steps):
++            refined = last_block(x, x0)
++            recur_delta = refined - x
++            recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
++            recur_gate_logits = recur_gate_logits + mx.sum(
++                rms_norm(recur_delta) * recur_delta_router,
++                axis=-1,
++                keepdims=True,
++            )
++            recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
++            if gate_threshold is not None:
++                recur_gate = recur_gate * (recur_gate > gate_threshold).astype(recur_gate.dtype)
++            x = x + (delta_scale * recur_gate) * recur_delta
++        return x
++
++    def hidden_states(
++        self,
++        input_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         x0 = x
+         skips: list[mx.array] = []
+@@ -449,30 +489,35 @@
+             if skips:
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+-        if self.decoder_recurrence_steps:
+-            # Route extra-depth compute using both the current token state and the proposed update.
+-            # The delta term biases recurrence toward tokens whose shared extra block wants to make
+-            # a large, coherent change, instead of only routing on the pre-update hidden state.
+-            recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+-            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+-            last_block = self.blocks[-1]
+-            for _ in range(self.decoder_recurrence_steps):
+-                refined = last_block(x, x0)
+-                recur_delta = refined - x
+-                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+-                recur_gate_logits = recur_gate_logits + mx.sum(
+-                    rms_norm(recur_delta) * recur_delta_router,
+-                    axis=-1,
+-                    keepdims=True,
+-                )
+-                recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+-                x = x + recur_gate * recur_delta
++        x = self.apply_final_block_recurrence(x, x0, self.decoder_recurrence_steps)
++        x = self.apply_final_block_recurrence(
++            x,
++            x0,
++            eval_adaptive_recurrence_steps,
++            gate_threshold=eval_adaptive_recurrence_threshold,
++            delta_scale=eval_adaptive_recurrence_scale,
++        )
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids)
++
++    def loss(
++        self,
++        input_ids: mx.array,
++        target_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(
++            input_ids,
++            eval_adaptive_recurrence_steps=eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=eval_adaptive_recurrence_scale,
++        ).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+@@ -974,6 +1019,17 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(
++            x,
++            y,
++            eval_adaptive_recurrence_steps=args.eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=args.eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=args.eval_adaptive_recurrence_scale,
++        ),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1001,7 +1057,8 @@
+         f"model_params:{n_params} vocab_size:{args.vocab_size} layers:{args.num_layers} "
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+-        f"decoder_recurrence_steps:{args.decoder_recurrence_steps}"
++        f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
++        f"eval_adaptive_recurrence_steps:{args.eval_adaptive_recurrence_steps}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+@@ -1018,6 +1075,10 @@
+         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_adaptive_recurrence:steps={args.eval_adaptive_recurrence_steps} "
++        f"threshold={args.eval_adaptive_recurrence_threshold} scale={args.eval_adaptive_recurrence_scale}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+     log(
+         f"dtypes tok_emb:{model.tok_emb.weight.dtype} "
+@@ -1057,7 +1118,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1075,7 +1136,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1156,7 +1217,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 3f5c4cf5be8557077d887523cfe1de710201af3c..5d14891d0e80e730040bc9c3c915b4fe6f50c93f
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -82,6 +82,9 @@
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_steps: int = int(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_threshold: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_THRESHOLD", 0.05))
++    eval_adaptive_recurrence_scale: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_SCALE", 0.5))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -434,7 +437,44 @@
+         c = self.logit_softcap
+         return c * mx.tanh(logits / c)
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def apply_final_block_recurrence(
++        self,
++        x: mx.array,
++        x0: mx.array,
++        steps: int,
++        gate_threshold: float | None = None,
++        delta_scale: float = 1.0,
++    ) -> mx.array:
++        if steps <= 0:
++            return x
++        # The learned recurrence router already estimates which token states want extra depth.
++        # At evaluation we can reuse that signal to spend additional shared-block compute only
++        # where the model is still asking for refinement, without changing the training path.
++        recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
++        recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
++        last_block = self.blocks[-1]
++        for _ in range(steps):
++            refined = last_block(x, x0)
++            recur_delta = refined - x
++            recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
++            recur_gate_logits = recur_gate_logits + mx.sum(
++                rms_norm(recur_delta) * recur_delta_router,
++                axis=-1,
++                keepdims=True,
++            )
++            recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
++            if gate_threshold is not None:
++                recur_gate = recur_gate * (recur_gate > gate_threshold).astype(recur_gate.dtype)
++            x = x + (delta_scale * recur_gate) * recur_delta
++        return x
++
++    def hidden_states(
++        self,
++        input_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         x0 = x
+         skips: list[mx.array] = []
+@@ -449,30 +489,35 @@
+             if skips:
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+-        if self.decoder_recurrence_steps:
+-            # Route extra-depth compute using both the current token state and the proposed update.
+-            # The delta term biases recurrence toward tokens whose shared extra block wants to make
+-            # a large, coherent change, instead of only routing on the pre-update hidden state.
+-            recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+-            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+-            last_block = self.blocks[-1]
+-            for _ in range(self.decoder_recurrence_steps):
+-                refined = last_block(x, x0)
+-                recur_delta = refined - x
+-                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+-                recur_gate_logits = recur_gate_logits + mx.sum(
+-                    rms_norm(recur_delta) * recur_delta_router,
+-                    axis=-1,
+-                    keepdims=True,
+-                )
+-                recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+-                x = x + recur_gate * recur_delta
++        x = self.apply_final_block_recurrence(x, x0, self.decoder_recurrence_steps)
++        x = self.apply_final_block_recurrence(
++            x,
++            x0,
++            eval_adaptive_recurrence_steps,
++            gate_threshold=eval_adaptive_recurrence_threshold,
++            delta_scale=eval_adaptive_recurrence_scale,
++        )
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids)
++
++    def loss(
++        self,
++        input_ids: mx.array,
++        target_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(
++            input_ids,
++            eval_adaptive_recurrence_steps=eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=eval_adaptive_recurrence_scale,
++        ).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+@@ -974,6 +1019,17 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(
++            x,
++            y,
++            eval_adaptive_recurrence_steps=args.eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=args.eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=args.eval_adaptive_recurrence_scale,
++        ),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1001,7 +1057,8 @@
+         f"model_params:{n_params} vocab_size:{args.vocab_size} layers:{args.num_layers} "
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+-        f"decoder_recurrence_steps:{args.decoder_recurrence_steps}"
++        f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
++        f"eval_adaptive_recurrence_steps:{args.eval_adaptive_recurrence_steps}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+@@ -1018,6 +1075,10 @@
+         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_adaptive_recurrence:steps={args.eval_adaptive_recurrence_steps} "
++        f"threshold={args.eval_adaptive_recurrence_threshold} scale={args.eval_adaptive_recurrence_scale}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+     log(
+         f"dtypes tok_emb:{model.tok_emb.weight.dtype} "
+@@ -1057,7 +1118,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1075,7 +1136,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1156,7 +1217,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+Plan update
+The file compiles cleanly. Branch/commit creation is blocked by the sandbox because Git cannot create ref lockfiles here, so I verified the code change locally instead.
+  ✓ Factor the existing final-block recurrence into a helper so training behavior stays unchanged
+  ✓ Add eval-only adaptive extra recurrence passes gated by the learned recurrence router
+  ✓ Wire the eval path/logging to use the new test-time compute setting and sanity-check the file
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 3f5c4cf5be8557077d887523cfe1de710201af3c..5d14891d0e80e730040bc9c3c915b4fe6f50c93f
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -82,6 +82,9 @@
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_steps: int = int(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_threshold: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_THRESHOLD", 0.05))
++    eval_adaptive_recurrence_scale: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_SCALE", 0.5))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -434,7 +437,44 @@
+         c = self.logit_softcap
+         return c * mx.tanh(logits / c)
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def apply_final_block_recurrence(
++        self,
++        x: mx.array,
++        x0: mx.array,
++        steps: int,
++        gate_threshold: float | None = None,
++        delta_scale: float = 1.0,
++    ) -> mx.array:
++        if steps <= 0:
++            return x
++        # The learned recurrence router already estimates which token states want extra depth.
++        # At evaluation we can reuse that signal to spend additional shared-block compute only
++        # where the model is still asking for refinement, without changing the training path.
++        recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
++        recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
++        last_block = self.blocks[-1]
++        for _ in range(steps):
++            refined = last_block(x, x0)
++            recur_delta = refined - x
++            recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
++            recur_gate_logits = recur_gate_logits + mx.sum(
++                rms_norm(recur_delta) * recur_delta_router,
++                axis=-1,
++                keepdims=True,
++            )
++            recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
++            if gate_threshold is not None:
++                recur_gate = recur_gate * (recur_gate > gate_threshold).astype(recur_gate.dtype)
++            x = x + (delta_scale * recur_gate) * recur_delta
++        return x
++
++    def hidden_states(
++        self,
++        input_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         x0 = x
+         skips: list[mx.array] = []
+@@ -449,30 +489,35 @@
+             if skips:
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+-        if self.decoder_recurrence_steps:
+-            # Route extra-depth compute using both the current token state and the proposed update.
+-            # The delta term biases recurrence toward tokens whose shared extra block wants to make
+-            # a large, coherent change, instead of only routing on the pre-update hidden state.
+-            recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+-            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+-            last_block = self.blocks[-1]
+-            for _ in range(self.decoder_recurrence_steps):
+-                refined = last_block(x, x0)
+-                recur_delta = refined - x
+-                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+-                recur_gate_logits = recur_gate_logits + mx.sum(
+-                    rms_norm(recur_delta) * recur_delta_router,
+-                    axis=-1,
+-                    keepdims=True,
+-                )
+-                recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+-                x = x + recur_gate * recur_delta
++        x = self.apply_final_block_recurrence(x, x0, self.decoder_recurrence_steps)
++        x = self.apply_final_block_recurrence(
++            x,
++            x0,
++            eval_adaptive_recurrence_steps,
++            gate_threshold=eval_adaptive_recurrence_threshold,
++            delta_scale=eval_adaptive_recurrence_scale,
++        )
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids)
++
++    def loss(
++        self,
++        input_ids: mx.array,
++        target_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(
++            input_ids,
++            eval_adaptive_recurrence_steps=eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=eval_adaptive_recurrence_scale,
++        ).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+@@ -974,6 +1019,17 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(
++            x,
++            y,
++            eval_adaptive_recurrence_steps=args.eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=args.eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=args.eval_adaptive_recurrence_scale,
++        ),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1001,7 +1057,8 @@
+         f"model_params:{n_params} vocab_size:{args.vocab_size} layers:{args.num_layers} "
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+-        f"decoder_recurrence_steps:{args.decoder_recurrence_steps}"
++        f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
++        f"eval_adaptive_recurrence_steps:{args.eval_adaptive_recurrence_steps}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+@@ -1018,6 +1075,10 @@
+         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_adaptive_recurrence:steps={args.eval_adaptive_recurrence_steps} "
++        f"threshold={args.eval_adaptive_recurrence_threshold} scale={args.eval_adaptive_recurrence_scale}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+     log(
+         f"dtypes tok_emb:{model.tok_emb.weight.dtype} "
+@@ -1057,7 +1118,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1075,7 +1136,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1156,7 +1217,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+codex
+{"idea_family":"test_time_compute","description":"loop:eval_adaptive_recur","hypothesis":"The learned final-block recurrence gate already identifies token states that still want refinement after the trained forward pass. Reusing that router at evaluation for one extra damped recurrence step only on high-gate tokens should add selective test-time depth without increasing train cost or artifact size, improving val_bpb if the gate is a good hardness signal.","novelty_vs_prior_art":"This is not LoRA test-time training or sliding-window scoring: it adds no adapter weights, no gradient updates, and no extra context. It repurposes the model's existing learned recurrence router as an eval-only compute allocator, which is a different test-time compute mechanism from the prior art listed.","files_touched":["train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 3f5c4cf5be8557077d887523cfe1de710201af3c..5d14891d0e80e730040bc9c3c915b4fe6f50c93f
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -82,6 +82,9 @@
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_steps: int = int(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_STEPS", 1))
++    eval_adaptive_recurrence_threshold: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_THRESHOLD", 0.05))
++    eval_adaptive_recurrence_scale: float = float(os.environ.get("EVAL_ADAPTIVE_RECURRENCE_SCALE", 0.5))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -434,7 +437,44 @@
+         c = self.logit_softcap
+         return c * mx.tanh(logits / c)
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def apply_final_block_recurrence(
++        self,
++        x: mx.array,
++        x0: mx.array,
++        steps: int,
++        gate_threshold: float | None = None,
++        delta_scale: float = 1.0,
++    ) -> mx.array:
++        if steps <= 0:
++            return x
++        # The learned recurrence router already estimates which token states want extra depth.
++        # At evaluation we can reuse that signal to spend additional shared-block compute only
++        # where the model is still asking for refinement, without changing the training path.
++        recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
++        recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
++        last_block = self.blocks[-1]
++        for _ in range(steps):
++            refined = last_block(x, x0)
++            recur_delta = refined - x
++            recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
++            recur_gate_logits = recur_gate_logits + mx.sum(
++                rms_norm(recur_delta) * recur_delta_router,
++                axis=-1,
++                keepdims=True,
++            )
++            recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
++            if gate_threshold is not None:
++                recur_gate = recur_gate * (recur_gate > gate_threshold).astype(recur_gate.dtype)
++            x = x + (delta_scale * recur_gate) * recur_delta
++        return x
++
++    def hidden_states(
++        self,
++        input_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         x0 = x
+         skips: list[mx.array] = []
+@@ -449,30 +489,35 @@
+             if skips:
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+-        if self.decoder_recurrence_steps:
+-            # Route extra-depth compute using both the current token state and the proposed update.
+-            # The delta term biases recurrence toward tokens whose shared extra block wants to make
+-            # a large, coherent change, instead of only routing on the pre-update hidden state.
+-            recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+-            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+-            last_block = self.blocks[-1]
+-            for _ in range(self.decoder_recurrence_steps):
+-                refined = last_block(x, x0)
+-                recur_delta = refined - x
+-                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+-                recur_gate_logits = recur_gate_logits + mx.sum(
+-                    rms_norm(recur_delta) * recur_delta_router,
+-                    axis=-1,
+-                    keepdims=True,
+-                )
+-                recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+-                x = x + recur_gate * recur_delta
++        x = self.apply_final_block_recurrence(x, x0, self.decoder_recurrence_steps)
++        x = self.apply_final_block_recurrence(
++            x,
++            x0,
++            eval_adaptive_recurrence_steps,
++            gate_threshold=eval_adaptive_recurrence_threshold,
++            delta_scale=eval_adaptive_recurrence_scale,
++        )
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids)
++
++    def loss(
++        self,
++        input_ids: mx.array,
++        target_ids: mx.array,
++        eval_adaptive_recurrence_steps: int = 0,
++        eval_adaptive_recurrence_threshold: float = 0.0,
++        eval_adaptive_recurrence_scale: float = 1.0,
++    ) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(
++            input_ids,
++            eval_adaptive_recurrence_steps=eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=eval_adaptive_recurrence_scale,
++        ).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+@@ -974,6 +1019,17 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(
++            x,
++            y,
++            eval_adaptive_recurrence_steps=args.eval_adaptive_recurrence_steps,
++            eval_adaptive_recurrence_threshold=args.eval_adaptive_recurrence_threshold,
++            eval_adaptive_recurrence_scale=args.eval_adaptive_recurrence_scale,
++        ),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1001,7 +1057,8 @@
+         f"model_params:{n_params} vocab_size:{args.vocab_size} layers:{args.num_layers} "
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+-        f"decoder_recurrence_steps:{args.decoder_recurrence_steps}"
++        f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
++        f"eval_adaptive_recurrence_steps:{args.eval_adaptive_recurrence_steps}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+@@ -1018,6 +1075,10 @@
+         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
++    log(
++        f"eval_adaptive_recurrence:steps={args.eval_adaptive_recurrence_steps} "
++        f"threshold={args.eval_adaptive_recurrence_threshold} scale={args.eval_adaptive_recurrence_scale}"
++    )
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+     log(
+         f"dtypes tok_emb:{model.tok_emb.weight.dtype} "
+@@ -1057,7 +1118,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1075,7 +1136,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1156,7 +1217,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+tokens used
+52,112
+{"idea_family":"test_time_compute","description":"loop:eval_adaptive_recur","hypothesis":"The learned final-block recurrence gate already identifies token states that still want refinement after the trained forward pass. Reusing that router at evaluation for one extra damped recurrence step only on high-gate tokens should add selective test-time depth without increasing train cost or artifact size, improving val_bpb if the gate is a good hardness signal.","novelty_vs_prior_art":"This is not LoRA test-time training or sliding-window scoring: it adds no adapter weights, no gradient updates, and no extra context. It repurposes the model's existing learned recurrence router as an eval-only compute allocator, which is a different test-time compute mechanism from the prior art listed.","files_touched":["train_gpt_mlx.py"]}

@@ -1,0 +1,16 @@
+{
+  "iteration": 2,
+  "description": "loop:loop:token_recur_gate",
+  "hypothesis": "The current last-block recurrence uses a fixed learned vector, so every token gets the same amount of extra depth. Reusing that vector as a token-conditioned router should focus recurrence on harder states while keeping parameter cost essentially unchanged, improving quality per artifact byte.",
+  "novelty_vs_prior_art": "This is not the existing LoRA TTT path or a plain increase in recurrence depth. It changes the preserved final-block recurrence from a static per-channel blend into a content-adaptive gate, which is a new bounded test-time-compute variant in this MLX script.",
+  "files_touched": [
+    "/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"
+  ],
+  "result": {
+    "status": "keep",
+    "val_bpb": 2.1680844,
+    "artifact_bytes": 7089741,
+    "log_path": "autoresearch/logs/mlx_20260320t220834z.log"
+  },
+  "decision": "keep"
+}

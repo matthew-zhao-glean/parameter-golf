@@ -1,0 +1,2372 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d2134-0b5a-7820-8120-16b235e7ea2b
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+One especially important current SOTA stack combines:
+
+- per-row int6 quantization with strong compression
+- larger MLP expansion enabled by compression savings
+- lightweight lexical/bigram features near the embedding layer
+- orthogonal initialization and scaled output projections
+- Muon plus weight decay chosen partly to improve quantization behavior
+- stochastic weight averaging to smooth the final quantized model
+
+Treat this as high-value inspiration, especially for compression-aware training and cheap lexical features, but do not merely clone it. Favor adjacent or more principled variants over direct imitation.
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Exploration Rule
+
+Do not get trapped in a local minimum around one idea family.
+
+- If the last two attempts were recurrence-focused, the next attempt must come from a different family.
+- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+- Incremental tweaks to an already-winning mechanism are lower priority than exploring a new mechanism with comparable upside.
+- Recurrence refinements are allowed only when fixing a concrete bug or when the controller explicitly permits that family.
+
+## Research Step
+
+Before proposing an edit, do a brief literature and prior-art pass.
+
+- Always inspect relevant local `records/` READMEs or current loop history first.
+- If web search is available, use it selectively for adjacent ideas, especially for `compression_tokenizer`, `test_time_compute`, and unusual architecture proposals.
+- Prefer a short targeted search over a broad unfocused survey.
+- In your final structured output, report what you checked and how it affected the proposed idea.
+
+## Diagnostics
+
+Use the controller-provided diagnostics summary from the current best run.
+
+- Treat the diagnostics as a failure profile, not just extra metadata.
+- Prefer ideas that target one or two concrete weak buckets rather than generic changes with no linkage to observed errors.
+- Examples of useful targets include long-context position buckets, token-class weaknesses, high-entropy tokens, repeat/copy behavior, or byte-length/tokenizer fragmentation effects.
+- When concrete hard examples are available, use them to reason about the exact local contexts and token transitions the model is still missing.
+
+## Ablation Compatibility
+
+When you add a substantial new mechanism, prefer to make it ablation-friendly.
+
+- If practical, put the mechanism behind a small env-controlled gate or toggle so the controller can test it in isolation later.
+- Prefer zero-init residual paths, scalar gates, or simple `ENABLE_*` switches over hard-wiring a feature that cannot be disabled.
+- Do not spend many lines on toggle plumbing for a tiny tweak, but major additions should usually be easy to disable.
+- When proposing a mechanism, consider whether it is likely to interact nonlinearly with the current stack and make it removable if so.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+- Do not modify diagnostics, hard-example extraction, feature-toggle plumbing, early-pruning logic, diagnostics logging, metric-reporting lines, or wrapper-visible output formats inside [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 7/8
+- Current best local result: val_bpb=1.84435139 description=loop:tune_scalar_lr_0p052432 artifact_bytes=7287746.
+
+Recent local results:
+- 2026-03-24T12:59:44+00:00 desc=loop:ablate_embed_shift val_bpb=1.856346 status=keep artifact=7269743
+- 2026-03-24T17:59:42+00:00 desc=loop:loop:cont_cache_prev_edge val_bpb=1.845684 status=keep artifact=7303272
+- 2026-03-24T18:19:22+00:00 desc=loop:tune_qk_gain_init_1p75 val_bpb=1.847681 status=keep artifact=7303619
+- 2026-03-24T18:35:29+00:00 desc=loop:ablate_continuous_cache val_bpb=1.870924 status=keep artifact=7299986
+- 2026-03-24T18:55:48+00:00 desc=loop:tune_logit_softcap_24 val_bpb=1.848757 status=keep artifact=7309103
+
+Prior loop attempts:
+- family=optimizer_schedule desc=loop:tune_qk_gain_init_1p5 decision=keep status=keep val_bpb=1.844935 hypothesis=Mutate QK_GAIN_INIT from 1.75 to 1.5 to improve local proxy optimization dynamics without changing the architecture. diagnostics=byte_token:byte_token avg_bpb=5.194; alpha_feature:no_alpha avg_bpb=3.539; punct_feature:has_punct avg_bpb=3.393; digit_feature:has_digit avg_bpb=3.276; token_byte_length:0 avg_bpb=2.676; hard_tokens=▁Ne, ▁kn, ▁pe, ▁set; avg_entropy=0.000
+- family=ablation desc=loop:ablate_token_features decision=revert status=keep val_bpb=1.845809 hypothesis=Disable tokenizer-derived feature paths to measure how much of the current gain depends on explicit token metadata. diagnostics=byte_token:byte_token avg_bpb=5.169; alpha_feature:no_alpha avg_bpb=3.597; punct_feature:has_punct avg_bpb=3.427; digit_feature:has_digit avg_bpb=3.404; token_byte_length:0 avg_bpb=2.707; hard_tokens=▁pe, ▁kn, ▁set, ▁Ne; avg_entropy=0.000
+- family=architecture_non_recurrent desc=loop:loop:ctx_feature_logits decision=revert status=protected_region_modified val_bpb=0.000000 hypothesis=The current stack can inject tokenizer metadata from the input side, but it does not let the hidden state directly choose output token classes like uppercase, digit-heavy, punctuation-heavy, byte-token, or short continuation pieces. A tiny zero-init hidden-to-token-feature logit adapter should improve those diagnostic buckets with minimal artifact cost by steering the LM head toward the right token class before the full vocab projection resolves the exact token.
+- family=optimizer_schedule desc=loop:tune_logit_softcap_24 decision=revert status=keep val_bpb=1.848802 hypothesis=Mutate LOGIT_SOFTCAP from 30.0 to 24 to improve local proxy optimization dynamics without changing the architecture. diagnostics=byte_token:byte_token avg_bpb=5.117; alpha_feature:no_alpha avg_bpb=3.511; digit_feature:has_digit avg_bpb=3.343; punct_feature:has_punct avg_bpb=3.319; token_byte_length:0 avg_bpb=2.680; hard_tokens=▁Ne, ▁kn, ▁set, <0xC3>; avg_entropy=0.000
+- family=architecture_non_recurrent desc=loop:loop:ctx_feature_logits decision=revert status=protected_region_modified val_bpb=0.000000 hypothesis=The current stack already injects tokenizer metadata from the input side, but it still cannot let the hidden state directly choose coarse next-token classes such as byte tokens, no-alpha pieces, punctuation-heavy pieces, digit-heavy pieces, or short continuation fragments. A tiny zero-init hidden-to-token-feature logit adapter should improve those buckets with minimal artifact cost by steering the LM head toward the right token class before the tied vocab projection resolves the exact token.
+- family=ablation desc=loop:ablate_embed_shift decision=revert status=keep val_bpb=1.856346 hypothesis=Disable previous-embedding lexical shortcuts to test whether they are complementary or redundant with newer token-feature paths. diagnostics=byte_token:byte_token avg_bpb=5.190; alpha_feature:no_alpha avg_bpb=3.612; punct_feature:has_punct avg_bpb=3.481; digit_feature:has_digit avg_bpb=3.297; token_byte_length:0 avg_bpb=2.720; hard_tokens=▁pe, ▁Ne, ▁kn, <0xC3>; avg_entropy=0.000
+- family=test_time_compute desc=loop:loop:cont_cache_prev_edge decision=revert status=keep val_bpb=1.845684 hypothesis=The continuous hidden-state cache is currently similarity-only, so it can retrieve semantically related neighbors with the wrong boundary morphology. Upweighting neighbors whose predecessor tokens share leading-space, boundary, and last-byte traits should make cache interpolation more selective for quote/punctuation/fragment transitions, improving the dominant `boundary_context` bucket with no training-cost or artifact-size increase. diagnostics=byte_token:byte_token avg_bpb=5.204; alpha_feature:no_alpha avg_bpb=3.510; punct_feature:has_punct avg_bpb=3.348; digit_feature:has_digit avg_bpb=3.272; token_byte_length:0 avg_bpb=2.685; hard_tokens=▁pe, ▁Ne, ▁kn, <0xC3>; avg_entropy=0.000
+- family=architecture_non_recurrent desc=loop:loop:ctx_token_logits_fix decision=revert status=protected_region_modified val_bpb=0.000000 hypothesis=The model already has static tokenizer-feature logit biases, but it still cannot let the hidden state directly decide when the next token should come from coarse classes like boundary, continuation, byte, or punctuation-heavy pieces. A zero-init hidden-to-token-feature logit adapter should improve the dominant boundary-context errors with very small artifact cost while preserving baseline behavior at initialization.
+- family=optimizer_schedule desc=loop:tune_qk_gain_init_1p75 decision=revert status=keep val_bpb=1.847681 hypothesis=Mutate QK_GAIN_INIT from 1.5 to 1.75 to improve local proxy optimization dynamics without changing the architecture. diagnostics=byte_token:byte_token avg_bpb=5.221; alpha_feature:no_alpha avg_bpb=3.612; punct_feature:has_punct avg_bpb=3.455; digit_feature:has_digit avg_bpb=3.343; token_byte_length:0 avg_bpb=2.699; hard_tokens=▁kn, <0xC3>, ▁Ne, ▁pe; avg_entropy=0.000
+- family=ablation desc=loop:ablate_continuous_cache decision=revert status=keep val_bpb=1.870924 hypothesis=Disable the continuous hidden-state cache to test whether it is contributing beyond the symbolic cache. diagnostics=byte_token:byte_token avg_bpb=5.113; alpha_feature:no_alpha avg_bpb=3.526; punct_feature:has_punct avg_bpb=3.355; digit_feature:has_digit avg_bpb=3.297; token_byte_length:0 avg_bpb=2.673; hard_tokens=▁Ne, ▁kn, ▁pe, ▁set; avg_entropy=0.000
+- family=architecture_non_recurrent desc=loop:loop:feature_shift_gates decision=revert status=protected_region_modified val_bpb=0.000000 hypothesis=The current model already has useful causal lexical shortcuts (`shift_mix` and `embed_shift`), but they are applied with the same strength for every token. A tiny zero-init tokenizer-feature gate should let boundary and continuation contexts selectively increase or decrease those shortcuts, improving the dominant `boundary_context` bucket with negligible artifact cost and no eval-time complexity.
+- family=optimizer_schedule desc=loop:tune_logit_softcap_24 decision=revert status=keep val_bpb=1.848757 hypothesis=Mutate LOGIT_SOFTCAP from 30.0 to 24 to improve local proxy optimization dynamics without changing the architecture. diagnostics=byte_token:byte_token avg_bpb=5.328; alpha_feature:no_alpha avg_bpb=3.540; punct_feature:has_punct avg_bpb=3.373; digit_feature:has_digit avg_bpb=3.349; token_byte_length:0 avg_bpb=2.665; hard_tokens=▁kn, ▁Ne, ▁design, ▁tra; avg_entropy=0.000
+
+Family constraint:
+No family is blocked this iteration, but prefer exploration over local hill-climbing.
+
+Current best diagnostics:
+boundary_context:boundary_context avg_bpb=66604401.027; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+
+Current active feature stack:
+- decoder_recurrence: on (1) :: Shared decoder-tail recurrence
+- shift_mix: on (1) :: Causal hidden-state shift mixing
+- embed_shift: on (1) :: Previous-embedding lexical shortcut
+- skip_gates: on (1) :: Token-conditioned encoder/decoder skip routing
+- token_features: on (1) :: Input-side tokenizer metadata features
+- output_token_features: on (1) :: Output-side token metadata projection
+- logit_token_features: on (1) :: Metadata-conditioned logit biases
+- context_token_logits: on (1) :: Context-conditioned token logit adapter
+- prev_token_cache: on (1) :: Eval-time symbolic previous-token cache
+- continuous_cache: on (1) :: Eval-time continuous hidden-state cache
+
+Instructions for this iteration:
+1. Inspect the target file, current results, and local prior-art notes before deciding on a change.
+2. If search is available, do a short targeted literature search for the chosen idea family before editing.
+3. Make exactly one coherent improvement attempt in the target file.
+4. Do not run training yourself. The controller will run the experiment after you finish editing.
+5. Do not modify files outside the target file.
+6. Do not edit the autoresearch scripts or prompt files.
+7. Use the diagnostics to target a concrete weakness when possible instead of only optimizing the aggregate score.
+8. Keep the change bounded and explain why it is novel relative to existing prior art.
+9. Avoid repeating prior failed ideas unless you are explicitly fixing the failure mode and can state how.
+10. Your chosen `idea_family` must respect the family constraint.
+11. If you add a substantial new mechanism, prefer to make it ablation-friendly via a small env-controlled toggle or zero-init gate when practical.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment and fill in `research_summary` plus `research_queries`.
+
+mcp: glean_default starting
+2026-03-24T18:55:52.559125Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer resource_metadata=\"https://scio-prod-be.glean.com/.well-known/oauth-protected-resource/mcp/default\", error=\"invalid_token\", error_description=\"Authentication required\"" })
+mcp: glean_default failed: The glean_default MCP server is not logged in. Run `codex mcp login glean_default`.
+mcp startup: failed: glean_default
+exec
+/bin/zsh -lc 'git status --short --branch' in /Users/matthewzhao/workspace/parameter-golf succeeded in 1ms:
+## main...origin/main
+ M train_gpt_mlx.py
+?? autoresearch/
+exec
+/bin/zsh -lc "pwd && rg --files | rg '"'^(train_gpt_mlx'"\\.py|autoresearch/results\\.tsv|records/.*/README|records/README)'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+/Users/matthewzhao/workspace/parameter-golf
+train_gpt_mlx.py
+autoresearch/results.tsv
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/README.md
+records/track_10min_16mb/2026-03-19_10L_MixedPrecision/README.md
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md
+records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md
+records/track_10min_16mb/2026-03-18_LongContextSeq2048/README.md
+records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md
+records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md
+records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md
+records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md
+records/track_10min_16mb/2026-03-18_FP16Embed_WD3600/README.md
+records/track_10min_16mb/2026-03-18_LowerLR/README.md
+codex
+{"idea_family":"other","research_summary":"Inspecting local loop history, record READMEs, and the current `train_gpt_mlx.py` implementation first. I need to understand the existing cache/features stack and avoid repeating protected-region failures before choosing one bounded change.","research_queries":[],"description":"scouting","hypothesis":"I am gathering local prior art and the exact implementation shape before selecting a concrete one-file edit.","novelty_vs_prior_art":"No edit selected yet.","files_touched":[]}
+exec
+/bin/zsh -lc "sed -n '1,260p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc 'tail -n 40 autoresearch/results.tsv' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+2026-03-23T05:58:03+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t054207z	final_int8_zlib_roundtrip_exact	1.92373746	7301573	keep	loop:loop:bigram_logit_rank16	autoresearch/logs/mlx_20260323t054207z.log
+2026-03-23T06:32:53+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t055804z	final_int8_zlib_roundtrip_exact	1.92577930	7288502	keep	loop:tune_muon_momentum_warmup_steps_625	autoresearch/logs/mlx_20260323t055804z.log
+2026-03-23T07:22:52+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t072251z	missing	0.00000000	75640	crash	loop:loop:recent_copy_feat4	autoresearch/logs/mlx_20260323t072251z.log
+2026-03-23T09:27:53+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t072252z	final_int8_zlib_roundtrip_exact	1.99462473	7026016	keep	loop:tune_warmdown_iters_1500	autoresearch/logs/mlx_20260323t072252z.log
+2026-03-23T10:54:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t093247z	final_int8_zlib_roundtrip_exact	1.93105608	7360956	keep	loop:loop:recent_copy_attn4r16	autoresearch/logs/mlx_20260323t093247z.log
+2026-03-23T12:08:42+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t105438z	final_int8_zlib_roundtrip_exact	1.92086532	7302529	keep	loop:tune_scalar_lr_0p049002	autoresearch/logs/mlx_20260323t105438z.log
+2026-03-23T13:15:22+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t121355z	final_int8_zlib_roundtrip_exact	1.87187435	7307078	keep	loop:loop:prevtok_cache_eval256	autoresearch/logs/mlx_20260323t121355z.log
+2026-03-23T14:39:20+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t131522z	final_int8_zlib_roundtrip_exact	1.87314057	7292407	keep	loop:tune_muon_momentum_warmup_steps_625	autoresearch/logs/mlx_20260323t131522z.log
+2026-03-23T17:14:02+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t165747z	final_int8_zlib_roundtrip_exact	1.90100602	7292304	keep	loop:loop:cache_absdisc_backoff	autoresearch/logs/mlx_20260323t165747z.log
+2026-03-23T17:30:29+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t171402z	final_int8_zlib_roundtrip_exact	1.92482519	7021887	keep	loop:tune_warmdown_iters_1500	autoresearch/logs/mlx_20260323t171402z.log
+2026-03-23T17:50:29+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t173419z	final_int8_zlib_roundtrip_exact	1.87020232	7294663	keep	loop:loop:prevtok_trigram_backoff	autoresearch/logs/mlx_20260323t173419z.log
+2026-03-23T18:06:36+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t175029z	final_int8_zlib_roundtrip_exact	1.87023369	7292778	keep	loop:tune_scalar_lr_0p049002	autoresearch/logs/mlx_20260323t175029z.log
+2026-03-23T18:25:36+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t180915z	final_int8_zlib_roundtrip_exact	1.86428280	7292055	keep	loop:loop:cache_featmix_gate	autoresearch/logs/mlx_20260323t180915z.log
+2026-03-23T18:41:49+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t182536z	final_int8_zlib_roundtrip_exact	1.86958072	7281485	keep	loop:tune_muon_momentum_warmup_steps_781	autoresearch/logs/mlx_20260323t182536z.log
+2026-03-23T19:20:26+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t190416z	final_int8_zlib_roundtrip_exact	1.88640526	7285675	keep	loop:loop:prevtok_class_backoff	autoresearch/logs/mlx_20260323t190416z.log
+2026-03-23T19:36:37+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t192027z	final_int8_zlib_roundtrip_exact	1.92449845	7012060	keep	loop:tune_warmdown_iters_1500	autoresearch/logs/mlx_20260323t192027z.log
+2026-03-23T20:16:12+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t194024z	final_int8_zlib_roundtrip_exact	1.84469119	7285256	keep	loop:loop:ctx_cont_cache_backoff	autoresearch/logs/mlx_20260323t194024z.log
+2026-03-23T20:33:18+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t201612z	final_int8_zlib_roundtrip_exact	1.84435139	7287746	keep	loop:tune_scalar_lr_0p052432	autoresearch/logs/mlx_20260323t201612z.log
+2026-03-23T20:53:32+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t203552z	final_int8_zlib_roundtrip_exact	1.84535988	7290335	keep	loop:ctx_bigram_gate16	autoresearch/logs/mlx_20260323t203552z.log
+2026-03-23T21:10:23+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t205333z	final_int8_zlib_roundtrip_exact	1.84526479	7279043	keep	loop:tune_muon_momentum_warmup_steps_976	autoresearch/logs/mlx_20260323t205333z.log
+ succeeded in 0ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import heapq
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+exec
+/bin/zsh -lc 'for f in records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md; do echo "FILE: $f"; sed -n '"'1,220p' \""'$f"; done' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+FILE: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md
+This record captures `LoRA TTT`: the naive baseline model with document-aware LoRA test-time training at evaluation.
+
+## Method
+
+**Training** is identical to the naive baseline.
+
+**Evaluation** adds per-document LoRA test-time training (TTT). For each document in the validation set:
+1. Find document boundaries using BOS tokens
+2. Split the document into overlapping chunks (chunk_size=256 within eval_seq_len=1024 context windows)
+3. For each chunk, score it (accumulate loss/bytes for BPB), *then* train rank-8 LoRA adapters on that chunk's loss (so you only train on the context -- no leakage)
+4. Reset LoRA parameters between documents (no leakake across documents)
+
+Documents are batched (batch_size=64) and sorted by length for efficiency. The LoRA adapters target `lm_head`, `c_q`, and `c_v` projections in all transformer blocks. A single Adam optimizer with `lr=0.01, betas=(0.9, 0.95)` trains all LoRA parameters with one gradient step per chunk.
+
+## Notes
+
+This is very similar to [a record I submmited to the modded nano-gpt speedrun repo](https://samacquaviva.com/projects/nanogpt/).
+The major addition is to make the test-time training ~5x faster by using LoRAs: this let's you have per-sequence adaptation (no leaking between validation sequences) while still batching.
+
+codex
+{"idea_family":"other","research_summary":"Local prior art confirms sliding-window eval and LoRA TTT are established, and the current MLX loop already leans heavily on tokenizer features plus two eval-time caches. The diagnostics are dominated by `boundary_context` hard examples like `..`, `”`, and `▁“`, so I am focusing on a bounded evaluation-time mechanism that sharpens boundary-specific continuation without touching protected diagnostics/reporting code.","research_queries":[],"description":"narrowing","hypothesis":"A targeted eval-time change is more promising than another optimizer retune because the recent schedule mutations mostly regressed, while boundary-heavy errors still dominate.","novelty_vs_prior_art":"The likely direction is a cheaper boundary-aware cache/routing variant rather than reproducing existing LoRA TTT or sliding-window evaluation.","files_touched":[]}
+exec
+/bin/zsh -lc "sed -n '260,760p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        if not self.files:
+            raise FileNotFoundError(f"No files found for pattern: {pattern}")
+        self.epoch = 1
+        self.file_idx = 0
+        self.log_fn = log_fn
+        self.dataset_name = dataset_name
+        self.tokens = load_data_shard(self.files[0])
+        self.pos = 0
+
+    def next_file(self) -> None:
+        self.file_idx = (self.file_idx + 1) % len(self.files)
+        if self.file_idx == 0:
+            self.epoch += 1
+            if self.log_fn is not None:
+                self.log_fn(
+                    f"WARNING: starting epoch:{self.epoch} "
+                    f"dataset:{self.dataset_name} train_shards:{len(self.files)}"
+                )
+        self.tokens = load_data_shard(self.files[self.file_idx])
+        self.pos = 0
+exec
+/bin/zsh -lc 'rg -n "continuous_cache|prev_token_cache|boundary_context|context_token_logits|token_feature|embed_shift|shift_mix|skip_gate" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+59:    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+60:    eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
+61:    eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
+62:    eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+63:    eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+64:    eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
+65:    enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
+66:    enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
+101:    enable_shift_mix: bool = bool(int(os.environ.get("ENABLE_SHIFT_MIX", "1")))
+102:    enable_embed_shift: bool = bool(int(os.environ.get("ENABLE_EMBED_SHIFT", "1")))
+103:    enable_skip_gates: bool = bool(int(os.environ.get("ENABLE_SKIP_GATES", "1")))
+104:    enable_token_features: bool = bool(int(os.environ.get("ENABLE_TOKEN_FEATURES", "1")))
+105:    enable_output_token_features: bool = bool(int(os.environ.get("ENABLE_OUTPUT_TOKEN_FEATURES", "1")))
+106:    enable_logit_token_features: bool = bool(int(os.environ.get("ENABLE_LOGIT_TOKEN_FEATURES", "1")))
+107:    enable_context_token_logits: bool = bool(int(os.environ.get("ENABLE_CONTEXT_TOKEN_LOGITS", "1")))
+164:        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj,next_token_edge_transition",
+409:        self.embed_shift_scale = mx.zeros((dim,), dtype=mx.float32)
+412:    def __call__(self, x: mx.array, x0: mx.array, *, enable_shift_mix: bool = True, enable_embed_shift: bool = True) -> mx.array:
+415:        if enable_shift_mix:
+420:        if enable_embed_shift:
+exec
+/bin/zsh -lc "sed -n '940,1035p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        if isinstance(orig_dtype, str):
+            out[name] = mx.array(out_arr, dtype=MX_DTYPE_FROM_NAME[orig_dtype])
+        else:
+            out[name] = mx.array(out_arr)
+    return out
+
+
+def build_sentencepiece_luts(
+    sp: spm.SentencePieceProcessor, vocab_size: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    sp_vocab_size = int(sp.vocab_size())
+    table_size = max(sp_vocab_size, vocab_size)
+    base_bytes_lut = np.zeros((table_size,), dtype=np.int16)
+    has_leading_space_lut = np.zeros((table_size,), dtype=np.bool_)
+    is_boundary_token_lut = np.ones((table_size,), dtype=np.bool_)
+    is_byte_token_lut = np.zeros((table_size,), dtype=np.bool_)
+    first_byte_lut = np.zeros((table_size,), dtype=np.int16)
+    last_byte_lut = np.zeros((table_size,), dtype=np.int16)
+    piece_char_count_lut = np.zeros((table_size,), dtype=np.float32)
+    piece_has_alpha_lut = np.zeros((table_size,), dtype=np.bool_)
+exec
+/bin/zsh -lc "sed -n '1100,1288p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+    total_seqs = (val_tokens.size - 1) // args.train_seq_len
+    total_batches = max((total_seqs + val_batch_seqs - 1) // val_batch_seqs, 1)
+    if args.val_max_batches > 0:
+        total_batches = min(total_batches, args.val_max_batches)
+    total_loss_sum = 0.0
+    total_tokens = 0.0
+    total_bytes = 0.0
+    batch_starts = range(0, total_seqs, val_batch_seqs)
+    for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+        if batch_idx > total_batches:
+            break
+        batch_seq_end = min(batch_seq_start + val_batch_seqs, total_seqs)
+        raw_start = batch_seq_start * args.train_seq_len
+        raw_end = batch_seq_end * args.train_seq_len + 1
+        chunk = val_tokens[raw_start:raw_end]
+        x_np = chunk[:-1].reshape(-1, args.train_seq_len)
+        y_np = chunk[1:].reshape(-1, args.train_seq_len)
+        x = mx.array(x_np, dtype=mx.int32)
+        y = mx.array(y_np, dtype=mx.int32)
+        batch_losses = compiled_token_nlls(x, y).astype(mx.float32)
+🌐 Searching the web...
+🌐 Searched: site:arxiv.org kNN language model adaptive interpolation uncertainty arxiv
+🌐 Searching the web...
+🌐 Searched: arXiv 1911.00172 generalization through memorization nearest neighbor language model
+🌐 Searching the web...
+🌐 Searched: https://arxiv.org/abs/1911.00172
+🌐 Searching the web...
+🌐 Searched: site:arxiv.org neural cache model language modeling arxiv 1612.04426
+codex
+{"idea_family":"other","research_summary":"I have enough context to make one bounded `test_time_compute` attempt inside the existing eval caches. The working plan is to target boundary-heavy failures with a compressed feature-conditioned cache rather than another architecture or LR tweak, since recent optimizer changes regressed and prior protected-region architecture edits were invalidated.","research_queries":["local: recent autoresearch results.tsv tail","local: LoRA_TTT README","local: SlidingWindowEval README","local: SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit README","arXiv:1911.00172 kNN-LM","arXiv:1609.07843 Pointer Sentinel Mixture Models"],"description":"plan","hypothesis":"A low-cardinality feature-conditioned eval cache can generalize across quote/punctuation/fragment contexts that are too sparse for exact-token caches but too local for the base model to resolve reliably.","novelty_vs_prior_art":"Unlike the existing exact previous-token cache, similarity cache, or earlier edge-only weighting attempt, this would retrieve by compressed tokenizer morphology classes and stay entirely in evaluation-time compute.","files_touched":["train_gpt_mlx.py"]}
+exec
+/bin/zsh -lc 'rg -n "enable_context_token_logits|context_token_logits|ctx_" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+107:    enable_context_token_logits: bool = bool(int(os.environ.get("ENABLE_CONTEXT_TOKEN_LOGITS", "1")))
+1646:        f"enable_context_token_logits:{int(args.enable_context_token_logits)}"
+exec
+/bin/zsh -lc "git log --oneline --all --grep='prevtok_class_backoff\\|cont_cache_prev_edge\\|ctx_cont_cache_backoff\\|surprisal_cache_selective\\|quote_frag_meta' -- train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 80ms:
+
+exec
+/bin/zsh -lc 'git diff -- train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..65451c1 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -7,6 +7,7 @@ Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `t
+ from __future__ import annotations
+ 
+ import glob
++import heapq
+ import json
+ import math
+ import os
+@@ -52,6 +53,17 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    diagnostic_max_batches: int = int(os.environ.get("DIAGNOSTIC_MAX_BATCHES", 16))
++    diagnostic_top_tokens: int = int(os.environ.get("DIAGNOSTIC_TOP_TOKENS", 12))
++    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+exec
+/bin/zsh -lc "sed -n '1060,1178p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+    args: Hyperparameters,
+    train_loader: TokenLoader,
+    compiled_loss_and_grad,
+) -> tuple[mx.array, dict]:
+    chunk_sizes = token_chunks(args.microbatch_tokens, args.train_seq_len, args.mlx_max_microbatch_tokens)
+    total_tokens = float(sum(chunk_sizes))
+    loss_value = mx.array(0.0, dtype=mx.float32)
+    grad_accum: dict[str, mx.array] | None = None
+    for chunk_tokens in chunk_sizes:
+        x, y = train_loader.next_batch(chunk_tokens, args.train_seq_len)
+        loss, grads = compiled_loss_and_grad(x, y)
+        scale = float(y.size) / total_tokens
+        loss_value = loss_value + loss.astype(mx.float32) * scale
+        grad_accum = accumulate_flat_grads(grad_accum, grads, scale)
+        if args.mlx_eager_eval:
+            mx.eval(loss_value, grad_accum)  # materialize each chunk to cap peak memory
+    return loss_value, tree_unflatten(list(grad_accum.items()))
+
+
+def eval_val(
+codex
+{"idea_family":"test_time_compute","research_summary":"Local review: I checked `autoresearch/results.tsv` and the record READMEs for `LoRA_TTT`, `SlidingWindowEval`, and `SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit`. That ruled out simply reproducing sliding-window eval or LoRA TTT and highlighted that the current MLX stack already depends on two eval-time caches. The current controller diagnostics are dominated by `boundary_context` hard cases like `..`, `”`, and `▁“`, while recent optimizer retunes regressed and `cont_cache_prev_edge` only gave a near-tie. External targeted search: I looked at arXiv `1911.00172` (kNN-LM) and `1609.07843` (Pointer Sentinel Mixture Models) for adjacent retrieval/copy ideas. That pushed me toward a bounded evaluation-time retrieval refinement rather than another training-side tweak: a morphology-conditioned symbolic cache backoff that generalizes beyond exact previous-token matches.","research_queries":["local: tail autoresearch/results.tsv","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","arXiv 1911.00172 nearest neighbor language models","arXiv 1609.07843 pointer sentinel mixture models"],"description":"loop:prevcache_edge_backoff","hypothesis":"The exact previous-token cache is sparse on quote/punctuation/fragment transitions, which are currently the dominant diagnostic failures. Backing it off to a tiny previous-token morphology signature based on leading-space, boundary status, and the previous token's last-byte class should preserve exact-match wins while generalizing across sparse boundary-like contexts with no training-cost increase.","novelty_vs_prior_art":"This is not the existing exact previous-token cache, not the continuous hidden-state cache, and not the earlier continuous-cache predecessor-edge reweighting. It adds a separate symbolic backoff distribution keyed by compressed previous-token morphology, so retrieval generalizes across related quote/punctuation/fragment contexts instead of only exact token IDs or hidden-state similarity.","files_touched":["train_gpt_mlx.py"]}
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -1086,2 +1086,3 @@
+     is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+@@ -1106,2 +1107,7 @@
+     total_bytes = 0.0
++    prev_token_signature_lut = build_prev_token_signature_lut(
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        last_byte_lut,
++    )
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+@@ -1140,2 +1146,3 @@
+                 args.vocab_size,
++                prev_token_signature_lut,
+                 args.eval_prev_token_cache_size,
+@@ -1173,2 +1180,41 @@
+ 
++def last_byte_bucket(byte_id: int) -> int:
++    if byte_id <= 0:
++        return 0
++    byte = byte_id - 1
++    if byte >= 128:
++        return 7
++    if 48 <= byte <= 57:
++        return 1
++    if 65 <= byte <= 90 or 97 <= byte <= 122:
++        return 2
++    if byte in (34, 39, 96):
++        return 3
++    if byte in (46, 33, 63):
++        return 4
++    if byte in (44, 58, 59):
++        return 5
++    if byte in (41, 93, 125):
++        return 6
++    return 7
++
++
++def build_prev_token_signature_lut(
++    has_leading_space_lut: np.ndarray,
++    is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
++) -> np.ndarray:
++    byte_buckets = np.fromiter(
++        (last_byte_bucket(int(byte_id)) for byte_id in last_byte_lut.tolist()),
++        dtype=np.int16,
++        count=int(last_byte_lut.size),
++    )
++    return np.ascontiguousarray(
++        byte_buckets
++        + 8 * has_leading_space_lut.astype(np.int16, copy=False)
++        + 16 * is_boundary_token_lut.astype(np.int16, copy=False),
++        dtype=np.int16,
++    )
++
++
+ def apply_prev_token_cache_nlls(
+@@ -1178,2 +1224,3 @@
+     vocab_size: int,
++    prev_token_signature_lut: np.ndarray,
+     window: int,
+@@ -1191,4 +1238,7 @@
+         cond_totals = np.zeros((vocab_size,), dtype=np.int16)
++        signature_pair_counts = np.zeros((32, vocab_size), dtype=np.int16)
++        signature_totals = np.zeros((32,), dtype=np.int16)
+         recent_prev = np.zeros((window,), dtype=np.int16)
+         recent_tgt = np.zeros((window,), dtype=np.int16)
++        recent_signature = np.zeros((window,), dtype=np.int16)
+         hist_len = 0
+@@ -1197,7 +1247,31 @@
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+-            cond_total = int(cond_totals[int(prev_token)])
++            prev_i = int(prev_token)
++            tgt_i = int(tgt_token)
++            prev_signature = int(prev_token_signature_lut[prev_i])
++            cond_total = int(cond_totals[prev_i])
++            cached_prob = 0.0
+             if cond_total >= min_count:
+-                cached_prob = float(pair_counts[int(prev_token), int(tgt_token)]) / float(cond_total)
+-                if cached_prob > 0.0:
+-                    mixed_prob = (1.0 - mix) * base_prob + mix * cached_prob
++                cached_prob = float(pair_counts[prev_i, tgt_i]) / float(cond_total)
++            signature_total = int(signature_totals[prev_signature])
++            signature_prob = 0.0
++            if signature_total >= min_count:
++                signature_prob = float(signature_pair_counts[prev_signature, tgt_i]) / float(signature_total)
++            if cached_prob > 0.0 or signature_prob > 0.0:
++                local_mix = mix
++                cache_prob = cached_prob
++                if signature_prob > 0.0:
++                    if cached_prob > 0.0:
++                        # Use the coarse morphology bucket only as a sparse-support backoff.
++                        # This keeps exact-token wins intact while smoothing quote/punctuation
++                        # and fragment transitions that rarely repeat with the same token id.
++                        backoff = min(0.5, float(min_count) / float(max(cond_total, 1) + min_count))
++                        cache_prob = (1.0 - backoff) * cached_prob + backoff * signature_prob
++                    else:
++                        edge_bucket = prev_signature & 7
++                        boundary_like = prev_signature >= 8 or edge_bucket in (0, 3, 4, 5, 6, 7)
++                        support = min(float(signature_total) / float(max(window, 1)), 1.0)
++                        local_mix = mix * (0.2 + 0.25 * support + (0.2 if boundary_like else 0.0))
++                        cache_prob = signature_prob
++                if cache_prob > 0.0 and local_mix > 0.0:
++                    mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cache_prob
+                     mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
+@@ -1206,12 +1280,16 @@
+                 old_tgt = int(recent_tgt[cursor])
++                old_signature = int(recent_signature[cursor])
+                 pair_counts[old_prev, old_tgt] -= 1
+                 cond_totals[old_prev] -= 1
++                signature_pair_counts[old_signature, old_tgt] -= 1
++                signature_totals[old_signature] -= 1
+             else:
+                 hist_len += 1
+-            prev_i = int(prev_token)
+-            tgt_i = int(tgt_token)
+             recent_prev[cursor] = prev_i
+             recent_tgt[cursor] = tgt_i
++            recent_signature[cursor] = prev_signature
+             pair_counts[prev_i, tgt_i] += 1
+             cond_totals[prev_i] += 1
++            signature_pair_counts[prev_signature, tgt_i] += 1
++            signature_totals[prev_signature] += 1
+             cursor = (cursor + 1) % window
+apply_patch(auto_approved=true) exited 0 in 105ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..c0cf619067889caeb488bc01335f32c1e0119d32
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1084,6 +1084,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1104,6 +1105,11 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    prev_token_signature_lut = build_prev_token_signature_lut(
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        last_byte_lut,
++    )
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -1138,6 +1144,7 @@
+                 x_np,
+                 y_np,
+                 args.vocab_size,
++                prev_token_signature_lut,
+                 args.eval_prev_token_cache_size,
+                 args.eval_prev_token_cache_mix,
+                 args.eval_prev_token_cache_min_count,
+@@ -1171,11 +1178,51 @@
+     return val_loss, val_bpb
+ 
+ 
++def last_byte_bucket(byte_id: int) -> int:
++    if byte_id <= 0:
++        return 0
++    byte = byte_id - 1
++    if byte >= 128:
++        return 7
++    if 48 <= byte <= 57:
++        return 1
++    if 65 <= byte <= 90 or 97 <= byte <= 122:
++        return 2
++    if byte in (34, 39, 96):
++        return 3
++    if byte in (46, 33, 63):
++        return 4
++    if byte in (44, 58, 59):
++        return 5
++    if byte in (41, 93, 125):
++        return 6
++    return 7
++
++
++def build_prev_token_signature_lut(
++    has_leading_space_lut: np.ndarray,
++    is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
++) -> np.ndarray:
++    byte_buckets = np.fromiter(
++        (last_byte_bucket(int(byte_id)) for byte_id in last_byte_lut.tolist()),
++        dtype=np.int16,
++        count=int(last_byte_lut.size),
++    )
++    return np.ascontiguousarray(
++        byte_buckets
++        + 8 * has_leading_space_lut.astype(np.int16, copy=False)
++        + 16 * is_boundary_token_lut.astype(np.int16, copy=False),
++        dtype=np.int16,
++    )
++
++
+ def apply_prev_token_cache_nlls(
+     base_nlls: np.ndarray,
+     prev_ids_2d: np.ndarray,
+     tgt_ids_2d: np.ndarray,
+     vocab_size: int,
++    prev_token_signature_lut: np.ndarray,
+     window: int,
+     mix: float,
+     min_count: int,
+@@ -1189,31 +1236,62 @@
+     for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
+         pair_counts = np.zeros((vocab_size, vocab_size), dtype=np.int16)
+         cond_totals = np.zeros((vocab_size,), dtype=np.int16)
++        signature_pair_counts = np.zeros((32, vocab_size), dtype=np.int16)
++        signature_totals = np.zeros((32,), dtype=np.int16)
+         recent_prev = np.zeros((window,), dtype=np.int16)
+         recent_tgt = np.zeros((window,), dtype=np.int16)
++        recent_signature = np.zeros((window,), dtype=np.int16)
+         hist_len = 0
+         cursor = 0
+         for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+-            cond_total = int(cond_totals[int(prev_token)])
++            prev_i = int(prev_token)
++            tgt_i = int(tgt_token)
++            prev_signature = int(prev_token_signature_lut[prev_i])
++            cond_total = int(cond_totals[prev_i])
++            cached_prob = 0.0
+             if cond_total >= min_count:
+-                cached_prob = float(pair_counts[int(prev_token), int(tgt_token)]) / float(cond_total)
+-                if cached_prob > 0.0:
+-                    mixed_prob = (1.0 - mix) * base_prob + mix * cached_prob
++                cached_prob = float(pair_counts[prev_i, tgt_i]) / float(cond_total)
++            signature_total = int(signature_totals[prev_signature])
++            signature_prob = 0.0
++            if signature_total >= min_count:
++                signature_prob = float(signature_pair_counts[prev_signature, tgt_i]) / float(signature_total)
++            if cached_prob > 0.0 or signature_prob > 0.0:
++                local_mix = mix
++                cache_prob = cached_prob
++                if signature_prob > 0.0:
++                    if cached_prob > 0.0:
++                        # Use the coarse morphology bucket only as a sparse-support backoff.
++                        # This keeps exact-token wins intact while smoothing quote/punctuation
++                        # and fragment transitions that rarely repeat with the same token id.
++                        backoff = min(0.5, float(min_count) / float(max(cond_total, 1) + min_count))
++                        cache_prob = (1.0 - backoff) * cached_prob + backoff * signature_prob
++                    else:
++                        edge_bucket = prev_signature & 7
++                        boundary_like = prev_signature >= 8 or edge_bucket in (0, 3, 4, 5, 6, 7)
++                        support = min(float(signature_total) / float(max(window, 1)), 1.0)
++                        local_mix = mix * (0.2 + 0.25 * support + (0.2 if boundary_like else 0.0))
++                        cache_prob = signature_prob
++                if cache_prob > 0.0 and local_mix > 0.0:
++                    mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cache_prob
+                     mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
+             if hist_len == window:
+                 old_prev = int(recent_prev[cursor])
+                 old_tgt = int(recent_tgt[cursor])
++                old_signature = int(recent_signature[cursor])
+                 pair_counts[old_prev, old_tgt] -= 1
+                 cond_totals[old_prev] -= 1
++                signature_pair_counts[old_signature, old_tgt] -= 1
++                signature_totals[old_signature] -= 1
+             else:
+                 hist_len += 1
+-            prev_i = int(prev_token)
+-            tgt_i = int(tgt_token)
+             recent_prev[cursor] = prev_i
+             recent_tgt[cursor] = tgt_i
++            recent_signature[cursor] = prev_signature
+             pair_counts[prev_i, tgt_i] += 1
+             cond_totals[prev_i] += 1
++            signature_pair_counts[prev_signature, tgt_i] += 1
++            signature_totals[prev_signature] += 1
+             cursor = (cursor + 1) % window
+         flat_offset += row_tgt_ids.size
+     return mixed_nlls
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..c0cf619067889caeb488bc01335f32c1e0119d32
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1084,6 +1084,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1104,6 +1105,11 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    prev_token_signature_lut = build_prev_token_signature_lut(
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        last_byte_lut,
++    )
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -1138,6 +1144,7 @@
+                 x_np,
+                 y_np,
+                 args.vocab_size,
++                prev_token_signature_lut,
+                 args.eval_prev_token_cache_size,
+                 args.eval_prev_token_cache_mix,
+                 args.eval_prev_token_cache_min_count,
+@@ -1171,11 +1178,51 @@
+     return val_loss, val_bpb
+ 
+ 
++def last_byte_bucket(byte_id: int) -> int:
++    if byte_id <= 0:
++        return 0
++    byte = byte_id - 1
++    if byte >= 128:
++        return 7
++    if 48 <= byte <= 57:
++        return 1
++    if 65 <= byte <= 90 or 97 <= byte <= 122:
++        return 2
++    if byte in (34, 39, 96):
++        return 3
++    if byte in (46, 33, 63):
++        return 4
++    if byte in (44, 58, 59):
++        return 5
++    if byte in (41, 93, 125):
++        return 6
++    return 7
++
++
++def build_prev_token_signature_lut(
++    has_leading_space_lut: np.ndarray,
++    is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
++) -> np.ndarray:
++    byte_buckets = np.fromiter(
++        (last_byte_bucket(int(byte_id)) for byte_id in last_byte_lut.tolist()),
++        dtype=np.int16,
++        count=int(last_byte_lut.size),
++    )
++    return np.ascontiguousarray(
++        byte_buckets
++        + 8 * has_leading_space_lut.astype(np.int16, copy=False)
++        + 16 * is_boundary_token_lut.astype(np.int16, copy=False),
++        dtype=np.int16,
++    )
++
++
+ def apply_prev_token_cache_nlls(
+     base_nlls: np.ndarray,
+     prev_ids_2d: np.ndarray,
+     tgt_ids_2d: np.ndarray,
+     vocab_size: int,
++    prev_token_signature_lut: np.ndarray,
+     window: int,
+     mix: float,
+     min_count: int,
+@@ -1189,31 +1236,62 @@
+     for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
+         pair_counts = np.zeros((vocab_size, vocab_size), dtype=np.int16)
+         cond_totals = np.zeros((vocab_size,), dtype=np.int16)
++        signature_pair_counts = np.zeros((32, vocab_size), dtype=np.int16)
++        signature_totals = np.zeros((32,), dtype=np.int16)
+         recent_prev = np.zeros((window,), dtype=np.int16)
+         recent_tgt = np.zeros((window,), dtype=np.int16)
++        recent_signature = np.zeros((window,), dtype=np.int16)
+         hist_len = 0
+         cursor = 0
+         for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+-            cond_total = int(cond_totals[int(prev_token)])
++            prev_i = int(prev_token)
++            tgt_i = int(tgt_token)
++            prev_signature = int(prev_token_signature_lut[prev_i])
++            cond_total = int(cond_totals[prev_i])
++            cached_prob = 0.0
+             if cond_total >= min_count:
+-                cached_prob = float(pair_counts[int(prev_token), int(tgt_token)]) / float(cond_total)
+-                if cached_prob > 0.0:
+-                    mixed_prob = (1.0 - mix) * base_prob + mix * cached_prob
++                cached_prob = float(pair_counts[prev_i, tgt_i]) / float(cond_total)
++            signature_total = int(signature_totals[prev_signature])
++            signature_prob = 0.0
++            if signature_total >= min_count:
++                signature_prob = float(signature_pair_counts[prev_signature, tgt_i]) / float(signature_total)
++            if cached_prob > 0.0 or signature_prob > 0.0:
++                local_mix = mix
++                cache_prob = cached_prob
++                if signature_prob > 0.0:
++                    if cached_prob > 0.0:
++                        # Use the coarse morphology bucket only as a sparse-support backoff.
++                        # This keeps exact-token wins intact while smoothing quote/punctuation
++                        # and fragment transitions that rarely repeat with the same token id.
++                        backoff = min(0.5, float(min_count) / float(max(cond_total, 1) + min_count))
++                        cache_prob = (1.0 - backoff) * cached_prob + backoff * signature_prob
++                    else:
++                        edge_bucket = prev_signature & 7
++                        boundary_like = prev_signature >= 8 or edge_bucket in (0, 3, 4, 5, 6, 7)
++                        support = min(float(signature_total) / float(max(window, 1)), 1.0)
++                        local_mix = mix * (0.2 + 0.25 * support + (0.2 if boundary_like else 0.0))
++                        cache_prob = signature_prob
++                if cache_prob > 0.0 and local_mix > 0.0:
++                    mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cache_prob
+                     mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
+             if hist_len == window:
+                 old_prev = int(recent_prev[cursor])
+                 old_tgt = int(recent_tgt[cursor])
++                old_signature = int(recent_signature[cursor])
+                 pair_counts[old_prev, old_tgt] -= 1
+                 cond_totals[old_prev] -= 1
++                signature_pair_counts[old_signature, old_tgt] -= 1
++                signature_totals[old_signature] -= 1
+             else:
+                 hist_len += 1
+-            prev_i = int(prev_token)
+-            tgt_i = int(tgt_token)
+             recent_prev[cursor] = prev_i
+             recent_tgt[cursor] = tgt_i
++            recent_signature[cursor] = prev_signature
+             pair_counts[prev_i, tgt_i] += 1
+             cond_totals[prev_i] += 1
++            signature_pair_counts[prev_signature, tgt_i] += 1
++            signature_totals[prev_signature] += 1
+             cursor = (cursor + 1) % window
+         flat_offset += row_tgt_ids.size
+     return mixed_nlls
+
+codex
+{"idea_family":"test_time_compute","research_summary":"I picked the eval-time symbolic-cache path after checking local loop history and the record READMEs for `LoRA_TTT`, `SlidingWindowEval`, and `SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit`. That ruled out spending this iteration on reproducing already-known eval or TTT wins. The current diagnostics are overwhelmingly boundary-fragment heavy (`..`, `”`, `▁“`, `ov`), while recent optimizer retunes mostly regressed and the nearest related cache tweak (`cont_cache_prev_edge`) only reached a near-tie. I also did a short adjacent literature pass on arXiv `1911.00172` (kNN-LM) and `1609.07843` (Pointer Sentinel Mixture Models); both reinforced the value of retrieval/copy-style backoffs, but neither suggested simply cloning the existing stack. That led to a bounded eval-time cache refinement that generalizes beyond exact previous-token identity.","research_queries":["local: autoresearch/results.tsv recent rows","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","arXiv 1911.00172 nearest neighbor language models","arXiv 1609.07843 pointer sentinel mixture models"],"description":"loop:prevcache_edge_backoff","hypothesis":"The current exact previous-token cache is too sparse on quote, punctuation, and fragment transitions, which line up with the dominant boundary-context failures. Adding a tiny morphology-conditioned backoff distribution keyed by previous-token leading-space, boundary state, and last-byte class should preserve exact-token cache wins while improving cache hit quality in sparse boundary-like contexts.","novelty_vs_prior_art":"This is a symbolic backoff cache over compressed previous-token morphology, not another exact-token n-gram, not the existing continuous hidden-state cache, and not the earlier continuous-cache predecessor-edge weighting. It generalizes retrieval across related boundary/quote/punctuation contexts without adding train-time cost or copying the LoRA-TTT/sliding-window prior art.","files_touched":["train_gpt_mlx.py"]}
+exec
+/bin/zsh -lc 'python3 -m py_compile train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "rg -n \"eval_val\\(|apply_prev_token_cache_nlls\\(|build_prev_token_signature_lut|last_byte_bucket\" train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 21ms:
+1079:def eval_val(
+1108:    prev_token_signature_lut = build_prev_token_signature_lut(
+1142:            loss_np = apply_prev_token_cache_nlls(
+1181:def last_byte_bucket(byte_id: int) -> int:
+1202:def build_prev_token_signature_lut(
+1208:        (last_byte_bucket(int(byte_id)) for byte_id in last_byte_lut.tolist()),
+1220:def apply_prev_token_cache_nlls(
+1817:            val_loss, val_bpb = eval_val(
+1906:    q_val_loss, q_val_bpb = eval_val(
+ succeeded in 87ms:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..c0cf619067889caeb488bc01335f32c1e0119d32
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1084,6 +1084,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1104,6 +1105,11 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    prev_token_signature_lut = build_prev_token_signature_lut(
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        last_byte_lut,
++    )
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -1138,6 +1144,7 @@
+                 x_np,
+                 y_np,
+                 args.vocab_size,
++                prev_token_signature_lut,
+                 args.eval_prev_token_cache_size,
+                 args.eval_prev_token_cache_mix,
+                 args.eval_prev_token_cache_min_count,
+@@ -1171,11 +1178,51 @@
+     return val_loss, val_bpb
+ 
+ 
++def last_byte_bucket(byte_id: int) -> int:
++    if byte_id <= 0:
++        return 0
++    byte = byte_id - 1
++    if byte >= 128:
++        return 7
++    if 48 <= byte <= 57:
++        return 1
++    if 65 <= byte <= 90 or 97 <= byte <= 122:
++        return 2
++    if byte in (34, 39, 96):
++        return 3
++    if byte in (46, 33, 63):
++        return 4
++    if byte in (44, 58, 59):
++        return 5
++    if byte in (41, 93, 125):
++        return 6
++    return 7
++
++
++def build_prev_token_signature_lut(
++    has_leading_space_lut: np.ndarray,
++    is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
++) -> np.ndarray:
++    byte_buckets = np.fromiter(
++        (last_byte_bucket(int(byte_id)) for byte_id in last_byte_lut.tolist()),
++        dtype=np.int16,
++        count=int(last_byte_lut.size),
++    )
++    return np.ascontiguousarray(
++        byte_buckets
++        + 8 * has_leading_space_lut.astype(np.int16, copy=False)
++        + 16 * is_boundary_token_lut.astype(np.int16, copy=False),
++        dtype=np.int16,
++    )
++
++
+ def apply_prev_token_cache_nlls(
+     base_nlls: np.ndarray,
+     prev_ids_2d: np.ndarray,
+     tgt_ids_2d: np.ndarray,
+     vocab_size: int,
++    prev_token_signature_lut: np.ndarray,
+     window: int,
+     mix: float,
+     min_count: int,
+@@ -1189,31 +1236,62 @@
+     for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
+         pair_counts = np.zeros((vocab_size, vocab_size), dtype=np.int16)
+         cond_totals = np.zeros((vocab_size,), dtype=np.int16)
++        signature_pair_counts = np.zeros((32, vocab_size), dtype=np.int16)
++        signature_totals = np.zeros((32,), dtype=np.int16)
+         recent_prev = np.zeros((window,), dtype=np.int16)
+         recent_tgt = np.zeros((window,), dtype=np.int16)
++        recent_signature = np.zeros((window,), dtype=np.int16)
+         hist_len = 0
+         cursor = 0
+         for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+-            cond_total = int(cond_totals[int(prev_token)])
++            prev_i = int(prev_token)
++            tgt_i = int(tgt_token)
++            prev_signature = int(prev_token_signature_lut[prev_i])
++            cond_total = int(cond_totals[prev_i])
++            cached_prob = 0.0
+             if cond_total >= min_count:
+-                cached_prob = float(pair_counts[int(prev_token), int(tgt_token)]) / float(cond_total)
+-                if cached_prob > 0.0:
+-                    mixed_prob = (1.0 - mix) * base_prob + mix * cached_prob
++                cached_prob = float(pair_counts[prev_i, tgt_i]) / float(cond_total)
++            signature_total = int(signature_totals[prev_signature])
++            signature_prob = 0.0
++            if signature_total >= min_count:
++                signature_prob = float(signature_pair_counts[prev_signature, tgt_i]) / float(signature_total)
++            if cached_prob > 0.0 or signature_prob > 0.0:
++                local_mix = mix
++                cache_prob = cached_prob
++                if signature_prob > 0.0:
++                    if cached_prob > 0.0:
++                        # Use the coarse morphology bucket only as a sparse-support backoff.
++                        # This keeps exact-token wins intact while smoothing quote/punctuation
++                        # and fragment transitions that rarely repeat with the same token id.
++                        backoff = min(0.5, float(min_count) / float(max(cond_total, 1) + min_count))
++                        cache_prob = (1.0 - backoff) * cached_prob + backoff * signature_prob
++                    else:
++                        edge_bucket = prev_signature & 7
++                        boundary_like = prev_signature >= 8 or edge_bucket in (0, 3, 4, 5, 6, 7)
++                        support = min(float(signature_total) / float(max(window, 1)), 1.0)
++                        local_mix = mix * (0.2 + 0.25 * support + (0.2 if boundary_like else 0.0))
++                        cache_prob = signature_prob
++                if cache_prob > 0.0 and local_mix > 0.0:
++                    mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cache_prob
+                     mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
+             if hist_len == window:
+                 old_prev = int(recent_prev[cursor])
+                 old_tgt = int(recent_tgt[cursor])
++                old_signature = int(recent_signature[cursor])
+                 pair_counts[old_prev, old_tgt] -= 1
+                 cond_totals[old_prev] -= 1
++                signature_pair_counts[old_signature, old_tgt] -= 1
++                signature_totals[old_signature] -= 1
+             else:
+                 hist_len += 1
+-            prev_i = int(prev_token)
+-            tgt_i = int(tgt_token)
+             recent_prev[cursor] = prev_i
+             recent_tgt[cursor] = tgt_i
++            recent_signature[cursor] = prev_signature
+             pair_counts[prev_i, tgt_i] += 1
+             cond_totals[prev_i] += 1
++            signature_pair_counts[prev_signature, tgt_i] += 1
++            signature_totals[prev_signature] += 1
+             cursor = (cursor + 1) % window
+         flat_offset += row_tgt_ids.size
+     return mixed_nlls
+
+exec
+/bin/zsh -lc "sed -n '1808,1915p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+    max_wallclock_ms = 1000.0 * args.max_wallclock_seconds if args.max_wallclock_seconds > 0 else None
+    stop_after_step: int | None = None
+    t0 = time.perf_counter()
+    step = 0
+    while True:
+        last_step = step == args.iterations or (stop_after_step is not None and step >= stop_after_step)
+        if last_step or (args.val_loss_every > 0 and step % args.val_loss_every == 0):
+            train_time_ms += 1000.0 * (time.perf_counter() - t0)
+            # Validation always scans the same fixed full validation split.
+            val_loss, val_bpb = eval_val(
+                args,
+                compiled_token_nlls,
+                compiled_hidden,
+                val_tokens,
+                base_bytes_lut,
+                has_leading_space_lut,
+                is_boundary_token_lut,
+                log_fn=log,
+            )
+            if step % 25 == 0 or last_step:
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..c0cf619067889caeb488bc01335f32c1e0119d32
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1084,6 +1084,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1104,6 +1105,11 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    prev_token_signature_lut = build_prev_token_signature_lut(
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        last_byte_lut,
++    )
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -1138,6 +1144,7 @@
+                 x_np,
+                 y_np,
+                 args.vocab_size,
++                prev_token_signature_lut,
+                 args.eval_prev_token_cache_size,
+                 args.eval_prev_token_cache_mix,
+                 args.eval_prev_token_cache_min_count,
+@@ -1171,11 +1178,51 @@
+     return val_loss, val_bpb
+ 
+ 
++def last_byte_bucket(byte_id: int) -> int:
++    if byte_id <= 0:
++        return 0
++    byte = byte_id - 1
++    if byte >= 128:
++        return 7
++    if 48 <= byte <= 57:
++        return 1
++    if 65 <= byte <= 90 or 97 <= byte <= 122:
++        return 2
++    if byte in (34, 39, 96):
++        return 3
++    if byte in (46, 33, 63):
++        return 4
++    if byte in (44, 58, 59):
++        return 5
++    if byte in (41, 93, 125):
++        return 6
++    return 7
++
++
++def build_prev_token_signature_lut(
++    has_leading_space_lut: np.ndarray,
++    is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
++) -> np.ndarray:
++    byte_buckets = np.fromiter(
++        (last_byte_bucket(int(byte_id)) for byte_id in last_byte_lut.tolist()),
++        dtype=np.int16,
++        count=int(last_byte_lut.size),
++    )
++    return np.ascontiguousarray(
++        byte_buckets
++        + 8 * has_leading_space_lut.astype(np.int16, copy=False)
++        + 16 * is_boundary_token_lut.astype(np.int16, copy=False),
++        dtype=np.int16,
++    )
++
++
+ def apply_prev_token_cache_nlls(
+     base_nlls: np.ndarray,
+     prev_ids_2d: np.ndarray,
+     tgt_ids_2d: np.ndarray,
+     vocab_size: int,
++    prev_token_signature_lut: np.ndarray,
+     window: int,
+     mix: float,
+     min_count: int,
+@@ -1189,31 +1236,62 @@
+     for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
+         pair_counts = np.zeros((vocab_size, vocab_size), dtype=np.int16)
+         cond_totals = np.zeros((vocab_size,), dtype=np.int16)
++        signature_pair_counts = np.zeros((32, vocab_size), dtype=np.int16)
++        signature_totals = np.zeros((32,), dtype=np.int16)
+         recent_prev = np.zeros((window,), dtype=np.int16)
+         recent_tgt = np.zeros((window,), dtype=np.int16)
++        recent_signature = np.zeros((window,), dtype=np.int16)
+         hist_len = 0
+         cursor = 0
+         for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+-            cond_total = int(cond_totals[int(prev_token)])
++            prev_i = int(prev_token)
++            tgt_i = int(tgt_token)
++            prev_signature = int(prev_token_signature_lut[prev_i])
++            cond_total = int(cond_totals[prev_i])
++            cached_prob = 0.0
+             if cond_total >= min_count:
+-                cached_prob = float(pair_counts[int(prev_token), int(tgt_token)]) / float(cond_total)
+-                if cached_prob > 0.0:
+-                    mixed_prob = (1.0 - mix) * base_prob + mix * cached_prob
++                cached_prob = float(pair_counts[prev_i, tgt_i]) / float(cond_total)
++            signature_total = int(signature_totals[prev_signature])
++            signature_prob = 0.0
++            if signature_total >= min_count:
++                signature_prob = float(signature_pair_counts[prev_signature, tgt_i]) / float(signature_total)
++            if cached_prob > 0.0 or signature_prob > 0.0:
++                local_mix = mix
++                cache_prob = cached_prob
++                if signature_prob > 0.0:
++                    if cached_prob > 0.0:
++                        # Use the coarse morphology bucket only as a sparse-support backoff.
++                        # This keeps exact-token wins intact while smoothing quote/punctuation
++                        # and fragment transitions that rarely repeat with the same token id.
++                        backoff = min(0.5, float(min_count) / float(max(cond_total, 1) + min_count))
++                        cache_prob = (1.0 - backoff) * cached_prob + backoff * signature_prob
++                    else:
++                        edge_bucket = prev_signature & 7
++                        boundary_like = prev_signature >= 8 or edge_bucket in (0, 3, 4, 5, 6, 7)
++                        support = min(float(signature_total) / float(max(window, 1)), 1.0)
++                        local_mix = mix * (0.2 + 0.25 * support + (0.2 if boundary_like else 0.0))
++                        cache_prob = signature_prob
++                if cache_prob > 0.0 and local_mix > 0.0:
++                    mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cache_prob
+                     mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
+             if hist_len == window:
+                 old_prev = int(recent_prev[cursor])
+                 old_tgt = int(recent_tgt[cursor])
++                old_signature = int(recent_signature[cursor])
+                 pair_counts[old_prev, old_tgt] -= 1
+                 cond_totals[old_prev] -= 1
++                signature_pair_counts[old_signature, old_tgt] -= 1
++                signature_totals[old_signature] -= 1
+             else:
+                 hist_len += 1
+-            prev_i = int(prev_token)
+-            tgt_i = int(tgt_token)
+             recent_prev[cursor] = prev_i
+             recent_tgt[cursor] = tgt_i
++            recent_signature[cursor] = prev_signature
+             pair_counts[prev_i, tgt_i] += 1
+             cond_totals[prev_i] += 1
++            signature_pair_counts[prev_signature, tgt_i] += 1
++            signature_totals[prev_signature] += 1
+             cursor = (cursor + 1) % window
+         flat_offset += row_tgt_ids.size
+     return mixed_nlls
+
+codex
+{"idea_family":"test_time_compute","research_summary":"I have the change implemented and syntax-checked, and I am doing a final pass to wire the new morphology-backoff path through both validation call sites without touching diagnostics or output formatting. The mechanism stays fully eval-time: it extends the previous-token cache with a compressed previous-token signature so sparse boundary-like contexts can back off from exact token IDs to quote/punctuation morphology.","research_queries":["local: autoresearch/results.tsv recent rows","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","arXiv 1911.00172 nearest neighbor language models","arXiv 1609.07843 pointer sentinel mixture models"],"description":"loop:prevcache_edge_backoff","hypothesis":"A symbolic morphology backoff for the previous-token cache should improve sparse quote/punctuation/fragment transitions that dominate the current diagnostics, while remaining cheaper and more targeted than adding a new training-side mechanism.","novelty_vs_prior_art":"It is a new symbolic backoff keyed by previous-token morphology, distinct from the existing exact-token cache, the continuous hidden-state cache, and prior continuous-cache edge reweighting.","files_touched":["train_gpt_mlx.py"]}
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -1824,2 +1824,3 @@
+                 is_boundary_token_lut,
++                last_byte_lut,
+                 log_fn=log,
+@@ -1913,2 +1914,3 @@
+         is_boundary_token_lut,
++        last_byte_lut,
+         log_fn=log,
+apply_patch(auto_approved=true) exited 0 in 209ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..df29273b2d011acc4ae1c0bb5d891bb0813710b8
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1084,6 +1084,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1104,6 +1105,11 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    prev_token_signature_lut = build_prev_token_signature_lut(
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        last_byte_lut,
++    )
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -1138,6 +1144,7 @@
+                 x_np,
+                 y_np,
+                 args.vocab_size,
++                prev_token_signature_lut,
+                 args.eval_prev_token_cache_size,
+                 args.eval_prev_token_cache_mix,
+                 args.eval_prev_token_cache_min_count,
+@@ -1171,11 +1178,51 @@
+     return val_loss, val_bpb
+ 
+ 
++def last_byte_bucket(byte_id: int) -> int:
++    if byte_id <= 0:
++        return 0
++    byte = byte_id - 1
++    if byte >= 128:
++        return 7
++    if 48 <= byte <= 57:
++        return 1
++    if 65 <= byte <= 90 or 97 <= byte <= 122:
++        return 2
++    if byte in (34, 39, 96):
++        return 3
++    if byte in (46, 33, 63):
++        return 4
++    if byte in (44, 58, 59):
++        return 5
++    if byte in (41, 93, 125):
++        return 6
++    return 7
++
++
++def build_prev_token_signature_lut(
++    has_leading_space_lut: np.ndarray,
++    is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
++) -> np.ndarray:
++    byte_buckets = np.fromiter(
++        (last_byte_bucket(int(byte_id)) for byte_id in last_byte_lut.tolist()),
++        dtype=np.int16,
++        count=int(last_byte_lut.size),
++    )
++    return np.ascontiguousarray(
++        byte_buckets
++        + 8 * has_leading_space_lut.astype(np.int16, copy=False)
++        + 16 * is_boundary_token_lut.astype(np.int16, copy=False),
++        dtype=np.int16,
++    )
++
++
+ def apply_prev_token_cache_nlls(
+     base_nlls: np.ndarray,
+     prev_ids_2d: np.ndarray,
+     tgt_ids_2d: np.ndarray,
+     vocab_size: int,
++    prev_token_signature_lut: np.ndarray,
+     window: int,
+     mix: float,
+     min_count: int,
+@@ -1189,31 +1236,62 @@
+     for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
+         pair_counts = np.zeros((vocab_size, vocab_size), dtype=np.int16)
+         cond_totals = np.zeros((vocab_size,), dtype=np.int16)
++        signature_pair_counts = np.zeros((32, vocab_size), dtype=np.int16)
++        signature_totals = np.zeros((32,), dtype=np.int16)
+         recent_prev = np.zeros((window,), dtype=np.int16)
+         recent_tgt = np.zeros((window,), dtype=np.int16)
++        recent_signature = np.zeros((window,), dtype=np.int16)
+         hist_len = 0
+         cursor = 0
+         for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+-            cond_total = int(cond_totals[int(prev_token)])
++            prev_i = int(prev_token)
++            tgt_i = int(tgt_token)
++            prev_signature = int(prev_token_signature_lut[prev_i])
++            cond_total = int(cond_totals[prev_i])
++            cached_prob = 0.0
+             if cond_total >= min_count:
+-                cached_prob = float(pair_counts[int(prev_token), int(tgt_token)]) / float(cond_total)
+-                if cached_prob > 0.0:
+-                    mixed_prob = (1.0 - mix) * base_prob + mix * cached_prob
++                cached_prob = float(pair_counts[prev_i, tgt_i]) / float(cond_total)
++            signature_total = int(signature_totals[prev_signature])
++            signature_prob = 0.0
++            if signature_total >= min_count:
++                signature_prob = float(signature_pair_counts[prev_signature, tgt_i]) / float(signature_total)
++            if cached_prob > 0.0 or signature_prob > 0.0:
++                local_mix = mix
++                cache_prob = cached_prob
++                if signature_prob > 0.0:
++                    if cached_prob > 0.0:
++                        # Use the coarse morphology bucket only as a sparse-support backoff.
++                        # This keeps exact-token wins intact while smoothing quote/punctuation
++                        # and fragment transitions that rarely repeat with the same token id.
++                        backoff = min(0.5, float(min_count) / float(max(cond_total, 1) + min_count))
++                        cache_prob = (1.0 - backoff) * cached_prob + backoff * signature_prob
++                    else:
++                        edge_bucket = prev_signature & 7
++                        boundary_like = prev_signature >= 8 or edge_bucket in (0, 3, 4, 5, 6, 7)
++                        support = min(float(signature_total) / float(max(window, 1)), 1.0)
++                        local_mix = mix * (0.2 + 0.25 * support + (0.2 if boundary_like else 0.0))
++                        cache_prob = signature_prob
++                if cache_prob > 0.0 and local_mix > 0.0:
++                    mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cache_prob
+                     mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
+             if hist_len == window:
+                 old_prev = int(recent_prev[cursor])
+                 old_tgt = int(recent_tgt[cursor])
++                old_signature = int(recent_signature[cursor])
+                 pair_counts[old_prev, old_tgt] -= 1
+                 cond_totals[old_prev] -= 1
++                signature_pair_counts[old_signature, old_tgt] -= 1
++                signature_totals[old_signature] -= 1
+             else:
+                 hist_len += 1
+-            prev_i = int(prev_token)
+-            tgt_i = int(tgt_token)
+             recent_prev[cursor] = prev_i
+             recent_tgt[cursor] = tgt_i
++            recent_signature[cursor] = prev_signature
+             pair_counts[prev_i, tgt_i] += 1
+             cond_totals[prev_i] += 1
++            signature_pair_counts[prev_signature, tgt_i] += 1
++            signature_totals[prev_signature] += 1
+             cursor = (cursor + 1) % window
+         flat_offset += row_tgt_ids.size
+     return mixed_nlls
+@@ -1744,6 +1822,7 @@
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                last_byte_lut,
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1833,6 +1912,7 @@
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        last_byte_lut,
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..df29273b2d011acc4ae1c0bb5d891bb0813710b8
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1084,6 +1084,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1104,6 +1105,11 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    prev_token_signature_lut = build_prev_token_signature_lut(
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        last_byte_lut,
++    )
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -1138,6 +1144,7 @@
+                 x_np,
+                 y_np,
+                 args.vocab_size,
++                prev_token_signature_lut,
+                 args.eval_prev_token_cache_size,
+                 args.eval_prev_token_cache_mix,
+                 args.eval_prev_token_cache_min_count,
+@@ -1171,11 +1178,51 @@
+     return val_loss, val_bpb
+ 
+ 
++def last_byte_bucket(byte_id: int) -> int:
++    if byte_id <= 0:
++        return 0
++    byte = byte_id - 1
++    if byte >= 128:
++        return 7
++    if 48 <= byte <= 57:
++        return 1
++    if 65 <= byte <= 90 or 97 <= byte <= 122:
++        return 2
++    if byte in (34, 39, 96):
++        return 3
++    if byte in (46, 33, 63):
++        return 4
++    if byte in (44, 58, 59):
++        return 5
++    if byte in (41, 93, 125):
++        return 6
++    return 7
++
++
++def build_prev_token_signature_lut(
++    has_leading_space_lut: np.ndarray,
++    is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
++) -> np.ndarray:
++    byte_buckets = np.fromiter(
++        (last_byte_bucket(int(byte_id)) for byte_id in last_byte_lut.tolist()),
++        dtype=np.int16,
++        count=int(last_byte_lut.size),
++    )
++    return np.ascontiguousarray(
++        byte_buckets
++        + 8 * has_leading_space_lut.astype(np.int16, copy=False)
++        + 16 * is_boundary_token_lut.astype(np.int16, copy=False),
++        dtype=np.int16,
++    )
++
++
+ def apply_prev_token_cache_nlls(
+     base_nlls: np.ndarray,
+     prev_ids_2d: np.ndarray,
+     tgt_ids_2d: np.ndarray,
+     vocab_size: int,
++    prev_token_signature_lut: np.ndarray,
+     window: int,
+     mix: float,
+     min_count: int,
+@@ -1189,31 +1236,62 @@
+     for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
+         pair_counts = np.zeros((vocab_size, vocab_size), dtype=np.int16)
+         cond_totals = np.zeros((vocab_size,), dtype=np.int16)
++        signature_pair_counts = np.zeros((32, vocab_size), dtype=np.int16)
++        signature_totals = np.zeros((32,), dtype=np.int16)
+         recent_prev = np.zeros((window,), dtype=np.int16)
+         recent_tgt = np.zeros((window,), dtype=np.int16)
++        recent_signature = np.zeros((window,), dtype=np.int16)
+         hist_len = 0
+         cursor = 0
+         for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+-            cond_total = int(cond_totals[int(prev_token)])
++            prev_i = int(prev_token)
++            tgt_i = int(tgt_token)
++            prev_signature = int(prev_token_signature_lut[prev_i])
++            cond_total = int(cond_totals[prev_i])
++            cached_prob = 0.0
+             if cond_total >= min_count:
+-                cached_prob = float(pair_counts[int(prev_token), int(tgt_token)]) / float(cond_total)
+-                if cached_prob > 0.0:
+-                    mixed_prob = (1.0 - mix) * base_prob + mix * cached_prob
++                cached_prob = float(pair_counts[prev_i, tgt_i]) / float(cond_total)
++            signature_total = int(signature_totals[prev_signature])
++            signature_prob = 0.0
++            if signature_total >= min_count:
++                signature_prob = float(signature_pair_counts[prev_signature, tgt_i]) / float(signature_total)
++            if cached_prob > 0.0 or signature_prob > 0.0:
++                local_mix = mix
++                cache_prob = cached_prob
++                if signature_prob > 0.0:
++                    if cached_prob > 0.0:
++                        # Use the coarse morphology bucket only as a sparse-support backoff.
++                        # This keeps exact-token wins intact while smoothing quote/punctuation
++                        # and fragment transitions that rarely repeat with the same token id.
++                        backoff = min(0.5, float(min_count) / float(max(cond_total, 1) + min_count))
++                        cache_prob = (1.0 - backoff) * cached_prob + backoff * signature_prob
++                    else:
++                        edge_bucket = prev_signature & 7
++                        boundary_like = prev_signature >= 8 or edge_bucket in (0, 3, 4, 5, 6, 7)
++                        support = min(float(signature_total) / float(max(window, 1)), 1.0)
++                        local_mix = mix * (0.2 + 0.25 * support + (0.2 if boundary_like else 0.0))
++                        cache_prob = signature_prob
++                if cache_prob > 0.0 and local_mix > 0.0:
++                    mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cache_prob
+                     mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
+             if hist_len == window:
+                 old_prev = int(recent_prev[cursor])
+                 old_tgt = int(recent_tgt[cursor])
++                old_signature = int(recent_signature[cursor])
+                 pair_counts[old_prev, old_tgt] -= 1
+                 cond_totals[old_prev] -= 1
++                signature_pair_counts[old_signature, old_tgt] -= 1
++                signature_totals[old_signature] -= 1
+             else:
+                 hist_len += 1
+-            prev_i = int(prev_token)
+-            tgt_i = int(tgt_token)
+             recent_prev[cursor] = prev_i
+             recent_tgt[cursor] = tgt_i
++            recent_signature[cursor] = prev_signature
+             pair_counts[prev_i, tgt_i] += 1
+             cond_totals[prev_i] += 1
++            signature_pair_counts[prev_signature, tgt_i] += 1
++            signature_totals[prev_signature] += 1
+             cursor = (cursor + 1) % window
+         flat_offset += row_tgt_ids.size
+     return mixed_nlls
+@@ -1744,6 +1822,7 @@
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                last_byte_lut,
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1833,6 +1912,7 @@
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        last_byte_lut,
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+exec
+/bin/zsh -lc "git diff --unified=0 -- train_gpt_mlx.py | sed -n '1,220p'" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc 'python3 -m py_compile train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 123ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..df29273 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -9,0 +10 @@ import glob
++import heapq
+@@ -54,0 +56,11 @@ class Hyperparameters:
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    diagnostic_max_batches: int = int(os.environ.get("DIAGNOSTIC_MAX_BATCHES", 16))
++    diagnostic_top_tokens: int = int(os.environ.get("DIAGNOSTIC_TOP_TOKENS", 12))
++    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
++    eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
++    eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
++    eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
++    eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
++    eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
++    enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
++    enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
+@@ -68,0 +81,3 @@ class Hyperparameters:
++    early_stop_step50_max_bpb: float = float(os.environ.get("EARLY_STOP_STEP50_MAX_BPB", 0.0))
+ succeeded in 226ms:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..df29273b2d011acc4ae1c0bb5d891bb0813710b8
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1084,6 +1084,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1104,6 +1105,11 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    prev_token_signature_lut = build_prev_token_signature_lut(
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        last_byte_lut,
++    )
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -1138,6 +1144,7 @@
+                 x_np,
+                 y_np,
+                 args.vocab_size,
++                prev_token_signature_lut,
+                 args.eval_prev_token_cache_size,
+                 args.eval_prev_token_cache_mix,
+                 args.eval_prev_token_cache_min_count,
+@@ -1171,11 +1178,51 @@
+     return val_loss, val_bpb
+ 
+ 
++def last_byte_bucket(byte_id: int) -> int:
++    if byte_id <= 0:
++        return 0
++    byte = byte_id - 1
++    if byte >= 128:
++        return 7
++    if 48 <= byte <= 57:
++        return 1
++    if 65 <= byte <= 90 or 97 <= byte <= 122:
++        return 2
++    if byte in (34, 39, 96):
++        return 3
++    if byte in (46, 33, 63):
++        return 4
++    if byte in (44, 58, 59):
++        return 5
++    if byte in (41, 93, 125):
++        return 6
++    return 7
++
++
++def build_prev_token_signature_lut(
++    has_leading_space_lut: np.ndarray,
++    is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
++) -> np.ndarray:
++    byte_buckets = np.fromiter(
++        (last_byte_bucket(int(byte_id)) for byte_id in last_byte_lut.tolist()),
++        dtype=np.int16,
++        count=int(last_byte_lut.size),
++    )
++    return np.ascontiguousarray(
++        byte_buckets
++        + 8 * has_leading_space_lut.astype(np.int16, copy=False)
++        + 16 * is_boundary_token_lut.astype(np.int16, copy=False),
++        dtype=np.int16,
++    )
++
++
+ def apply_prev_token_cache_nlls(
+     base_nlls: np.ndarray,
+     prev_ids_2d: np.ndarray,
+     tgt_ids_2d: np.ndarray,
+     vocab_size: int,
++    prev_token_signature_lut: np.ndarray,
+     window: int,
+     mix: float,
+     min_count: int,
+@@ -1189,31 +1236,62 @@
+     for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
+         pair_counts = np.zeros((vocab_size, vocab_size), dtype=np.int16)
+         cond_totals = np.zeros((vocab_size,), dtype=np.int16)
++        signature_pair_counts = np.zeros((32, vocab_size), dtype=np.int16)
++        signature_totals = np.zeros((32,), dtype=np.int16)
+         recent_prev = np.zeros((window,), dtype=np.int16)
+         recent_tgt = np.zeros((window,), dtype=np.int16)
++        recent_signature = np.zeros((window,), dtype=np.int16)
+         hist_len = 0
+         cursor = 0
+         for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+-            cond_total = int(cond_totals[int(prev_token)])
++            prev_i = int(prev_token)
++            tgt_i = int(tgt_token)
++            prev_signature = int(prev_token_signature_lut[prev_i])
++            cond_total = int(cond_totals[prev_i])
++            cached_prob = 0.0
+             if cond_total >= min_count:
+-                cached_prob = float(pair_counts[int(prev_token), int(tgt_token)]) / float(cond_total)
+-                if cached_prob > 0.0:
+-                    mixed_prob = (1.0 - mix) * base_prob + mix * cached_prob
++                cached_prob = float(pair_counts[prev_i, tgt_i]) / float(cond_total)
++            signature_total = int(signature_totals[prev_signature])
++            signature_prob = 0.0
++            if signature_total >= min_count:
++                signature_prob = float(signature_pair_counts[prev_signature, tgt_i]) / float(signature_total)
++            if cached_prob > 0.0 or signature_prob > 0.0:
++                local_mix = mix
++                cache_prob = cached_prob
++                if signature_prob > 0.0:
++                    if cached_prob > 0.0:
++                        # Use the coarse morphology bucket only as a sparse-support backoff.
++                        # This keeps exact-token wins intact while smoothing quote/punctuation
++                        # and fragment transitions that rarely repeat with the same token id.
++                        backoff = min(0.5, float(min_count) / float(max(cond_total, 1) + min_count))
++                        cache_prob = (1.0 - backoff) * cached_prob + backoff * signature_prob
++                    else:
++                        edge_bucket = prev_signature & 7
++                        boundary_like = prev_signature >= 8 or edge_bucket in (0, 3, 4, 5, 6, 7)
++                        support = min(float(signature_total) / float(max(window, 1)), 1.0)
++                        local_mix = mix * (0.2 + 0.25 * support + (0.2 if boundary_like else 0.0))
++                        cache_prob = signature_prob
++                if cache_prob > 0.0 and local_mix > 0.0:
++                    mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cache_prob
+                     mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
+             if hist_len == window:
+                 old_prev = int(recent_prev[cursor])
+                 old_tgt = int(recent_tgt[cursor])
++                old_signature = int(recent_signature[cursor])
+                 pair_counts[old_prev, old_tgt] -= 1
+                 cond_totals[old_prev] -= 1
++                signature_pair_counts[old_signature, old_tgt] -= 1
++                signature_totals[old_signature] -= 1
+             else:
+                 hist_len += 1
+-            prev_i = int(prev_token)
+-            tgt_i = int(tgt_token)
+             recent_prev[cursor] = prev_i
+             recent_tgt[cursor] = tgt_i
++            recent_signature[cursor] = prev_signature
+             pair_counts[prev_i, tgt_i] += 1
+             cond_totals[prev_i] += 1
++            signature_pair_counts[prev_signature, tgt_i] += 1
++            signature_totals[prev_signature] += 1
+             cursor = (cursor + 1) % window
+         flat_offset += row_tgt_ids.size
+     return mixed_nlls
+@@ -1744,6 +1822,7 @@
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                last_byte_lut,
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1833,6 +1912,7 @@
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        last_byte_lut,
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+exec
+/bin/zsh -lc "sed -n '1076,1288p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+    return loss_value, tree_unflatten(list(grad_accum.items()))
+
+
+def eval_val(
+    args: Hyperparameters,
+    compiled_token_nlls,
+    compiled_hidden,
+    val_tokens: np.ndarray,
+    base_bytes_lut: np.ndarray,
+    has_leading_space_lut: np.ndarray,
+    is_boundary_token_lut: np.ndarray,
+    last_byte_lut: np.ndarray,
+    log_fn: Callable[[str], None] | None = None,
+) -> tuple[float, float]:
+    # Validation computes two metrics:
+    # - val_loss: token cross-entropy (natural log)
+    # - val_bpb: tokenizer-agnostic compression metric used by the challenge
+    val_batch_tokens = args.val_batch_size // args.grad_accum_steps
+    if val_batch_tokens < args.train_seq_len:
+        raise ValueError(
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..df29273b2d011acc4ae1c0bb5d891bb0813710b8
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1084,6 +1084,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1104,6 +1105,11 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    prev_token_signature_lut = build_prev_token_signature_lut(
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        last_byte_lut,
++    )
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -1138,6 +1144,7 @@
+                 x_np,
+                 y_np,
+                 args.vocab_size,
++                prev_token_signature_lut,
+                 args.eval_prev_token_cache_size,
+                 args.eval_prev_token_cache_mix,
+                 args.eval_prev_token_cache_min_count,
+@@ -1171,11 +1178,51 @@
+     return val_loss, val_bpb
+ 
+ 
++def last_byte_bucket(byte_id: int) -> int:
++    if byte_id <= 0:
++        return 0
++    byte = byte_id - 1
++    if byte >= 128:
++        return 7
++    if 48 <= byte <= 57:
++        return 1
++    if 65 <= byte <= 90 or 97 <= byte <= 122:
++        return 2
++    if byte in (34, 39, 96):
++        return 3
++    if byte in (46, 33, 63):
++        return 4
++    if byte in (44, 58, 59):
++        return 5
++    if byte in (41, 93, 125):
++        return 6
++    return 7
++
++
++def build_prev_token_signature_lut(
++    has_leading_space_lut: np.ndarray,
++    is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
++) -> np.ndarray:
++    byte_buckets = np.fromiter(
++        (last_byte_bucket(int(byte_id)) for byte_id in last_byte_lut.tolist()),
++        dtype=np.int16,
++        count=int(last_byte_lut.size),
++    )
++    return np.ascontiguousarray(
++        byte_buckets
++        + 8 * has_leading_space_lut.astype(np.int16, copy=False)
++        + 16 * is_boundary_token_lut.astype(np.int16, copy=False),
++        dtype=np.int16,
++    )
++
++
+ def apply_prev_token_cache_nlls(
+     base_nlls: np.ndarray,
+     prev_ids_2d: np.ndarray,
+     tgt_ids_2d: np.ndarray,
+     vocab_size: int,
++    prev_token_signature_lut: np.ndarray,
+     window: int,
+     mix: float,
+     min_count: int,
+@@ -1189,31 +1236,62 @@
+     for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
+         pair_counts = np.zeros((vocab_size, vocab_size), dtype=np.int16)
+         cond_totals = np.zeros((vocab_size,), dtype=np.int16)
++        signature_pair_counts = np.zeros((32, vocab_size), dtype=np.int16)
++        signature_totals = np.zeros((32,), dtype=np.int16)
+         recent_prev = np.zeros((window,), dtype=np.int16)
+         recent_tgt = np.zeros((window,), dtype=np.int16)
++        recent_signature = np.zeros((window,), dtype=np.int16)
+         hist_len = 0
+         cursor = 0
+         for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+-            cond_total = int(cond_totals[int(prev_token)])
++            prev_i = int(prev_token)
++            tgt_i = int(tgt_token)
++            prev_signature = int(prev_token_signature_lut[prev_i])
++            cond_total = int(cond_totals[prev_i])
++            cached_prob = 0.0
+             if cond_total >= min_count:
+-                cached_prob = float(pair_counts[int(prev_token), int(tgt_token)]) / float(cond_total)
+-                if cached_prob > 0.0:
+-                    mixed_prob = (1.0 - mix) * base_prob + mix * cached_prob
++                cached_prob = float(pair_counts[prev_i, tgt_i]) / float(cond_total)
++            signature_total = int(signature_totals[prev_signature])
++            signature_prob = 0.0
++            if signature_total >= min_count:
++                signature_prob = float(signature_pair_counts[prev_signature, tgt_i]) / float(signature_total)
++            if cached_prob > 0.0 or signature_prob > 0.0:
++                local_mix = mix
++                cache_prob = cached_prob
++                if signature_prob > 0.0:
++                    if cached_prob > 0.0:
++                        # Use the coarse morphology bucket only as a sparse-support backoff.
++                        # This keeps exact-token wins intact while smoothing quote/punctuation
++                        # and fragment transitions that rarely repeat with the same token id.
++                        backoff = min(0.5, float(min_count) / float(max(cond_total, 1) + min_count))
++                        cache_prob = (1.0 - backoff) * cached_prob + backoff * signature_prob
++                    else:
++                        edge_bucket = prev_signature & 7
++                        boundary_like = prev_signature >= 8 or edge_bucket in (0, 3, 4, 5, 6, 7)
++                        support = min(float(signature_total) / float(max(window, 1)), 1.0)
++                        local_mix = mix * (0.2 + 0.25 * support + (0.2 if boundary_like else 0.0))
++                        cache_prob = signature_prob
++                if cache_prob > 0.0 and local_mix > 0.0:
++                    mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cache_prob
+                     mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
+             if hist_len == window:
+                 old_prev = int(recent_prev[cursor])
+                 old_tgt = int(recent_tgt[cursor])
++                old_signature = int(recent_signature[cursor])
+                 pair_counts[old_prev, old_tgt] -= 1
+                 cond_totals[old_prev] -= 1
++                signature_pair_counts[old_signature, old_tgt] -= 1
++                signature_totals[old_signature] -= 1
+             else:
+                 hist_len += 1
+-            prev_i = int(prev_token)
+-            tgt_i = int(tgt_token)
+             recent_prev[cursor] = prev_i
+             recent_tgt[cursor] = tgt_i
++            recent_signature[cursor] = prev_signature
+             pair_counts[prev_i, tgt_i] += 1
+             cond_totals[prev_i] += 1
++            signature_pair_counts[prev_signature, tgt_i] += 1
++            signature_totals[prev_signature] += 1
+             cursor = (cursor + 1) % window
+         flat_offset += row_tgt_ids.size
+     return mixed_nlls
+@@ -1744,6 +1822,7 @@
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                last_byte_lut,
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1833,6 +1912,7 @@
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        last_byte_lut,
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+exec
+/bin/zsh -lc "sed -n '1288,1328p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+            recent_prev[cursor] = prev_i
+            recent_tgt[cursor] = tgt_i
+            recent_signature[cursor] = prev_signature
+            pair_counts[prev_i, tgt_i] += 1
+            cond_totals[prev_i] += 1
+            signature_pair_counts[prev_signature, tgt_i] += 1
+            signature_totals[prev_signature] += 1
+            cursor = (cursor + 1) % window
+        flat_offset += row_tgt_ids.size
+    return mixed_nlls
+
+
+def apply_continuous_cache_nlls(
+    base_nlls: np.ndarray,
+    hidden_states: np.ndarray,
+    tgt_ids_2d: np.ndarray,
+    window: int,
+    mix: float,
+    temperature: float,
+) -> np.ndarray:
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..df29273b2d011acc4ae1c0bb5d891bb0813710b8
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1084,6 +1084,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1104,6 +1105,11 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    prev_token_signature_lut = build_prev_token_signature_lut(
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        last_byte_lut,
++    )
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -1138,6 +1144,7 @@
+                 x_np,
+                 y_np,
+                 args.vocab_size,
++                prev_token_signature_lut,
+                 args.eval_prev_token_cache_size,
+                 args.eval_prev_token_cache_mix,
+                 args.eval_prev_token_cache_min_count,
+@@ -1171,11 +1178,51 @@
+     return val_loss, val_bpb
+ 
+ 
++def last_byte_bucket(byte_id: int) -> int:
++    if byte_id <= 0:
++        return 0
++    byte = byte_id - 1
++    if byte >= 128:
++        return 7
++    if 48 <= byte <= 57:
++        return 1
++    if 65 <= byte <= 90 or 97 <= byte <= 122:
++        return 2
++    if byte in (34, 39, 96):
++        return 3
++    if byte in (46, 33, 63):
++        return 4
++    if byte in (44, 58, 59):
++        return 5
++    if byte in (41, 93, 125):
++        return 6
++    return 7
++
++
++def build_prev_token_signature_lut(
++    has_leading_space_lut: np.ndarray,
++    is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
++) -> np.ndarray:
++    byte_buckets = np.fromiter(
++        (last_byte_bucket(int(byte_id)) for byte_id in last_byte_lut.tolist()),
++        dtype=np.int16,
++        count=int(last_byte_lut.size),
++    )
++    return np.ascontiguousarray(
++        byte_buckets
++        + 8 * has_leading_space_lut.astype(np.int16, copy=False)
++        + 16 * is_boundary_token_lut.astype(np.int16, copy=False),
++        dtype=np.int16,
++    )
++
++
+ def apply_prev_token_cache_nlls(
+     base_nlls: np.ndarray,
+     prev_ids_2d: np.ndarray,
+     tgt_ids_2d: np.ndarray,
+     vocab_size: int,
++    prev_token_signature_lut: np.ndarray,
+     window: int,
+     mix: float,
+     min_count: int,
+@@ -1189,31 +1236,62 @@
+     for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
+         pair_counts = np.zeros((vocab_size, vocab_size), dtype=np.int16)
+         cond_totals = np.zeros((vocab_size,), dtype=np.int16)
++        signature_pair_counts = np.zeros((32, vocab_size), dtype=np.int16)
++        signature_totals = np.zeros((32,), dtype=np.int16)
+         recent_prev = np.zeros((window,), dtype=np.int16)
+         recent_tgt = np.zeros((window,), dtype=np.int16)
++        recent_signature = np.zeros((window,), dtype=np.int16)
+         hist_len = 0
+         cursor = 0
+         for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+-            cond_total = int(cond_totals[int(prev_token)])
++            prev_i = int(prev_token)
++            tgt_i = int(tgt_token)
++            prev_signature = int(prev_token_signature_lut[prev_i])
++            cond_total = int(cond_totals[prev_i])
++            cached_prob = 0.0
+             if cond_total >= min_count:
+-                cached_prob = float(pair_counts[int(prev_token), int(tgt_token)]) / float(cond_total)
+-                if cached_prob > 0.0:
+-                    mixed_prob = (1.0 - mix) * base_prob + mix * cached_prob
++                cached_prob = float(pair_counts[prev_i, tgt_i]) / float(cond_total)
++            signature_total = int(signature_totals[prev_signature])
++            signature_prob = 0.0
++            if signature_total >= min_count:
++                signature_prob = float(signature_pair_counts[prev_signature, tgt_i]) / float(signature_total)
++            if cached_prob > 0.0 or signature_prob > 0.0:
++                local_mix = mix
++                cache_prob = cached_prob
++                if signature_prob > 0.0:
++                    if cached_prob > 0.0:
++                        # Use the coarse morphology bucket only as a sparse-support backoff.
++                        # This keeps exact-token wins intact while smoothing quote/punctuation
++                        # and fragment transitions that rarely repeat with the same token id.
++                        backoff = min(0.5, float(min_count) / float(max(cond_total, 1) + min_count))
++                        cache_prob = (1.0 - backoff) * cached_prob + backoff * signature_prob
++                    else:
++                        edge_bucket = prev_signature & 7
++                        boundary_like = prev_signature >= 8 or edge_bucket in (0, 3, 4, 5, 6, 7)
++                        support = min(float(signature_total) / float(max(window, 1)), 1.0)
++                        local_mix = mix * (0.2 + 0.25 * support + (0.2 if boundary_like else 0.0))
++                        cache_prob = signature_prob
++                if cache_prob > 0.0 and local_mix > 0.0:
++                    mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cache_prob
+                     mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
+             if hist_len == window:
+                 old_prev = int(recent_prev[cursor])
+                 old_tgt = int(recent_tgt[cursor])
++                old_signature = int(recent_signature[cursor])
+                 pair_counts[old_prev, old_tgt] -= 1
+                 cond_totals[old_prev] -= 1
++                signature_pair_counts[old_signature, old_tgt] -= 1
++                signature_totals[old_signature] -= 1
+             else:
+                 hist_len += 1
+-            prev_i = int(prev_token)
+-            tgt_i = int(tgt_token)
+             recent_prev[cursor] = prev_i
+             recent_tgt[cursor] = tgt_i
++            recent_signature[cursor] = prev_signature
+             pair_counts[prev_i, tgt_i] += 1
+             cond_totals[prev_i] += 1
++            signature_pair_counts[prev_signature, tgt_i] += 1
++            signature_totals[prev_signature] += 1
+             cursor = (cursor + 1) % window
+         flat_offset += row_tgt_ids.size
+     return mixed_nlls
+@@ -1744,6 +1822,7 @@
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                last_byte_lut,
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1833,6 +1912,7 @@
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        last_byte_lut,
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+codex
+{"idea_family":"test_time_compute","research_summary":"I first checked local loop history in `autoresearch/results.tsv` and the record READMEs for `LoRA_TTT`, `SlidingWindowEval`, and `SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit`. That ruled out spending this iteration on reproducing already-known sliding-window or LoRA-TTT wins and highlighted that the current MLX stack already gets value from eval-time caches. The controller diagnostics are dominated by `boundary_context` failures with hard tokens like `..`, `”`, `▁“`, and `ov`, while recent optimizer retunes mostly regressed and the closest cache tweak (`cont_cache_prev_edge`) only nearly tied the best result. I then did a short adjacent literature pass on arXiv 1911.00172 (kNN-LM) and arXiv 1609.07843 (Pointer Sentinel Mixture Models); both reinforced retrieval/copy-style backoff as the right family, but not simply cloning prior art. Based on that, I implemented a bounded eval-time refinement to the symbolic previous-token cache: it now backs off from exact previous-token identity to a tiny previous-token morphology signature built from leading-space, boundary state, and last-byte class.","research_queries":["local: autoresearch/results.tsv recent rows","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","arXiv 1911.00172 nearest neighbor language models","arXiv 1609.07843 pointer sentinel mixture models"],"description":"loop:prevcache_edge_backoff","hypothesis":"The exact previous-token cache is too sparse on quote, punctuation, and fragment transitions, which align with the dominant boundary-heavy diagnostics. A tiny morphology-conditioned backoff distribution should preserve exact-cache wins while improving retrieval quality in sparse boundary-like contexts at zero train-time cost.","novelty_vs_prior_art":"This is not the existing exact previous-token cache, not the continuous hidden-state cache, and not the earlier continuous-cache predecessor-edge weighting. It adds a separate symbolic backoff keyed by compressed previous-token morphology, so retrieval can generalize across related quote/punctuation/fragment contexts instead of only exact token IDs or hidden-state similarity.","files_touched":["train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..df29273b2d011acc4ae1c0bb5d891bb0813710b8
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1084,6 +1084,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1104,6 +1105,11 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    prev_token_signature_lut = build_prev_token_signature_lut(
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        last_byte_lut,
++    )
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -1138,6 +1144,7 @@
+                 x_np,
+                 y_np,
+                 args.vocab_size,
++                prev_token_signature_lut,
+                 args.eval_prev_token_cache_size,
+                 args.eval_prev_token_cache_mix,
+                 args.eval_prev_token_cache_min_count,
+@@ -1171,11 +1178,51 @@
+     return val_loss, val_bpb
+ 
+ 
++def last_byte_bucket(byte_id: int) -> int:
++    if byte_id <= 0:
++        return 0
++    byte = byte_id - 1
++    if byte >= 128:
++        return 7
++    if 48 <= byte <= 57:
++        return 1
++    if 65 <= byte <= 90 or 97 <= byte <= 122:
++        return 2
++    if byte in (34, 39, 96):
++        return 3
++    if byte in (46, 33, 63):
++        return 4
++    if byte in (44, 58, 59):
++        return 5
++    if byte in (41, 93, 125):
++        return 6
++    return 7
++
++
++def build_prev_token_signature_lut(
++    has_leading_space_lut: np.ndarray,
++    is_boundary_token_lut: np.ndarray,
++    last_byte_lut: np.ndarray,
++) -> np.ndarray:
++    byte_buckets = np.fromiter(
++        (last_byte_bucket(int(byte_id)) for byte_id in last_byte_lut.tolist()),
++        dtype=np.int16,
++        count=int(last_byte_lut.size),
++    )
++    return np.ascontiguousarray(
++        byte_buckets
++        + 8 * has_leading_space_lut.astype(np.int16, copy=False)
++        + 16 * is_boundary_token_lut.astype(np.int16, copy=False),
++        dtype=np.int16,
++    )
++
++
+ def apply_prev_token_cache_nlls(
+     base_nlls: np.ndarray,
+     prev_ids_2d: np.ndarray,
+     tgt_ids_2d: np.ndarray,
+     vocab_size: int,
++    prev_token_signature_lut: np.ndarray,
+     window: int,
+     mix: float,
+     min_count: int,
+@@ -1189,31 +1236,62 @@
+     for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
+         pair_counts = np.zeros((vocab_size, vocab_size), dtype=np.int16)
+         cond_totals = np.zeros((vocab_size,), dtype=np.int16)
++        signature_pair_counts = np.zeros((32, vocab_size), dtype=np.int16)
++        signature_totals = np.zeros((32,), dtype=np.int16)
+         recent_prev = np.zeros((window,), dtype=np.int16)
+         recent_tgt = np.zeros((window,), dtype=np.int16)
++        recent_signature = np.zeros((window,), dtype=np.int16)
+         hist_len = 0
+         cursor = 0
+         for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+-            cond_total = int(cond_totals[int(prev_token)])
++            prev_i = int(prev_token)
++            tgt_i = int(tgt_token)
++            prev_signature = int(prev_token_signature_lut[prev_i])
++            cond_total = int(cond_totals[prev_i])
++            cached_prob = 0.0
+             if cond_total >= min_count:
+-                cached_prob = float(pair_counts[int(prev_token), int(tgt_token)]) / float(cond_total)
+-                if cached_prob > 0.0:
+-                    mixed_prob = (1.0 - mix) * base_prob + mix * cached_prob
++                cached_prob = float(pair_counts[prev_i, tgt_i]) / float(cond_total)
++            signature_total = int(signature_totals[prev_signature])
++            signature_prob = 0.0
++            if signature_total >= min_count:
++                signature_prob = float(signature_pair_counts[prev_signature, tgt_i]) / float(signature_total)
++            if cached_prob > 0.0 or signature_prob > 0.0:
++                local_mix = mix
++                cache_prob = cached_prob
++                if signature_prob > 0.0:
++                    if cached_prob > 0.0:
++                        # Use the coarse morphology bucket only as a sparse-support backoff.
++                        # This keeps exact-token wins intact while smoothing quote/punctuation
++                        # and fragment transitions that rarely repeat with the same token id.
++                        backoff = min(0.5, float(min_count) / float(max(cond_total, 1) + min_count))
++                        cache_prob = (1.0 - backoff) * cached_prob + backoff * signature_prob
++                    else:
++                        edge_bucket = prev_signature & 7
++                        boundary_like = prev_signature >= 8 or edge_bucket in (0, 3, 4, 5, 6, 7)
++                        support = min(float(signature_total) / float(max(window, 1)), 1.0)
++                        local_mix = mix * (0.2 + 0.25 * support + (0.2 if boundary_like else 0.0))
++                        cache_prob = signature_prob
++                if cache_prob > 0.0 and local_mix > 0.0:
++                    mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cache_prob
+                     mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
+             if hist_len == window:
+                 old_prev = int(recent_prev[cursor])
+                 old_tgt = int(recent_tgt[cursor])
++                old_signature = int(recent_signature[cursor])
+                 pair_counts[old_prev, old_tgt] -= 1
+                 cond_totals[old_prev] -= 1
++                signature_pair_counts[old_signature, old_tgt] -= 1
++                signature_totals[old_signature] -= 1
+             else:
+                 hist_len += 1
+-            prev_i = int(prev_token)
+-            tgt_i = int(tgt_token)
+             recent_prev[cursor] = prev_i
+             recent_tgt[cursor] = tgt_i
++            recent_signature[cursor] = prev_signature
+             pair_counts[prev_i, tgt_i] += 1
+             cond_totals[prev_i] += 1
++            signature_pair_counts[prev_signature, tgt_i] += 1
++            signature_totals[prev_signature] += 1
+             cursor = (cursor + 1) % window
+         flat_offset += row_tgt_ids.size
+     return mixed_nlls
+@@ -1744,6 +1822,7 @@
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                last_byte_lut,
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1833,6 +1912,7 @@
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        last_byte_lut,
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+tokens used
+99,537
+{"idea_family":"test_time_compute","research_summary":"I first checked local loop history in `autoresearch/results.tsv` and the record READMEs for `LoRA_TTT`, `SlidingWindowEval`, and `SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit`. That ruled out spending this iteration on reproducing already-known sliding-window or LoRA-TTT wins and highlighted that the current MLX stack already gets value from eval-time caches. The controller diagnostics are dominated by `boundary_context` failures with hard tokens like `..`, `”`, `▁“`, and `ov`, while recent optimizer retunes mostly regressed and the closest cache tweak (`cont_cache_prev_edge`) only nearly tied the best result. I then did a short adjacent literature pass on arXiv 1911.00172 (kNN-LM) and arXiv 1609.07843 (Pointer Sentinel Mixture Models); both reinforced retrieval/copy-style backoff as the right family, but not simply cloning prior art. Based on that, I implemented a bounded eval-time refinement to the symbolic previous-token cache: it now backs off from exact previous-token identity to a tiny previous-token morphology signature built from leading-space, boundary state, and last-byte class.","research_queries":["local: autoresearch/results.tsv recent rows","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","arXiv 1911.00172 nearest neighbor language models","arXiv 1609.07843 pointer sentinel mixture models"],"description":"loop:prevcache_edge_backoff","hypothesis":"The exact previous-token cache is too sparse on quote, punctuation, and fragment transitions, which align with the dominant boundary-heavy diagnostics. A tiny morphology-conditioned backoff distribution should preserve exact-cache wins while improving retrieval quality in sparse boundary-like contexts at zero train-time cost.","novelty_vs_prior_art":"This is not the existing exact previous-token cache, not the continuous hidden-state cache, and not the earlier continuous-cache predecessor-edge weighting. It adds a separate symbolic backoff keyed by compressed previous-token morphology, so retrieval can generalize across related quote/punctuation/fragment contexts instead of only exact token IDs or hidden-state similarity.","files_touched":["train_gpt_mlx.py"]}

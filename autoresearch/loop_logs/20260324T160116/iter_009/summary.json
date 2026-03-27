@@ -1,0 +1,118 @@
+{
+  "iteration": 9,
+  "idea_family": "optimizer_schedule",
+  "research_summary": "Controller-generated hyperparameter mutation; no separate literature step for this env-only tuning iteration.",
+  "research_queries": [],
+  "description": "loop:tune_eval_prev_token_cache_mix_0p1",
+  "hypothesis": "Mutate EVAL_PREV_TOKEN_CACHE_MIX from 0.2 to 0.1 to improve local proxy optimization dynamics without changing the architecture.",
+  "novelty_vs_prior_art": "Controller-driven env-only hyperparameter mutation rather than a code edit.",
+  "files_touched": [],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "MUON_MOMENTUM_WARMUP_STEPS": "781",
+    "QK_GAIN_INIT": "1.5",
+    "SCALAR_LR": "0.052432",
+    "TRAIN_FILES": "/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000002.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000003.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000006.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000007.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000008.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000009.bin",
+    "GRAD_CLIP_NORM": "1",
+    "ENABLE_LOGIT_TOKEN_FEATURES": "0",
+    "EVAL_PREV_TOKEN_CACHE_MIX": "0.1"
+  },
+  "feature_states": [
+    {
+      "name": "decoder_recurrence",
+      "description": "Shared decoder-tail recurrence",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "shift_mix",
+      "description": "Causal hidden-state shift mixing",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "embed_shift",
+      "description": "Previous-embedding lexical shortcut",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "skip_gates",
+      "description": "Token-conditioned encoder/decoder skip routing",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "token_features",
+      "description": "Input-side tokenizer metadata features",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "output_token_features",
+      "description": "Output-side token metadata projection",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "logit_token_features",
+      "description": "Metadata-conditioned logit biases",
+      "enabled": false,
+      "value": "0"
+    },
+    {
+      "name": "context_token_logits",
+      "description": "Context-conditioned token logit adapter",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "prev_token_cache",
+      "description": "Eval-time symbolic previous-token cache",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "continuous_cache",
+      "description": "Eval-time continuous hidden-state cache",
+      "enabled": true,
+      "value": "1"
+    }
+  ],
+  "parent_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "child_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "train_subset": {
+    "start_index": 2,
+    "count": 8,
+    "total_available": 10,
+    "selected": [
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000002.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000003.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000006.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000007.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000008.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000009.bin"
+    ]
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.84202597,
+    "artifact_bytes": 7278327,
+    "log_path": "autoresearch/logs/mlx_20260325t003816z.log"
+  },
+  "diagnostics_headline": "byte_token:byte_token avg_bpb=5.098; alpha_feature:no_alpha avg_bpb=3.560; punct_feature:has_punct avg_bpb=3.405; digit_feature:has_digit avg_bpb=3.264; token_byte_length:0 avg_bpb=2.669; hard_tokens=\u2581Ne, \u2581kn, \u2581pe, \u2581set; avg_entropy=0.000",
+  "score": {
+    "composite": 1.84027597,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.0,
+    "family_bonus": 0.0017499999999999998
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 12000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}

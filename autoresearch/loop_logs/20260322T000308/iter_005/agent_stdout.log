@@ -1,0 +1,2259 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d15bf-20d8-7ed2-b964-25116898cbb9
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+One especially important current SOTA stack combines:
+
+- per-row int6 quantization with strong compression
+- larger MLP expansion enabled by compression savings
+- lightweight lexical/bigram features near the embedding layer
+- orthogonal initialization and scaled output projections
+- Muon plus weight decay chosen partly to improve quantization behavior
+- stochastic weight averaging to smooth the final quantized model
+
+Treat this as high-value inspiration, especially for compression-aware training and cheap lexical features, but do not merely clone it. Favor adjacent or more principled variants over direct imitation.
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Exploration Rule
+
+Do not get trapped in a local minimum around one idea family.
+
+- If the last two attempts were recurrence-focused, the next attempt must come from a different family.
+- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+- Incremental tweaks to an already-winning mechanism are lower priority than exploring a new mechanism with comparable upside.
+- Recurrence refinements are allowed only when fixing a concrete bug or when the controller explicitly permits that family.
+
+## Research Step
+
+Before proposing an edit, do a brief literature and prior-art pass.
+
+- Always inspect relevant local `records/` READMEs or current loop history first.
+- If web search is available, use it selectively for adjacent ideas, especially for `compression_tokenizer`, `test_time_compute`, and unusual architecture proposals.
+- Prefer a short targeted search over a broad unfocused survey.
+- In your final structured output, report what you checked and how it affected the proposed idea.
+
+## Diagnostics
+
+Use the controller-provided diagnostics summary from the current best run.
+
+- Treat the diagnostics as a failure profile, not just extra metadata.
+- Prefer ideas that target one or two concrete weak buckets rather than generic changes with no linkage to observed errors.
+- Examples of useful targets include long-context position buckets, token-class weaknesses, high-entropy tokens, repeat/copy behavior, or byte-length/tokenizer fragmentation effects.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 5/6
+- Current best local result: val_bpb=1.92798069 description=loop:loop:meta_logit_bilinear artifact_bytes=7272384.
+
+Recent local results:
+- 2026-03-22T06:51:31+00:00 desc=loop:tune_muon_momentum_warmup_steps_625 val_bpb=1.936323 status=keep artifact=7227883
+- 2026-03-22T07:21:43+00:00 desc=loop:loop:token_meta_outproj val_bpb=1.928533 status=keep artifact=7259591
+- 2026-03-22T09:12:43+00:00 desc=loop:tune_warmdown_iters_1500 val_bpb=1.993568 status=keep artifact=6976207
+- 2026-03-22T11:51:10+00:00 desc=loop:loop:meta_logit_bilinear val_bpb=1.927981 status=keep artifact=7272384
+- 2026-03-22T13:32:19+00:00 desc=loop:tune_scalar_lr_0p049002 val_bpb=1.928743 status=keep artifact=7270455
+
+Prior loop attempts:
+- family=test_time_compute desc=loop:loop:uncertain_eval_tail decision=revert status=keep val_bpb=1.972918 hypothesis=Some tokens remain uncertain after the trained forward pass even when the learned recurrence gate stays conservative. Spending one extra decoder-tail pass only on low-confidence tokens during evaluation should add useful selective depth without changing train cost or artifact bytes, improving val_bpb if predictive uncertainty is a better hardness signal than the learned router alone.
+- family=optimizer_schedule desc=loop:tune_muon_momentum_warmup_steps_625 decision=revert status=keep val_bpb=1.934468 hypothesis=Mutate MUON_MOMENTUM_WARMUP_STEPS from 500 to 625 to improve local proxy optimization dynamics without changing the architecture.
+- family=evaluation desc=loop:loop:eval_prefix_rescore256 decision=revert status=keep val_bpb=1.972185 hypothesis=The current MLX validation path under-scores quality by evaluating each 1024-token block independently, where the first tokens in every block see very little left context. Re-scoring only the first 256 targets of each block inside a shifted full-length window should recover much of sliding-window's context benefit at far lower eval cost, improving challenge-valid val_bpb without changing training or artifact bytes. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_warmdown_iters_1500 decision=revert status=keep val_bpb=1.996111 hypothesis=Mutate WARMDOWN_ITERS from 1200 to 1500 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+- family=compression_tokenizer desc=loop:loop:byte_meta_adapters decision=keep status=keep val_bpb=1.933945 hypothesis=The current model gets lexical identity from token embeddings, but it has no explicit view of how much byte mass or tokenizer-fragmentation structure each token represents. Adding zero-init adapters from fixed tokenizer metadata should help it allocate capacity toward the bits-per-byte objective, especially for fragmented subwords and boundary-sensitive tokens, without changing train cost much or perturbing the baseline at initialization. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_scalar_lr_0p049002 decision=revert status=keep val_bpb=1.934898 hypothesis=Mutate SCALAR_LR from 0.045796 to 0.049002 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+- family=architecture_non_recurrent desc=loop:loop:token_meta_block_gates decision=revert status=keep val_bpb=1.935514 hypothesis=The current byte/space/boundary metadata only perturbs the embedding stream once, so deeper blocks still spend identical per-token compute regardless of tokenizer fragmentation. Adding zero-init per-block metadata-conditioned gates on the attention and MLP residual branches should let the model allocate depth differently for byte-heavy, boundary, and continuation tokens while preserving the existing initialization and artifact budget. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_muon_momentum_warmup_steps_625 decision=revert status=keep val_bpb=1.936323 hypothesis=Mutate MUON_MOMENTUM_WARMUP_STEPS from 500 to 625 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+- family=compression_tokenizer desc=loop:loop:token_meta_outproj decision=keep status=keep val_bpb=1.928533 hypothesis=The current MLX model only injects tokenizer metadata near the embedding layer, so fragmentation cues can wash out before the tied LM head. Adding richer fixed tokenizer features and a zero-init output-side metadata projection should let the model calibrate logits directly for continuation and byte-fallback contexts, improving tokenizer-agnostic bits-per-byte with minimal artifact and train-cost impact. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_warmdown_iters_1500 decision=revert status=keep val_bpb=1.993568 hypothesis=Mutate WARMDOWN_ITERS from 1200 to 1500 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+- family=compression_tokenizer desc=loop:loop:meta_logit_bilinear decision=keep status=keep val_bpb=1.927981 hypothesis=The current model uses tokenizer metadata only to perturb hidden states, so fragmentation and boundary cues can still wash out before the tied head. Adding a zero-init factorized logit bias that combines current/previous-token metadata with fixed output-token metadata should directly calibrate continuation, boundary, and byte-token probabilities for the tokenizer-agnostic BPB objective at negligible artifact cost. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_scalar_lr_0p049002 decision=revert status=keep val_bpb=1.928743 hypothesis=Mutate SCALAR_LR from 0.045796 to 0.049002 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+
+Family constraint:
+No family is blocked this iteration, but prefer exploration over local hill-climbing.
+
+Current best diagnostics:
+No diagnostics available.
+
+Instructions for this iteration:
+1. Inspect the target file, current results, and local prior-art notes before deciding on a change.
+2. If search is available, do a short targeted literature search for the chosen idea family before editing.
+3. Make exactly one coherent improvement attempt in the target file.
+4. Do not run training yourself. The controller will run the experiment after you finish editing.
+5. Do not modify files outside the target file.
+6. Do not edit the autoresearch scripts or prompt files.
+7. Use the diagnostics to target a concrete weakness when possible instead of only optimizing the aggregate score.
+8. Keep the change bounded and explain why it is novel relative to existing prior art.
+9. Avoid repeating prior failed ideas unless you are explicitly fixing the failure mode and can state how.
+10. Your chosen `idea_family` must respect the family constraint.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment and fill in `research_summary` plus `research_queries`.
+
+mcp: glean_default starting
+2026-03-22T13:32:21.096281Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer resource_metadata=\"https://scio-prod-be.glean.com/.well-known/oauth-protected-resource/mcp/default\", error=\"invalid_token\", error_description=\"Authentication required\"" })
+mcp: glean_default failed: The glean_default MCP server is not logged in. Run `codex mcp login glean_default`.
+mcp startup: failed: glean_default
+exec
+/bin/zsh -lc 'rg -n "meta_logit_bilinear|token_meta_outproj|byte_meta_adapters|uncertain_eval_tail|eval_prefix_rescore256" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf exited 1 in 2ms:
+
+exec
+/bin/zsh -lc "pwd && rg --files records autoresearch | sed 's#"'^#/#'"'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+/Users/matthewzhao/workspace/parameter-golf
+/autoresearch/best_env_mlx_local-mlx.json
+/autoresearch/run_experiment.py
+/autoresearch/README.md
+/records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train.log
+/records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/submission.json
+/records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md
+/records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train_gpt.py
+/autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log
+/autoresearch/loop_logs/20260321T120557/iter_001/agent_last_message.json
+/autoresearch/loop_logs/20260321T120557/iter_001/experiment_stdout.log
+/autoresearch/loop_logs/20260321T120557/iter_001/prompt.md
+/autoresearch/loop_logs/20260321T120557/iter_001/summary.json
+/autoresearch/loop_logs/20260321T120557/iter_006/experiment_stdout.log
+/autoresearch/loop_logs/20260321T120557/iter_006/summary.json
+/records/track_10min_16mb/2026-03-17_NaiveBaseline/train.log
+/records/track_10min_16mb/2026-03-17_NaiveBaseline/submission.json
+/records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md
+/records/track_10min_16mb/2026-03-17_NaiveBaseline/train_gpt.py
+/autoresearch/loop_logs/20260321T120557/iter_003/agent_stdout.log
+exec
+/bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+p=Path('autoresearch/results.tsv')
+print(p.exists())
+if p.exists():
+    print('\\n'.join(p.read_text().splitlines()[:5]))
+    print('...')
+    print('\\n'.join(p.read_text().splitlines()[-8:]))
+PY" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+True
+timestamp	commit	backend	script	run_id	metric_name	val_bpb	artifact_bytes	status	description	log_path
+2026-03-20T06:50:02+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065002z	missing	0.00000000	50195	crash	baseline local mlx	autoresearch/logs/mlx_20260320t065002z.log
+2026-03-20T10:32:57+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065032z	final_int8_zlib_roundtrip_exact	8.28069876	5141583	keep	baseline local mlx	autoresearch/logs/mlx_20260320t065032z.log
+2026-03-20T19:50:51+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t193451z	final_int8_zlib_roundtrip_exact	2.17165901	7077574	keep	baseline local mlx fast	autoresearch/logs/mlx_20260320t193451z.log
+2026-03-20T21:03:20+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t205111z	missing	0.00000000	51688	crash	loop:recur6_shared_core	autoresearch/logs/mlx_20260320t205111z.log
+...
+2026-03-22T04:28:09+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t024523z	final_int8_zlib_roundtrip_exact	1.93394492	7243050	keep	loop:loop:byte_meta_adapters	autoresearch/logs/mlx_20260322t024523z.log
+2026-03-22T04:43:42+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t042809z	final_int8_zlib_roundtrip_exact	1.93489808	7243575	keep	loop:tune_scalar_lr_0p049002	autoresearch/logs/mlx_20260322t042809z.log
+2026-03-22T06:35:16+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t044616z	final_int8_zlib_roundtrip_exact	1.93551392	7450976	keep	loop:loop:token_meta_block_gates	autoresearch/logs/mlx_20260322t044616z.log
+2026-03-22T06:51:31+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t063516z	final_int8_zlib_roundtrip_exact	1.93632338	7227883	keep	loop:tune_muon_momentum_warmup_steps_625	autoresearch/logs/mlx_20260322t063516z.log
+2026-03-22T07:21:43+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t070549z	final_int8_zlib_roundtrip_exact	1.92853304	7259591	keep	loop:loop:token_meta_outproj	autoresearch/logs/mlx_20260322t070549z.log
+2026-03-22T09:12:43+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t072143z	final_int8_zlib_roundtrip_exact	1.99356807	6976207	keep	loop:tune_warmdown_iters_1500	autoresearch/logs/mlx_20260322t072143z.log
+2026-03-22T11:51:10+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t101519z	final_int8_zlib_roundtrip_exact	1.92798069	7272384	keep	loop:loop:meta_logit_bilinear	autoresearch/logs/mlx_20260322t101519z.log
+2026-03-22T13:32:19+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260322t115110z	final_int8_zlib_roundtrip_exact	1.92874339	7270455	keep	loop:tune_scalar_lr_0p049002	autoresearch/logs/mlx_20260322t115110z.log
+exec
+/bin/zsh -lc "sed -n '1,220p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+
+exec
+/bin/zsh -lc "sed -n '220,520p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+    def __init__(
+        self,
+        pattern: str,
+        log_fn: Callable[[str], None] | None = None,
+        dataset_name: str = "",
+    ):
+        self.files = [Path(p) for p in sorted(glob.glob(pattern))]
+        if not self.files:
+            raise FileNotFoundError(f"No files found for pattern: {pattern}")
+        self.epoch = 1
+        self.file_idx = 0
+        self.log_fn = log_fn
+        self.dataset_name = dataset_name
+        self.tokens = load_data_shard(self.files[0])
+        self.pos = 0
+
+    def next_file(self) -> None:
+        self.file_idx = (self.file_idx + 1) % len(self.files)
+        if self.file_idx == 0:
+            self.epoch += 1
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+This record captures `LoRA TTT`: the naive baseline model with document-aware LoRA test-time training at evaluation.
+
+## Method
+
+**Training** is identical to the naive baseline.
+
+**Evaluation** adds per-document LoRA test-time training (TTT). For each document in the validation set:
+1. Find document boundaries using BOS tokens
+2. Split the document into overlapping chunks (chunk_size=256 within eval_seq_len=1024 context windows)
+3. For each chunk, score it (accumulate loss/bytes for BPB), *then* train rank-8 LoRA adapters on that chunk's loss (so you only train on the context -- no leakage)
+4. Reset LoRA parameters between documents (no leakake across documents)
+
+Documents are batched (batch_size=64) and sorted by length for efficiency. The LoRA adapters target `lm_head`, `c_q`, and `c_v` projections in all transformer blocks. A single Adam optimizer with `lr=0.01, betas=(0.9, 0.95)` trains all LoRA parameters with one gradient step per chunk.
+
+## Notes
+
+This is very similar to [a record I submmited to the modded nano-gpt speedrun repo](https://samacquaviva.com/projects/nanogpt/).
+The major addition is to make the test-time training ~5x faster by using LoRAs: this let's you have per-sequence adaptation (no leaking between validation sequences) while still batching.
+
+This is not a heavily optimized run: I just wanted to plant the TTT seed.
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+# Sliding Window + FP16 Embed + 10L + Muon WD + Overtone Init
+
+**Mean val_bpb: 1.1748** (3 seeds, p<0.001)
+
+## Key Techniques
+
+1. **Sliding window evaluation** (stride=64, seq_len=1024): Every token scored with 960+ context instead of 0-1023 average. Compiled `forward_logits` method for efficient batch inference.
+
+2. **FP16 tied embedding export**: Keep `tok_emb.weight` in fp16 — int8 errors compound through both input and output paths.
+
+3. **10 transformer layers** (up from 9): Muon weight decay compresses enough to fit the extra layer.
+
+4. **Decoupled weight decay for Muon optimizer** (0.02): Improves generalization and quantization robustness.
+
+5. **Overtone spectral embedding init**: SVD power-law spectrum shaping (`S_k ~ k^{-0.5}`).
+
+6. **Phase-transition residual mixing**: Sigmoid-scheduled `resid_mix` initialization.
+
+## Results
+
+exec
+/bin/zsh -lc "sed -n '520,980p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '980,1400p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+                # stage learn which tokens actually need its encoder skip.
+                skip_gate = mx.sigmoid(skip_gate_logits - 5.0)
+                x = x + skip_gate * self.skip_weights[i].astype(x.dtype)[None, None, :] * skip
+            x = self.blocks[self.num_encoder_layers + i](x, x0)
+        if self.decoder_recurrence_steps:
+            # Route extra-depth compute using both the current token state and the proposed update.
+            # The delta term biases recurrence toward tokens whose shared decoder tail wants to make
+            # a large, coherent change, instead of only routing on the pre-update hidden state.
+            recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+            for _ in range(self.decoder_recurrence_steps):
+                refined = x
+                for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
+                    refined = self.blocks[block_idx](refined, x0)
+                recur_delta = refined - x
+                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+                recur_gate_logits = recur_gate_logits + mx.sum(
+                    rms_norm(recur_delta) * recur_delta_router,
+                    axis=-1,
+                    keepdims=True,
+ succeeded in 0ms:
+# -----------------------------
+
+def clip_grad_tree(grads_tree: dict, max_norm: float) -> dict:
+    if max_norm <= 0:
+        return grads_tree
+    flat = dict(tree_flatten(grads_tree))
+    total_sq = 0.0
+    for grad in flat.values():
+        total_sq += float(np.sum(np.square(_np_float32(grad)), dtype=np.float64))
+    if total_sq <= 0.0:
+        return grads_tree
+    total_norm = math.sqrt(total_sq)
+    if total_norm <= max_norm:
+        return grads_tree
+    scale = max_norm / (total_norm + 1e-12)
+    return tree_unflatten([(k, g * scale) for k, g in flat.items()])
+
+
+def main() -> None:
+    # ==============================================================================
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-18_LongContextSeq2048/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+This record submission is called `Long Context Seq2048 v2`.
+
+Configuration:
+- Layout: `VOCAB_SIZE=1024 NUM_LAYERS=9 MODEL_DIM=512 NUM_HEADS=8 NUM_KV_HEADS=4 MLP_MULT=2`
+- Tied output/input embeddings: `TIE_EMBEDDINGS=1`
+- Sequence length: `TRAIN_SEQ_LEN=2048`
+- Batching: `TRAIN_BATCH_TOKENS=524288`
+- Learning rates: `TIED_EMBED_LR=0.04 MATRIX_LR=0.032 SCALAR_LR=0.032`
+
+Command:
+```bash
+NCCL_IB_DISABLE=1 \
+RUN_ID=seq2048_sxm28_full_20260319a \
+DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+VOCAB_SIZE=1024 \
+MAX_WALLCLOCK_SECONDS=600 \
+torchrun --standalone --nproc_per_node=8 \
+  records/track_10min_16mb/2026-03-18_LongContextSeq2048/train_gpt.py
+```
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+This record implements sliding window evaluation, showing that eval strategies alone can provide significant improvements.
+
+**Note on `train_gpt.py`:** The included script contains some unused experimental code paths (QAT, looped architectures) that are **all disabled by default** and were not active during this run. Only the sliding window evaluation code (`eval_val_sliding`, `forward_logits`, `EVAL_STRIDE`, `EVAL_BATCH_SEQS`) is used. The command below shows the exact invocation.
+
+## Key Idea: Sliding Window Evaluation
+
+The baseline evaluates by chopping the validation set into non-overlapping 1024-token chunks. The problem is that the first token in each chunk has zero context. On average, each token gets ~512 tokens of context.
+
+Sliding window evaluation uses overlapping windows with a configurable stride. With `EVAL_STRIDE=64` and `TRAIN_SEQ_LEN=1024`, each window advances by 64 tokens, but only the rightmost 64 tokens (which have 960+ tokens of context) are scored. Every token in the validation set is scored exactly once, but with near-maximum context.
+
+## Results
+
+| Metric | Naive Baseline | This Submission |
+|---|---|---|
+| Pre-quant val_bpb | 1.2172 | 1.2196 |
+| **Post-quant val_bpb** | **1.2244** | **1.1925** |
+| **Improvement** | — | **-0.0319** |
+| Training steps | 13,780 | 13,450 |
+| Eval time (8xH100) | ~16s | 70s |
+| Artifact size | 15,863,489 bytes | 15,874,829 bytes |
+🌐 Searching the web...
+🌐 Searched: language model evaluation document boundaries perplexity context reset document aware evaluation
+🌐 Searching the web...
+🌐 Searched: packed sequence transformer attention mask document boundaries training language model arxiv
+exec
+/bin/zsh -lc "rg -n \"scaled_dot_product_attention\\(|mask=\\\"causal\\\"|bos_id\\(\" -S ." in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+./train_gpt_mlx.py:340:        y = mx.fast.scaled_dot_product_attention(q, k, v, scale=self.scale, mask="causal")
+./data/download_hf_docs_and_tokenize.py:301:        "bos_id": int(tok.bos_id()),
+./train_gpt.py:604:        y = F.scaled_dot_product_attention(
+./records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train_gpt.py:594:        y = F.scaled_dot_product_attention(
+./records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train.log:594:        y = F.scaled_dot_product_attention(
+./autoresearch/loop_logs/20260320T162847/iter_001/agent_stdout.log:420:        y = mx.fast.scaled_dot_product_attention(q, k, v, scale=self.scale, mask="causal")
+./records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:594:        y = F.scaled_dot_product_attention(
+./records/track_10min_16mb/2026-03-17_NaiveBaseline/train_gpt.py:594:        y = F.scaled_dot_product_attention(
+./records/track_10min_16mb/2026-03-19_10L_MixedPrecision/train.log:599:        y = F.scaled_dot_product_attention(
+./records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train_seed1338.log:595:        y = F.scaled_dot_product_attention(
+./records/track_10min_16mb/2026-03-17_LoRA_TTT/train_gpt.py:604:        y = F.scaled_dot_product_attention(
+./records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train_seed1339.log:595:        y = F.scaled_dot_product_attention(
+./records/track_10min_16mb/2026-03-19_10L_MixedPrecision/train_gpt.py:599:        y = F.scaled_dot_product_attention(
+./records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train_gpt.py:595:        y = F.scaled_dot_product_attention(
+./records/track_10min_16mb/2026-03-19_WarmdownQuantization/train.log:624:        y = F.scaled_dot_product_attention(
+./records/track_10min_16mb/2026-03-19_SlidingWindowEval/train_gpt.py:649:        y = F.scaled_dot_product_attention(
+./records/track_10min_16mb/2026-03-17_LoRA_TTT/train_v0.txt:605:        y = F.scaled_dot_product_attention(
+./records/track_10min_16mb/2026-03-18_FP16Embed_WD3600/train.log:597:        y = F.scaled_dot_product_attention(
+./records/track_10min_16mb/2026-03-17_LoRA_TTT/train_v1.txt:605:        y = F.scaled_dot_product_attention(
+./records/track_10min_16mb/2026-03-18_FP16Embed_WD3600/train_seed42.log:597:        y = F.scaled_dot_product_attention(
+exec
+/bin/zsh -lc "python3 - <<'PY'
+import sentencepiece as spm
+sp=spm.SentencePieceProcessor(model_file='./data/tokenizers/fineweb_1024_bpe.model')
+print('vocab', sp.vocab_size(), 'bos', sp.bos_id(), 'eos', sp.eos_id(), 'unk', sp.unk_id(), 'pad', sp.pad_id())
+PY" in /Users/matthewzhao/workspace/parameter-golf succeeded in 43ms:
+vocab 1024 bos 1 eos 2 unk 3 pad 0
+exec
+/bin/zsh -lc "python3 - <<'PY'
+import mlx.core as mx
+q=mx.ones((1,1,4,2))
+k=mx.ones((1,1,4,2))
+v=mx.arange(8,dtype=mx.float32).reshape(1,1,4,2)
+mask = mx.tril(mx.ones((4,4),dtype=mx.bool_))
+out = mx.fast.scaled_dot_product_attention(q,k,v,mask=mask)
+mx.eval(out)
+print(out.shape, out)
+PY" in /Users/matthewzhao/workspace/parameter-golf exited -1 in 0ms:
+*** Terminating app due to uncaught exception 'NSRangeException', reason: '*** -[__NSArray0 objectAtIndex:]: index 0 beyond bounds for empty array'
+*** First throw call stack:
+(
+	0   CoreFoundation                      0x0000000192392ca0 __exceptionPreprocess + 176
+	1   libobjc.A.dylib                     0x0000000191e56b90 objc_exception_throw + 88
+	2   CoreFoundation                      0x00000001923bb33c CFArrayApply + 0
+	3   libmlx.dylib                        0x0000000107439540 _ZN3mlx4core5metal6DeviceC2Ev + 204
+	4   libmlx.dylib                        0x000000010743cdec _ZN3mlx4core5metal6deviceENS0_6DeviceE + 80
+	5   libmlx.dylib                        0x000000010740e680 _ZN3mlx4core5metal14MetalAllocatorC2Ev + 64
+	6   libmlx.dylib                        0x000000010740e51c _ZN3mlx4core9allocator9allocatorEv + 80
+	7   libmlx.dylib                        0x00000001067396d4 _ZN3mlx4core5array4initIPKjEEvT_ + 64
+	8   libmlx.dylib                        0x000000010673960c _ZN3mlx4core5arrayC2IjEESt16initializer_listIT_ENS0_5DtypeE + 152
+	9   libmlx.dylib                        0x0000000106732bdc _ZN3mlx4core6random3keyEy + 72
+	10  core.cpython-312-darwin.so          0x0000000103019528 _ZNK3mlx4core5array6nbytesEv + 705012
+	11  core.cpython-312-darwin.so          0x000000010301afd0 _ZNK3mlx4core5array6nbytesEv + 711836
+	12  core.cpython-312-darwin.so          0x0000000102f650b8 PyInit_core + 420
+	13  libpython3.12.dylib                 0x0000000103f40b60 PyModule_ExecDef + 244
+	14  libpython3.12.dylib                 0x00000001045b18a8 _imp_exec_dynamic + 16
+	15  libpython3.12.dylib                 0x0000000103f71d68 cfunction_vectorcall_O.llvm.10073797009356458959 + 108
+	16  libpython3.12.dylib                 0x0000000103e6e614 _PyEval_EvalFrameDefault + 192928
+🌐 Searching the web...
+🌐 Searched: MLX scaled_dot_product_attention mask array docs
+🌐 Searching the web...
+🌐 Searched: site:github.com/ml-explore/mlx boolean mask scaled_dot_product_attention MLX
+Plan update
+I inspected the local results, target script, and relevant record READMEs. I’m implementing a bounded evaluation-family change: BOS-aware document-causal masking during validation only, to remove cross-document context leakage without paying sliding-window cost.
+  → Add an optional BOS-aware document-causal attention mask path to the MLX model forward/loss code
+  • Wire validation to compile and use the masked eval loss, leaving training unchanged
+  • Run a syntax check and summarize the experiment in the required JSON schema
+exec
+/bin/zsh -lc "sed -n '300,430p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+    # - separate q/k/v projections
+    # - RMSNorm on q and k before attention
+    # - RoPE on q and k
+    # - causal masked SDPA
+    def __init__(
+        self,
+        dim: int,
+        num_heads: int,
+        num_kv_heads: int,
+        rope_base: float,
+        qk_gain_init: float,
+    ):
+        super().__init__()
+        if dim % num_heads != 0:
+            raise ValueError("model_dim must be divisible by num_heads")
+        if num_heads % num_kv_heads != 0:
+            raise ValueError("num_heads must be divisible by num_kv_heads")
+        self.num_heads = num_heads
+        self.num_kv_heads = num_kv_heads
+        self.head_dim = dim // num_heads
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -55,2 +55,3 @@
+     val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    eval_doc_causal: bool = bool(int(os.environ.get("EVAL_DOC_CAUSAL", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+@@ -330,3 +331,3 @@
+ 
+-    def __call__(self, x: mx.array) -> mx.array:
++    def __call__(self, x: mx.array, attn_mask: mx.array | str | None = None) -> mx.array:
+         bsz, seqlen, dim = x.shape
+@@ -339,3 +340,9 @@
+         q = q * self.q_gain.astype(q.dtype)[None, :, None, None]
+-        y = mx.fast.scaled_dot_product_attention(q, k, v, scale=self.scale, mask="causal")
++        y = mx.fast.scaled_dot_product_attention(
++            q,
++            k,
++            v,
++            scale=self.scale,
++            mask="causal" if attn_mask is None else attn_mask,
++        )
+         y = y.transpose(0, 2, 1, 3).reshape(bsz, seqlen, dim)
+@@ -378,3 +385,3 @@
+ 
+-    def __call__(self, x: mx.array, x0: mx.array) -> mx.array:
++    def __call__(self, x: mx.array, x0: mx.array, attn_mask: mx.array | str | None = None) -> mx.array:
+         mix = self.resid_mix.astype(x.dtype)
+@@ -389,3 +396,3 @@
+         x = x + self.embed_shift_scale.astype(x.dtype)[None, None, :] * x0_shifted
+-        attn_out = self.attn(self.attn_norm(x))
++        attn_out = self.attn(self.attn_norm(x), attn_mask=attn_mask)
+         x = x + self.attn_scale.astype(x.dtype)[None, None, :] * attn_out
+@@ -405,3 +412,3 @@
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, bos_token_id: int):
+         super().__init__()
+@@ -418,2 +425,3 @@
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.bos_token_id = bos_token_id
+ 
+@@ -487,4 +495,20 @@
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def document_causal_mask(self, input_ids: mx.array, dtype) -> mx.array | None:
++        if self.bos_token_id < 0:
++            return None
++        seq_len = input_ids.shape[1]
++        doc_starts = (input_ids == self.bos_token_id).astype(mx.int32)
++        doc_ids = mx.cumsum(doc_starts, axis=1)
++        positions = mx.arange(seq_len, dtype=mx.int32)
++        causal = positions[:, None] >= positions[None, :]
++        same_doc = doc_ids[:, :, None] == doc_ids[:, None, :]
++        allow = same_doc & causal[None, :, :]
++        # Validation-only document masking is a cheap proxy for the doc-aware gains
++        # seen in prior art, without paying full sliding-window or TTT eval cost.
++        blocked = (~allow).astype(dtype)
++        return blocked[:, None, :, :] * mx.array(-1e9, dtype=dtype)
++
++    def __call__(self, input_ids: mx.array, document_causal: bool = False) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
++        attn_mask = self.document_causal_mask(input_ids, x.dtype) if document_causal else None
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+@@ -500,3 +524,3 @@
+         for i in range(self.num_encoder_layers):
+-            x = self.blocks[i](x, x0)
++            x = self.blocks[i](x, x0, attn_mask=attn_mask)
+             skips.append(x)
+@@ -522,3 +546,3 @@
+                 x = x + skip_gate * self.skip_weights[i].astype(x.dtype)[None, None, :] * skip
+-            x = self.blocks[self.num_encoder_layers + i](x, x0)
++            x = self.blocks[self.num_encoder_layers + i](x, x0, attn_mask=attn_mask)
+         if self.decoder_recurrence_steps:
+@@ -532,3 +556,3 @@
+                 for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
+-                    refined = self.blocks[block_idx](refined, x0)
++                    refined = self.blocks[block_idx](refined, x0, attn_mask=attn_mask)
+                 recur_delta = refined - x
+@@ -549,6 +573,6 @@
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def loss(self, input_ids: mx.array, target_ids: mx.array, document_causal: bool = False) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self(input_ids, document_causal=document_causal).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+apply_patch(auto_approved=true) exited 0 in 89ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 6ab9d3b01cc244aa3cabaab214ea5a4482b7953e..4fd03f312260cb3411aa72d68db351e16ab5b16b
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -53,6 +53,7 @@
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
+     val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    eval_doc_causal: bool = bool(int(os.environ.get("EVAL_DOC_CAUSAL", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -328,7 +329,7 @@
+         self.rope = nn.RoPE(self.head_dim, traditional=False, base=rope_base)
+         self.scale = self.head_dim ** -0.5
+ 
+-    def __call__(self, x: mx.array) -> mx.array:
++    def __call__(self, x: mx.array, attn_mask: mx.array | str | None = None) -> mx.array:
+         bsz, seqlen, dim = x.shape
+         q = self.c_q(x).reshape(bsz, seqlen, self.num_heads, self.head_dim).transpose(0, 2, 1, 3)
+         k = self.c_k(x).reshape(bsz, seqlen, self.num_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
+@@ -337,7 +338,13 @@
+         q = self.rope(rms_norm(q).astype(COMPUTE_DTYPE))
+         k = self.rope(rms_norm(k).astype(COMPUTE_DTYPE))
+         q = q * self.q_gain.astype(q.dtype)[None, :, None, None]
+-        y = mx.fast.scaled_dot_product_attention(q, k, v, scale=self.scale, mask="causal")
++        y = mx.fast.scaled_dot_product_attention(
++            q,
++            k,
++            v,
++            scale=self.scale,
++            mask="causal" if attn_mask is None else attn_mask,
++        )
+         y = y.transpose(0, 2, 1, 3).reshape(bsz, seqlen, dim)
+         return self.proj(y)
+ 
+@@ -376,7 +383,7 @@
+         self.embed_shift_scale = mx.zeros((dim,), dtype=mx.float32)
+         self.resid_mix = mx.array(np.stack((np.ones((dim,), dtype=np.float32), np.zeros((dim,), dtype=np.float32))))
+ 
+-    def __call__(self, x: mx.array, x0: mx.array) -> mx.array:
++    def __call__(self, x: mx.array, x0: mx.array, attn_mask: mx.array | str | None = None) -> mx.array:
+         mix = self.resid_mix.astype(x.dtype)
+         x = mix[0][None, None, :] * x + mix[1][None, None, :] * x0
+         # Zero-init causal token mixing gives each block a cheap learned bigram path
+@@ -387,7 +394,7 @@
+         # raw embedding state even after deeper layers have drifted away from it.
+         x0_shifted = mx.concatenate((mx.zeros_like(x0[:, :1, :]), x0[:, :-1, :]), axis=1)
+         x = x + self.embed_shift_scale.astype(x.dtype)[None, None, :] * x0_shifted
+-        attn_out = self.attn(self.attn_norm(x))
++        attn_out = self.attn(self.attn_norm(x), attn_mask=attn_mask)
+         x = x + self.attn_scale.astype(x.dtype)[None, None, :] * attn_out
+         x = x + self.mlp_scale.astype(x.dtype)[None, None, :] * self.mlp(self.mlp_norm(x))
+         return x
+@@ -403,7 +410,7 @@
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, bos_token_id: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -416,6 +423,7 @@
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.bos_token_id = bos_token_id
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+@@ -485,8 +493,24 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def document_causal_mask(self, input_ids: mx.array, dtype) -> mx.array | None:
++        if self.bos_token_id < 0:
++            return None
++        seq_len = input_ids.shape[1]
++        doc_starts = (input_ids == self.bos_token_id).astype(mx.int32)
++        doc_ids = mx.cumsum(doc_starts, axis=1)
++        positions = mx.arange(seq_len, dtype=mx.int32)
++        causal = positions[:, None] >= positions[None, :]
++        same_doc = doc_ids[:, :, None] == doc_ids[:, None, :]
++        allow = same_doc & causal[None, :, :]
++        # Validation-only document masking is a cheap proxy for the doc-aware gains
++        # seen in prior art, without paying full sliding-window or TTT eval cost.
++        blocked = (~allow).astype(dtype)
++        return blocked[:, None, :, :] * mx.array(-1e9, dtype=dtype)
++
++    def __call__(self, input_ids: mx.array, document_causal: bool = False) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
++        attn_mask = self.document_causal_mask(input_ids, x.dtype) if document_causal else None
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+         x = x + token_features[:, :, 0:1] * self.token_byte_scale.astype(x.dtype)[None, None, :]
+         x = x + token_features[:, :, 1:2] * self.token_space_scale.astype(x.dtype)[None, None, :]
+@@ -498,7 +522,7 @@
+         skips: list[mx.array] = []
+ 
+         for i in range(self.num_encoder_layers):
+-            x = self.blocks[i](x, x0)
++            x = self.blocks[i](x, x0, attn_mask=attn_mask)
+             skips.append(x)
+         for i in range(self.num_decoder_layers):
+             # Odd layer counts have one more decoder block than encoder block. The baseline only
+@@ -520,7 +544,7 @@
+                 # stage learn which tokens actually need its encoder skip.
+                 skip_gate = mx.sigmoid(skip_gate_logits - 5.0)
+                 x = x + skip_gate * self.skip_weights[i].astype(x.dtype)[None, None, :] * skip
+-            x = self.blocks[self.num_encoder_layers + i](x, x0)
++            x = self.blocks[self.num_encoder_layers + i](x, x0, attn_mask=attn_mask)
+         if self.decoder_recurrence_steps:
+             # Route extra-depth compute using both the current token state and the proposed update.
+             # The delta term biases recurrence toward tokens whose shared decoder tail wants to make
+@@ -530,7 +554,7 @@
+             for _ in range(self.decoder_recurrence_steps):
+                 refined = x
+                 for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
+-                    refined = self.blocks[block_idx](refined, x0)
++                    refined = self.blocks[block_idx](refined, x0, attn_mask=attn_mask)
+                 recur_delta = refined - x
+                 recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+                 recur_gate_logits = recur_gate_logits + mx.sum(
+@@ -547,10 +571,10 @@
+         x = x + token_features @ self.token_feature_out_proj.astype(x.dtype)
+         return x
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def loss(self, input_ids: mx.array, target_ids: mx.array, document_causal: bool = False) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self(input_ids, document_causal=document_causal).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 6ab9d3b01cc244aa3cabaab214ea5a4482b7953e..4fd03f312260cb3411aa72d68db351e16ab5b16b
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -53,6 +53,7 @@
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
+     val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    eval_doc_causal: bool = bool(int(os.environ.get("EVAL_DOC_CAUSAL", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -328,7 +329,7 @@
+         self.rope = nn.RoPE(self.head_dim, traditional=False, base=rope_base)
+         self.scale = self.head_dim ** -0.5
+ 
+-    def __call__(self, x: mx.array) -> mx.array:
++    def __call__(self, x: mx.array, attn_mask: mx.array | str | None = None) -> mx.array:
+         bsz, seqlen, dim = x.shape
+         q = self.c_q(x).reshape(bsz, seqlen, self.num_heads, self.head_dim).transpose(0, 2, 1, 3)
+         k = self.c_k(x).reshape(bsz, seqlen, self.num_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
+@@ -337,7 +338,13 @@
+         q = self.rope(rms_norm(q).astype(COMPUTE_DTYPE))
+         k = self.rope(rms_norm(k).astype(COMPUTE_DTYPE))
+         q = q * self.q_gain.astype(q.dtype)[None, :, None, None]
+-        y = mx.fast.scaled_dot_product_attention(q, k, v, scale=self.scale, mask="causal")
++        y = mx.fast.scaled_dot_product_attention(
++            q,
++            k,
++            v,
++            scale=self.scale,
++            mask="causal" if attn_mask is None else attn_mask,
++        )
+         y = y.transpose(0, 2, 1, 3).reshape(bsz, seqlen, dim)
+         return self.proj(y)
+ 
+@@ -376,7 +383,7 @@
+         self.embed_shift_scale = mx.zeros((dim,), dtype=mx.float32)
+         self.resid_mix = mx.array(np.stack((np.ones((dim,), dtype=np.float32), np.zeros((dim,), dtype=np.float32))))
+ 
+-    def __call__(self, x: mx.array, x0: mx.array) -> mx.array:
++    def __call__(self, x: mx.array, x0: mx.array, attn_mask: mx.array | str | None = None) -> mx.array:
+         mix = self.resid_mix.astype(x.dtype)
+         x = mix[0][None, None, :] * x + mix[1][None, None, :] * x0
+         # Zero-init causal token mixing gives each block a cheap learned bigram path
+@@ -387,7 +394,7 @@
+         # raw embedding state even after deeper layers have drifted away from it.
+         x0_shifted = mx.concatenate((mx.zeros_like(x0[:, :1, :]), x0[:, :-1, :]), axis=1)
+         x = x + self.embed_shift_scale.astype(x.dtype)[None, None, :] * x0_shifted
+-        attn_out = self.attn(self.attn_norm(x))
++        attn_out = self.attn(self.attn_norm(x), attn_mask=attn_mask)
+         x = x + self.attn_scale.astype(x.dtype)[None, None, :] * attn_out
+         x = x + self.mlp_scale.astype(x.dtype)[None, None, :] * self.mlp(self.mlp_norm(x))
+         return x
+@@ -403,7 +410,7 @@
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, bos_token_id: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -416,6 +423,7 @@
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.bos_token_id = bos_token_id
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+@@ -485,8 +493,24 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def document_causal_mask(self, input_ids: mx.array, dtype) -> mx.array | None:
++        if self.bos_token_id < 0:
++            return None
++        seq_len = input_ids.shape[1]
++        doc_starts = (input_ids == self.bos_token_id).astype(mx.int32)
++        doc_ids = mx.cumsum(doc_starts, axis=1)
++        positions = mx.arange(seq_len, dtype=mx.int32)
++        causal = positions[:, None] >= positions[None, :]
++        same_doc = doc_ids[:, :, None] == doc_ids[:, None, :]
++        allow = same_doc & causal[None, :, :]
++        # Validation-only document masking is a cheap proxy for the doc-aware gains
++        # seen in prior art, without paying full sliding-window or TTT eval cost.
++        blocked = (~allow).astype(dtype)
++        return blocked[:, None, :, :] * mx.array(-1e9, dtype=dtype)
++
++    def __call__(self, input_ids: mx.array, document_causal: bool = False) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
++        attn_mask = self.document_causal_mask(input_ids, x.dtype) if document_causal else None
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+         x = x + token_features[:, :, 0:1] * self.token_byte_scale.astype(x.dtype)[None, None, :]
+         x = x + token_features[:, :, 1:2] * self.token_space_scale.astype(x.dtype)[None, None, :]
+@@ -498,7 +522,7 @@
+         skips: list[mx.array] = []
+ 
+         for i in range(self.num_encoder_layers):
+-            x = self.blocks[i](x, x0)
++            x = self.blocks[i](x, x0, attn_mask=attn_mask)
+             skips.append(x)
+         for i in range(self.num_decoder_layers):
+             # Odd layer counts have one more decoder block than encoder block. The baseline only
+@@ -520,7 +544,7 @@
+                 # stage learn which tokens actually need its encoder skip.
+                 skip_gate = mx.sigmoid(skip_gate_logits - 5.0)
+                 x = x + skip_gate * self.skip_weights[i].astype(x.dtype)[None, None, :] * skip
+-            x = self.blocks[self.num_encoder_layers + i](x, x0)
++            x = self.blocks[self.num_encoder_layers + i](x, x0, attn_mask=attn_mask)
+         if self.decoder_recurrence_steps:
+             # Route extra-depth compute using both the current token state and the proposed update.
+             # The delta term biases recurrence toward tokens whose shared decoder tail wants to make
+@@ -530,7 +554,7 @@
+             for _ in range(self.decoder_recurrence_steps):
+                 refined = x
+                 for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
+-                    refined = self.blocks[block_idx](refined, x0)
++                    refined = self.blocks[block_idx](refined, x0, attn_mask=attn_mask)
+                 recur_delta = refined - x
+                 recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+                 recur_gate_logits = recur_gate_logits + mx.sum(
+@@ -547,10 +571,10 @@
+         x = x + token_features @ self.token_feature_out_proj.astype(x.dtype)
+         return x
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def loss(self, input_ids: mx.array, target_ids: mx.array, document_causal: bool = False) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self(input_ids, document_causal=document_causal).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -1049,2 +1049,3 @@
+     sp = spm.SentencePieceProcessor(model_file=args.tokenizer_path)
++    bos_token_id = int(sp.bos_id())
+     if int(sp.vocab_size()) != args.vocab_size:
+@@ -1088,2 +1089,3 @@
+         token_feature_lut=token_feature_lut,
++        bos_token_id=bos_token_id,
+     )
+@@ -1099,2 +1101,7 @@
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(x, y, document_causal=args.eval_doc_causal),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+@@ -1133,3 +1140,4 @@
+         f"val_batch_size:{args.val_batch_size} val_max_batches:{args.val_max_batches} "
+-        f"warmup_steps:{args.warmup_steps} max_wallclock_seconds:{args.max_wallclock_seconds:.3f}"
++        f"warmup_steps:{args.warmup_steps} max_wallclock_seconds:{args.max_wallclock_seconds:.3f} "
++        f"eval_doc_causal:{args.eval_doc_causal}"
+     )
+@@ -1183,3 +1191,3 @@
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+@@ -1201,3 +1209,3 @@
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+@@ -1282,3 +1290,3 @@
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+apply_patch(auto_approved=true) exited 0 in 109ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 6ab9d3b01cc244aa3cabaab214ea5a4482b7953e..04b2db0a6c59b43516c3228da07eba64e950ba7a
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -53,6 +53,7 @@
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
+     val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    eval_doc_causal: bool = bool(int(os.environ.get("EVAL_DOC_CAUSAL", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -328,7 +329,7 @@
+         self.rope = nn.RoPE(self.head_dim, traditional=False, base=rope_base)
+         self.scale = self.head_dim ** -0.5
+ 
+-    def __call__(self, x: mx.array) -> mx.array:
++    def __call__(self, x: mx.array, attn_mask: mx.array | str | None = None) -> mx.array:
+         bsz, seqlen, dim = x.shape
+         q = self.c_q(x).reshape(bsz, seqlen, self.num_heads, self.head_dim).transpose(0, 2, 1, 3)
+         k = self.c_k(x).reshape(bsz, seqlen, self.num_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
+@@ -337,7 +338,13 @@
+         q = self.rope(rms_norm(q).astype(COMPUTE_DTYPE))
+         k = self.rope(rms_norm(k).astype(COMPUTE_DTYPE))
+         q = q * self.q_gain.astype(q.dtype)[None, :, None, None]
+-        y = mx.fast.scaled_dot_product_attention(q, k, v, scale=self.scale, mask="causal")
++        y = mx.fast.scaled_dot_product_attention(
++            q,
++            k,
++            v,
++            scale=self.scale,
++            mask="causal" if attn_mask is None else attn_mask,
++        )
+         y = y.transpose(0, 2, 1, 3).reshape(bsz, seqlen, dim)
+         return self.proj(y)
+ 
+@@ -376,7 +383,7 @@
+         self.embed_shift_scale = mx.zeros((dim,), dtype=mx.float32)
+         self.resid_mix = mx.array(np.stack((np.ones((dim,), dtype=np.float32), np.zeros((dim,), dtype=np.float32))))
+ 
+-    def __call__(self, x: mx.array, x0: mx.array) -> mx.array:
++    def __call__(self, x: mx.array, x0: mx.array, attn_mask: mx.array | str | None = None) -> mx.array:
+         mix = self.resid_mix.astype(x.dtype)
+         x = mix[0][None, None, :] * x + mix[1][None, None, :] * x0
+         # Zero-init causal token mixing gives each block a cheap learned bigram path
+@@ -387,7 +394,7 @@
+         # raw embedding state even after deeper layers have drifted away from it.
+         x0_shifted = mx.concatenate((mx.zeros_like(x0[:, :1, :]), x0[:, :-1, :]), axis=1)
+         x = x + self.embed_shift_scale.astype(x.dtype)[None, None, :] * x0_shifted
+-        attn_out = self.attn(self.attn_norm(x))
++        attn_out = self.attn(self.attn_norm(x), attn_mask=attn_mask)
+         x = x + self.attn_scale.astype(x.dtype)[None, None, :] * attn_out
+         x = x + self.mlp_scale.astype(x.dtype)[None, None, :] * self.mlp(self.mlp_norm(x))
+         return x
+@@ -403,7 +410,7 @@
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, bos_token_id: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -416,6 +423,7 @@
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.bos_token_id = bos_token_id
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+@@ -485,8 +493,24 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def document_causal_mask(self, input_ids: mx.array, dtype) -> mx.array | None:
++        if self.bos_token_id < 0:
++            return None
++        seq_len = input_ids.shape[1]
++        doc_starts = (input_ids == self.bos_token_id).astype(mx.int32)
++        doc_ids = mx.cumsum(doc_starts, axis=1)
++        positions = mx.arange(seq_len, dtype=mx.int32)
++        causal = positions[:, None] >= positions[None, :]
++        same_doc = doc_ids[:, :, None] == doc_ids[:, None, :]
++        allow = same_doc & causal[None, :, :]
++        # Validation-only document masking is a cheap proxy for the doc-aware gains
++        # seen in prior art, without paying full sliding-window or TTT eval cost.
++        blocked = (~allow).astype(dtype)
++        return blocked[:, None, :, :] * mx.array(-1e9, dtype=dtype)
++
++    def __call__(self, input_ids: mx.array, document_causal: bool = False) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
++        attn_mask = self.document_causal_mask(input_ids, x.dtype) if document_causal else None
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+         x = x + token_features[:, :, 0:1] * self.token_byte_scale.astype(x.dtype)[None, None, :]
+         x = x + token_features[:, :, 1:2] * self.token_space_scale.astype(x.dtype)[None, None, :]
+@@ -498,7 +522,7 @@
+         skips: list[mx.array] = []
+ 
+         for i in range(self.num_encoder_layers):
+-            x = self.blocks[i](x, x0)
++            x = self.blocks[i](x, x0, attn_mask=attn_mask)
+             skips.append(x)
+         for i in range(self.num_decoder_layers):
+             # Odd layer counts have one more decoder block than encoder block. The baseline only
+@@ -520,7 +544,7 @@
+                 # stage learn which tokens actually need its encoder skip.
+                 skip_gate = mx.sigmoid(skip_gate_logits - 5.0)
+                 x = x + skip_gate * self.skip_weights[i].astype(x.dtype)[None, None, :] * skip
+-            x = self.blocks[self.num_encoder_layers + i](x, x0)
++            x = self.blocks[self.num_encoder_layers + i](x, x0, attn_mask=attn_mask)
+         if self.decoder_recurrence_steps:
+             # Route extra-depth compute using both the current token state and the proposed update.
+             # The delta term biases recurrence toward tokens whose shared decoder tail wants to make
+@@ -530,7 +554,7 @@
+             for _ in range(self.decoder_recurrence_steps):
+                 refined = x
+                 for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
+-                    refined = self.blocks[block_idx](refined, x0)
++                    refined = self.blocks[block_idx](refined, x0, attn_mask=attn_mask)
+                 recur_delta = refined - x
+                 recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+                 recur_gate_logits = recur_gate_logits + mx.sum(
+@@ -547,10 +571,10 @@
+         x = x + token_features @ self.token_feature_out_proj.astype(x.dtype)
+         return x
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def loss(self, input_ids: mx.array, target_ids: mx.array, document_causal: bool = False) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self(input_ids, document_causal=document_causal).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+@@ -1023,6 +1047,7 @@
+     if not args.tokenizer_path.endswith(".model"):
+         raise ValueError(f"TOKENIZER_PATH must point to a SentencePiece .model file: {args.tokenizer_path}")
+     sp = spm.SentencePieceProcessor(model_file=args.tokenizer_path)
++    bos_token_id = int(sp.bos_id())
+     if int(sp.vocab_size()) != args.vocab_size:
+         raise ValueError(
+             f"VOCAB_SIZE={args.vocab_size} does not match tokenizer vocab_size={int(sp.vocab_size())}"
+@@ -1062,6 +1087,7 @@
+         decoder_recurrence_steps=args.decoder_recurrence_steps,
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
+         token_feature_lut=token_feature_lut,
++        bos_token_id=bos_token_id,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -1073,6 +1099,11 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(x, y, document_causal=args.eval_doc_causal),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1107,7 +1138,8 @@
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+         f"microbatch_tokens:{args.microbatch_tokens} microbatch_batch_size:{args.microbatch_tokens // args.train_seq_len} "
+         f"val_batch_size:{args.val_batch_size} val_max_batches:{args.val_max_batches} "
+-        f"warmup_steps:{args.warmup_steps} max_wallclock_seconds:{args.max_wallclock_seconds:.3f}"
++        f"warmup_steps:{args.warmup_steps} max_wallclock_seconds:{args.max_wallclock_seconds:.3f} "
++        f"eval_doc_causal:{args.eval_doc_causal}"
+     )
+     log(f"mlx_max_microbatch_tokens:{args.mlx_max_microbatch_tokens}")
+     log(
+@@ -1157,7 +1189,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1175,7 +1207,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1256,7 +1288,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 6ab9d3b01cc244aa3cabaab214ea5a4482b7953e..04b2db0a6c59b43516c3228da07eba64e950ba7a
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -53,6 +53,7 @@
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
+     val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    eval_doc_causal: bool = bool(int(os.environ.get("EVAL_DOC_CAUSAL", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -328,7 +329,7 @@
+         self.rope = nn.RoPE(self.head_dim, traditional=False, base=rope_base)
+         self.scale = self.head_dim ** -0.5
+ 
+-    def __call__(self, x: mx.array) -> mx.array:
++    def __call__(self, x: mx.array, attn_mask: mx.array | str | None = None) -> mx.array:
+         bsz, seqlen, dim = x.shape
+         q = self.c_q(x).reshape(bsz, seqlen, self.num_heads, self.head_dim).transpose(0, 2, 1, 3)
+         k = self.c_k(x).reshape(bsz, seqlen, self.num_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
+@@ -337,7 +338,13 @@
+         q = self.rope(rms_norm(q).astype(COMPUTE_DTYPE))
+         k = self.rope(rms_norm(k).astype(COMPUTE_DTYPE))
+         q = q * self.q_gain.astype(q.dtype)[None, :, None, None]
+-        y = mx.fast.scaled_dot_product_attention(q, k, v, scale=self.scale, mask="causal")
++        y = mx.fast.scaled_dot_product_attention(
++            q,
++            k,
++            v,
++            scale=self.scale,
++            mask="causal" if attn_mask is None else attn_mask,
++        )
+         y = y.transpose(0, 2, 1, 3).reshape(bsz, seqlen, dim)
+         return self.proj(y)
+ 
+@@ -376,7 +383,7 @@
+         self.embed_shift_scale = mx.zeros((dim,), dtype=mx.float32)
+         self.resid_mix = mx.array(np.stack((np.ones((dim,), dtype=np.float32), np.zeros((dim,), dtype=np.float32))))
+ 
+-    def __call__(self, x: mx.array, x0: mx.array) -> mx.array:
++    def __call__(self, x: mx.array, x0: mx.array, attn_mask: mx.array | str | None = None) -> mx.array:
+         mix = self.resid_mix.astype(x.dtype)
+         x = mix[0][None, None, :] * x + mix[1][None, None, :] * x0
+         # Zero-init causal token mixing gives each block a cheap learned bigram path
+@@ -387,7 +394,7 @@
+         # raw embedding state even after deeper layers have drifted away from it.
+         x0_shifted = mx.concatenate((mx.zeros_like(x0[:, :1, :]), x0[:, :-1, :]), axis=1)
+         x = x + self.embed_shift_scale.astype(x.dtype)[None, None, :] * x0_shifted
+-        attn_out = self.attn(self.attn_norm(x))
++        attn_out = self.attn(self.attn_norm(x), attn_mask=attn_mask)
+         x = x + self.attn_scale.astype(x.dtype)[None, None, :] * attn_out
+         x = x + self.mlp_scale.astype(x.dtype)[None, None, :] * self.mlp(self.mlp_norm(x))
+         return x
+@@ -403,7 +410,7 @@
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, bos_token_id: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -416,6 +423,7 @@
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.bos_token_id = bos_token_id
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+@@ -485,8 +493,24 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def document_causal_mask(self, input_ids: mx.array, dtype) -> mx.array | None:
++        if self.bos_token_id < 0:
++            return None
++        seq_len = input_ids.shape[1]
++        doc_starts = (input_ids == self.bos_token_id).astype(mx.int32)
++        doc_ids = mx.cumsum(doc_starts, axis=1)
++        positions = mx.arange(seq_len, dtype=mx.int32)
++        causal = positions[:, None] >= positions[None, :]
++        same_doc = doc_ids[:, :, None] == doc_ids[:, None, :]
++        allow = same_doc & causal[None, :, :]
++        # Validation-only document masking is a cheap proxy for the doc-aware gains
++        # seen in prior art, without paying full sliding-window or TTT eval cost.
++        blocked = (~allow).astype(dtype)
++        return blocked[:, None, :, :] * mx.array(-1e9, dtype=dtype)
++
++    def __call__(self, input_ids: mx.array, document_causal: bool = False) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
++        attn_mask = self.document_causal_mask(input_ids, x.dtype) if document_causal else None
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+         x = x + token_features[:, :, 0:1] * self.token_byte_scale.astype(x.dtype)[None, None, :]
+         x = x + token_features[:, :, 1:2] * self.token_space_scale.astype(x.dtype)[None, None, :]
+@@ -498,7 +522,7 @@
+         skips: list[mx.array] = []
+ 
+         for i in range(self.num_encoder_layers):
+-            x = self.blocks[i](x, x0)
++            x = self.blocks[i](x, x0, attn_mask=attn_mask)
+             skips.append(x)
+         for i in range(self.num_decoder_layers):
+             # Odd layer counts have one more decoder block than encoder block. The baseline only
+@@ -520,7 +544,7 @@
+                 # stage learn which tokens actually need its encoder skip.
+                 skip_gate = mx.sigmoid(skip_gate_logits - 5.0)
+                 x = x + skip_gate * self.skip_weights[i].astype(x.dtype)[None, None, :] * skip
+-            x = self.blocks[self.num_encoder_layers + i](x, x0)
++            x = self.blocks[self.num_encoder_layers + i](x, x0, attn_mask=attn_mask)
+         if self.decoder_recurrence_steps:
+             # Route extra-depth compute using both the current token state and the proposed update.
+             # The delta term biases recurrence toward tokens whose shared decoder tail wants to make
+@@ -530,7 +554,7 @@
+             for _ in range(self.decoder_recurrence_steps):
+                 refined = x
+                 for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
+-                    refined = self.blocks[block_idx](refined, x0)
++                    refined = self.blocks[block_idx](refined, x0, attn_mask=attn_mask)
+                 recur_delta = refined - x
+                 recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+                 recur_gate_logits = recur_gate_logits + mx.sum(
+@@ -547,10 +571,10 @@
+         x = x + token_features @ self.token_feature_out_proj.astype(x.dtype)
+         return x
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def loss(self, input_ids: mx.array, target_ids: mx.array, document_causal: bool = False) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self(input_ids, document_causal=document_causal).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+@@ -1023,6 +1047,7 @@
+     if not args.tokenizer_path.endswith(".model"):
+         raise ValueError(f"TOKENIZER_PATH must point to a SentencePiece .model file: {args.tokenizer_path}")
+     sp = spm.SentencePieceProcessor(model_file=args.tokenizer_path)
++    bos_token_id = int(sp.bos_id())
+     if int(sp.vocab_size()) != args.vocab_size:
+         raise ValueError(
+             f"VOCAB_SIZE={args.vocab_size} does not match tokenizer vocab_size={int(sp.vocab_size())}"
+@@ -1062,6 +1087,7 @@
+         decoder_recurrence_steps=args.decoder_recurrence_steps,
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
+         token_feature_lut=token_feature_lut,
++        bos_token_id=bos_token_id,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -1073,6 +1099,11 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(x, y, document_causal=args.eval_doc_causal),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1107,7 +1138,8 @@
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+         f"microbatch_tokens:{args.microbatch_tokens} microbatch_batch_size:{args.microbatch_tokens // args.train_seq_len} "
+         f"val_batch_size:{args.val_batch_size} val_max_batches:{args.val_max_batches} "
+-        f"warmup_steps:{args.warmup_steps} max_wallclock_seconds:{args.max_wallclock_seconds:.3f}"
++        f"warmup_steps:{args.warmup_steps} max_wallclock_seconds:{args.max_wallclock_seconds:.3f} "
++        f"eval_doc_causal:{args.eval_doc_causal}"
+     )
+     log(f"mlx_max_microbatch_tokens:{args.mlx_max_microbatch_tokens}")
+     log(
+@@ -1157,7 +1189,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1175,7 +1207,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1256,7 +1288,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+exec
+/bin/zsh -lc 'python3 -m py_compile train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 8ms:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 6ab9d3b01cc244aa3cabaab214ea5a4482b7953e..04b2db0a6c59b43516c3228da07eba64e950ba7a
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -53,6 +53,7 @@
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
+     val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    eval_doc_causal: bool = bool(int(os.environ.get("EVAL_DOC_CAUSAL", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -328,7 +329,7 @@
+         self.rope = nn.RoPE(self.head_dim, traditional=False, base=rope_base)
+         self.scale = self.head_dim ** -0.5
+ 
+-    def __call__(self, x: mx.array) -> mx.array:
++    def __call__(self, x: mx.array, attn_mask: mx.array | str | None = None) -> mx.array:
+         bsz, seqlen, dim = x.shape
+         q = self.c_q(x).reshape(bsz, seqlen, self.num_heads, self.head_dim).transpose(0, 2, 1, 3)
+         k = self.c_k(x).reshape(bsz, seqlen, self.num_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
+@@ -337,7 +338,13 @@
+         q = self.rope(rms_norm(q).astype(COMPUTE_DTYPE))
+         k = self.rope(rms_norm(k).astype(COMPUTE_DTYPE))
+         q = q * self.q_gain.astype(q.dtype)[None, :, None, None]
+-        y = mx.fast.scaled_dot_product_attention(q, k, v, scale=self.scale, mask="causal")
++        y = mx.fast.scaled_dot_product_attention(
++            q,
++            k,
++            v,
++            scale=self.scale,
++            mask="causal" if attn_mask is None else attn_mask,
++        )
+         y = y.transpose(0, 2, 1, 3).reshape(bsz, seqlen, dim)
+         return self.proj(y)
+ 
+@@ -376,7 +383,7 @@
+         self.embed_shift_scale = mx.zeros((dim,), dtype=mx.float32)
+         self.resid_mix = mx.array(np.stack((np.ones((dim,), dtype=np.float32), np.zeros((dim,), dtype=np.float32))))
+ 
+-    def __call__(self, x: mx.array, x0: mx.array) -> mx.array:
++    def __call__(self, x: mx.array, x0: mx.array, attn_mask: mx.array | str | None = None) -> mx.array:
+         mix = self.resid_mix.astype(x.dtype)
+         x = mix[0][None, None, :] * x + mix[1][None, None, :] * x0
+         # Zero-init causal token mixing gives each block a cheap learned bigram path
+@@ -387,7 +394,7 @@
+         # raw embedding state even after deeper layers have drifted away from it.
+         x0_shifted = mx.concatenate((mx.zeros_like(x0[:, :1, :]), x0[:, :-1, :]), axis=1)
+         x = x + self.embed_shift_scale.astype(x.dtype)[None, None, :] * x0_shifted
+-        attn_out = self.attn(self.attn_norm(x))
++        attn_out = self.attn(self.attn_norm(x), attn_mask=attn_mask)
+         x = x + self.attn_scale.astype(x.dtype)[None, None, :] * attn_out
+         x = x + self.mlp_scale.astype(x.dtype)[None, None, :] * self.mlp(self.mlp_norm(x))
+         return x
+@@ -403,7 +410,7 @@
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, bos_token_id: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -416,6 +423,7 @@
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.bos_token_id = bos_token_id
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+@@ -485,8 +493,24 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def document_causal_mask(self, input_ids: mx.array, dtype) -> mx.array | None:
++        if self.bos_token_id < 0:
++            return None
++        seq_len = input_ids.shape[1]
++        doc_starts = (input_ids == self.bos_token_id).astype(mx.int32)
++        doc_ids = mx.cumsum(doc_starts, axis=1)
++        positions = mx.arange(seq_len, dtype=mx.int32)
++        causal = positions[:, None] >= positions[None, :]
++        same_doc = doc_ids[:, :, None] == doc_ids[:, None, :]
++        allow = same_doc & causal[None, :, :]
++        # Validation-only document masking is a cheap proxy for the doc-aware gains
++        # seen in prior art, without paying full sliding-window or TTT eval cost.
++        blocked = (~allow).astype(dtype)
++        return blocked[:, None, :, :] * mx.array(-1e9, dtype=dtype)
++
++    def __call__(self, input_ids: mx.array, document_causal: bool = False) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
++        attn_mask = self.document_causal_mask(input_ids, x.dtype) if document_causal else None
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+         x = x + token_features[:, :, 0:1] * self.token_byte_scale.astype(x.dtype)[None, None, :]
+         x = x + token_features[:, :, 1:2] * self.token_space_scale.astype(x.dtype)[None, None, :]
+@@ -498,7 +522,7 @@
+         skips: list[mx.array] = []
+ 
+         for i in range(self.num_encoder_layers):
+-            x = self.blocks[i](x, x0)
++            x = self.blocks[i](x, x0, attn_mask=attn_mask)
+             skips.append(x)
+         for i in range(self.num_decoder_layers):
+             # Odd layer counts have one more decoder block than encoder block. The baseline only
+@@ -520,7 +544,7 @@
+                 # stage learn which tokens actually need its encoder skip.
+                 skip_gate = mx.sigmoid(skip_gate_logits - 5.0)
+                 x = x + skip_gate * self.skip_weights[i].astype(x.dtype)[None, None, :] * skip
+-            x = self.blocks[self.num_encoder_layers + i](x, x0)
++            x = self.blocks[self.num_encoder_layers + i](x, x0, attn_mask=attn_mask)
+         if self.decoder_recurrence_steps:
+             # Route extra-depth compute using both the current token state and the proposed update.
+             # The delta term biases recurrence toward tokens whose shared decoder tail wants to make
+@@ -530,7 +554,7 @@
+             for _ in range(self.decoder_recurrence_steps):
+                 refined = x
+                 for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
+-                    refined = self.blocks[block_idx](refined, x0)
++                    refined = self.blocks[block_idx](refined, x0, attn_mask=attn_mask)
+                 recur_delta = refined - x
+                 recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+                 recur_gate_logits = recur_gate_logits + mx.sum(
+@@ -547,10 +571,10 @@
+         x = x + token_features @ self.token_feature_out_proj.astype(x.dtype)
+         return x
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def loss(self, input_ids: mx.array, target_ids: mx.array, document_causal: bool = False) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self(input_ids, document_causal=document_causal).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+@@ -1023,6 +1047,7 @@
+     if not args.tokenizer_path.endswith(".model"):
+         raise ValueError(f"TOKENIZER_PATH must point to a SentencePiece .model file: {args.tokenizer_path}")
+     sp = spm.SentencePieceProcessor(model_file=args.tokenizer_path)
++    bos_token_id = int(sp.bos_id())
+     if int(sp.vocab_size()) != args.vocab_size:
+         raise ValueError(
+             f"VOCAB_SIZE={args.vocab_size} does not match tokenizer vocab_size={int(sp.vocab_size())}"
+@@ -1062,6 +1087,7 @@
+         decoder_recurrence_steps=args.decoder_recurrence_steps,
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
+         token_feature_lut=token_feature_lut,
++        bos_token_id=bos_token_id,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -1073,6 +1099,11 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(x, y, document_causal=args.eval_doc_causal),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1107,7 +1138,8 @@
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+         f"microbatch_tokens:{args.microbatch_tokens} microbatch_batch_size:{args.microbatch_tokens // args.train_seq_len} "
+         f"val_batch_size:{args.val_batch_size} val_max_batches:{args.val_max_batches} "
+-        f"warmup_steps:{args.warmup_steps} max_wallclock_seconds:{args.max_wallclock_seconds:.3f}"
++        f"warmup_steps:{args.warmup_steps} max_wallclock_seconds:{args.max_wallclock_seconds:.3f} "
++        f"eval_doc_causal:{args.eval_doc_causal}"
+     )
+     log(f"mlx_max_microbatch_tokens:{args.mlx_max_microbatch_tokens}")
+     log(
+@@ -1157,7 +1189,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1175,7 +1207,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1256,7 +1288,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+exec
+/bin/zsh -lc "nl -ba train_gpt_mlx.py | sed -n '320,470p'" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "nl -ba train_gpt_mlx.py | sed -n '40,120p'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+   320	        self.head_dim = dim // num_heads
+   321	        if self.head_dim % 2 != 0:
+   322	            raise ValueError("head_dim must be even for RoPE")
+   323	        kv_dim = self.num_kv_heads * self.head_dim
+   324	        self.c_q = CastedLinear(dim, dim)
+   325	        self.c_k = CastedLinear(dim, kv_dim)
+   326	        self.c_v = CastedLinear(dim, kv_dim)
+   327	        self.proj = CastedLinear(dim, dim)
+   328	        self.q_gain = mx.ones((num_heads,), dtype=mx.float32) * qk_gain_init
+   329	        self.rope = nn.RoPE(self.head_dim, traditional=False, base=rope_base)
+   330	        self.scale = self.head_dim ** -0.5
+   331	
+   332	    def __call__(self, x: mx.array, attn_mask: mx.array | str | None = None) -> mx.array:
+   333	        bsz, seqlen, dim = x.shape
+   334	        q = self.c_q(x).reshape(bsz, seqlen, self.num_heads, self.head_dim).transpose(0, 2, 1, 3)
+   335	        k = self.c_k(x).reshape(bsz, seqlen, self.num_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
+   336	        v = self.c_v(x).reshape(bsz, seqlen, self.num_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
+   337	
+   338	        q = self.rope(rms_norm(q).astype(COMPUTE_DTYPE))
+   339	        k = self.rope(rms_norm(k).astype(COMPUTE_DTYPE))
+ succeeded in 0ms:
+    40	# - 8 attention heads with 4 KV heads (GQA) and 2x MLP expansion
+    41	# - vocab size 1024, sequence length 1024, tied embeddings
+    42	# - 524,288 train tokens per step for 20,000 iterations with a ~10 minute cap
+    43	class Hyperparameters:
+    44	    # Data / tokenizer.
+    45	    data_path: str = os.environ.get("DATA_PATH", "./data/datasets/fineweb10B_sp1024")
+    46	    tokenizer_path: str = os.environ.get("TOKENIZER_PATH", "./data/tokenizers/fineweb_1024_bpe.model")
+    47	    run_id: str = os.environ.get("RUN_ID", str(uuid.uuid4()))
+    48	    seed: int = int(os.environ.get("SEED", 1337))
+    49	
+    50	    # Training loop. These defaults now mirror train_gpt.py on a single process.
+    51	    iterations: int = int(os.environ.get("ITERATIONS", 20_000))
+    52	    val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+    53	    # Validation always uses the full fineweb_val split.
+    54	    val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
+    55	    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
+    56	    eval_doc_causal: bool = bool(int(os.environ.get("EVAL_DOC_CAUSAL", "1")))
+    57	    train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+    58	    train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+    59	    grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+exec
+/bin/zsh -lc "nl -ba train_gpt_mlx.py | sed -n '1020,1125p'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+  1020	
+  1021	
+  1022	def main() -> None:
+  1023	    # ==============================================================================
+  1024	    # TOKENIZER + VALIDATION METRIC SETUP
+  1025	    # ==============================================================================
+  1026	    args = Hyperparameters()
+  1027	    out_dir = Path(args.out_dir)
+  1028	    out_dir.mkdir(parents=True, exist_ok=True)
+  1029	    logfile = out_dir / f"{args.run_id}.txt"
+  1030	    print(logfile)
+  1031	
+  1032	    def log(msg: str, console: bool = True) -> None:
+  1033	        if console:
+  1034	            print(msg)
+  1035	        with logfile.open("a", encoding="utf-8") as f:
+  1036	            print(msg, file=f)
+  1037	
+  1038	    code = Path(__file__).read_text(encoding="utf-8")
+  1039	    log(code, console=False)
+exec
+/bin/zsh -lc 'git diff -- train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..04b2db0 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -52,6 +52,8 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    eval_doc_causal: bool = bool(int(os.environ.get("EVAL_DOC_CAUSAL", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -80,6 +82,8 @@ class Hyperparameters:
+     logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
++    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
++    decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
+ 
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 6ab9d3b01cc244aa3cabaab214ea5a4482b7953e..04b2db0a6c59b43516c3228da07eba64e950ba7a
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -53,6 +53,7 @@
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
+     val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    eval_doc_causal: bool = bool(int(os.environ.get("EVAL_DOC_CAUSAL", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -328,7 +329,7 @@
+         self.rope = nn.RoPE(self.head_dim, traditional=False, base=rope_base)
+         self.scale = self.head_dim ** -0.5
+ 
+-    def __call__(self, x: mx.array) -> mx.array:
++    def __call__(self, x: mx.array, attn_mask: mx.array | str | None = None) -> mx.array:
+         bsz, seqlen, dim = x.shape
+         q = self.c_q(x).reshape(bsz, seqlen, self.num_heads, self.head_dim).transpose(0, 2, 1, 3)
+         k = self.c_k(x).reshape(bsz, seqlen, self.num_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
+@@ -337,7 +338,13 @@
+         q = self.rope(rms_norm(q).astype(COMPUTE_DTYPE))
+         k = self.rope(rms_norm(k).astype(COMPUTE_DTYPE))
+         q = q * self.q_gain.astype(q.dtype)[None, :, None, None]
+-        y = mx.fast.scaled_dot_product_attention(q, k, v, scale=self.scale, mask="causal")
++        y = mx.fast.scaled_dot_product_attention(
++            q,
++            k,
++            v,
++            scale=self.scale,
++            mask="causal" if attn_mask is None else attn_mask,
++        )
+         y = y.transpose(0, 2, 1, 3).reshape(bsz, seqlen, dim)
+         return self.proj(y)
+ 
+@@ -376,7 +383,7 @@
+         self.embed_shift_scale = mx.zeros((dim,), dtype=mx.float32)
+         self.resid_mix = mx.array(np.stack((np.ones((dim,), dtype=np.float32), np.zeros((dim,), dtype=np.float32))))
+ 
+-    def __call__(self, x: mx.array, x0: mx.array) -> mx.array:
++    def __call__(self, x: mx.array, x0: mx.array, attn_mask: mx.array | str | None = None) -> mx.array:
+         mix = self.resid_mix.astype(x.dtype)
+         x = mix[0][None, None, :] * x + mix[1][None, None, :] * x0
+         # Zero-init causal token mixing gives each block a cheap learned bigram path
+@@ -387,7 +394,7 @@
+         # raw embedding state even after deeper layers have drifted away from it.
+         x0_shifted = mx.concatenate((mx.zeros_like(x0[:, :1, :]), x0[:, :-1, :]), axis=1)
+         x = x + self.embed_shift_scale.astype(x.dtype)[None, None, :] * x0_shifted
+-        attn_out = self.attn(self.attn_norm(x))
++        attn_out = self.attn(self.attn_norm(x), attn_mask=attn_mask)
+         x = x + self.attn_scale.astype(x.dtype)[None, None, :] * attn_out
+         x = x + self.mlp_scale.astype(x.dtype)[None, None, :] * self.mlp(self.mlp_norm(x))
+         return x
+@@ -403,7 +410,7 @@
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, bos_token_id: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -416,6 +423,7 @@
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.bos_token_id = bos_token_id
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+@@ -485,8 +493,24 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def document_causal_mask(self, input_ids: mx.array, dtype) -> mx.array | None:
++        if self.bos_token_id < 0:
++            return None
++        seq_len = input_ids.shape[1]
++        doc_starts = (input_ids == self.bos_token_id).astype(mx.int32)
++        doc_ids = mx.cumsum(doc_starts, axis=1)
++        positions = mx.arange(seq_len, dtype=mx.int32)
++        causal = positions[:, None] >= positions[None, :]
++        same_doc = doc_ids[:, :, None] == doc_ids[:, None, :]
++        allow = same_doc & causal[None, :, :]
++        # Validation-only document masking is a cheap proxy for the doc-aware gains
++        # seen in prior art, without paying full sliding-window or TTT eval cost.
++        blocked = (~allow).astype(dtype)
++        return blocked[:, None, :, :] * mx.array(-1e9, dtype=dtype)
++
++    def __call__(self, input_ids: mx.array, document_causal: bool = False) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
++        attn_mask = self.document_causal_mask(input_ids, x.dtype) if document_causal else None
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+         x = x + token_features[:, :, 0:1] * self.token_byte_scale.astype(x.dtype)[None, None, :]
+         x = x + token_features[:, :, 1:2] * self.token_space_scale.astype(x.dtype)[None, None, :]
+@@ -498,7 +522,7 @@
+         skips: list[mx.array] = []
+ 
+         for i in range(self.num_encoder_layers):
+-            x = self.blocks[i](x, x0)
++            x = self.blocks[i](x, x0, attn_mask=attn_mask)
+             skips.append(x)
+         for i in range(self.num_decoder_layers):
+             # Odd layer counts have one more decoder block than encoder block. The baseline only
+@@ -520,7 +544,7 @@
+                 # stage learn which tokens actually need its encoder skip.
+                 skip_gate = mx.sigmoid(skip_gate_logits - 5.0)
+                 x = x + skip_gate * self.skip_weights[i].astype(x.dtype)[None, None, :] * skip
+-            x = self.blocks[self.num_encoder_layers + i](x, x0)
++            x = self.blocks[self.num_encoder_layers + i](x, x0, attn_mask=attn_mask)
+         if self.decoder_recurrence_steps:
+             # Route extra-depth compute using both the current token state and the proposed update.
+             # The delta term biases recurrence toward tokens whose shared decoder tail wants to make
+@@ -530,7 +554,7 @@
+             for _ in range(self.decoder_recurrence_steps):
+                 refined = x
+                 for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
+-                    refined = self.blocks[block_idx](refined, x0)
++                    refined = self.blocks[block_idx](refined, x0, attn_mask=attn_mask)
+                 recur_delta = refined - x
+                 recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+                 recur_gate_logits = recur_gate_logits + mx.sum(
+@@ -547,10 +571,10 @@
+         x = x + token_features @ self.token_feature_out_proj.astype(x.dtype)
+         return x
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def loss(self, input_ids: mx.array, target_ids: mx.array, document_causal: bool = False) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self(input_ids, document_causal=document_causal).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+@@ -1023,6 +1047,7 @@
+     if not args.tokenizer_path.endswith(".model"):
+         raise ValueError(f"TOKENIZER_PATH must point to a SentencePiece .model file: {args.tokenizer_path}")
+     sp = spm.SentencePieceProcessor(model_file=args.tokenizer_path)
++    bos_token_id = int(sp.bos_id())
+     if int(sp.vocab_size()) != args.vocab_size:
+         raise ValueError(
+             f"VOCAB_SIZE={args.vocab_size} does not match tokenizer vocab_size={int(sp.vocab_size())}"
+@@ -1062,6 +1087,7 @@
+         decoder_recurrence_steps=args.decoder_recurrence_steps,
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
+         token_feature_lut=token_feature_lut,
++        bos_token_id=bos_token_id,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -1073,6 +1099,11 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(x, y, document_causal=args.eval_doc_causal),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1107,7 +1138,8 @@
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+         f"microbatch_tokens:{args.microbatch_tokens} microbatch_batch_size:{args.microbatch_tokens // args.train_seq_len} "
+         f"val_batch_size:{args.val_batch_size} val_max_batches:{args.val_max_batches} "
+-        f"warmup_steps:{args.warmup_steps} max_wallclock_seconds:{args.max_wallclock_seconds:.3f}"
++        f"warmup_steps:{args.warmup_steps} max_wallclock_seconds:{args.max_wallclock_seconds:.3f} "
++        f"eval_doc_causal:{args.eval_doc_causal}"
+     )
+     log(f"mlx_max_microbatch_tokens:{args.mlx_max_microbatch_tokens}")
+     log(
+@@ -1157,7 +1189,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1175,7 +1207,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1256,7 +1288,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+Plan update
+The document-causal eval path is in place and wired into the compiled validation loss. I also ran a syntax check successfully.
+  ✓ Add an optional BOS-aware document-causal attention mask path to the MLX model forward/loss code
+  ✓ Wire validation to compile and use the masked eval loss, leaving training unchanged
+  ✓ Run a syntax check and summarize the experiment in the required JSON schema
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 6ab9d3b01cc244aa3cabaab214ea5a4482b7953e..04b2db0a6c59b43516c3228da07eba64e950ba7a
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -53,6 +53,7 @@
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
+     val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    eval_doc_causal: bool = bool(int(os.environ.get("EVAL_DOC_CAUSAL", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -328,7 +329,7 @@
+         self.rope = nn.RoPE(self.head_dim, traditional=False, base=rope_base)
+         self.scale = self.head_dim ** -0.5
+ 
+-    def __call__(self, x: mx.array) -> mx.array:
++    def __call__(self, x: mx.array, attn_mask: mx.array | str | None = None) -> mx.array:
+         bsz, seqlen, dim = x.shape
+         q = self.c_q(x).reshape(bsz, seqlen, self.num_heads, self.head_dim).transpose(0, 2, 1, 3)
+         k = self.c_k(x).reshape(bsz, seqlen, self.num_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
+@@ -337,7 +338,13 @@
+         q = self.rope(rms_norm(q).astype(COMPUTE_DTYPE))
+         k = self.rope(rms_norm(k).astype(COMPUTE_DTYPE))
+         q = q * self.q_gain.astype(q.dtype)[None, :, None, None]
+-        y = mx.fast.scaled_dot_product_attention(q, k, v, scale=self.scale, mask="causal")
++        y = mx.fast.scaled_dot_product_attention(
++            q,
++            k,
++            v,
++            scale=self.scale,
++            mask="causal" if attn_mask is None else attn_mask,
++        )
+         y = y.transpose(0, 2, 1, 3).reshape(bsz, seqlen, dim)
+         return self.proj(y)
+ 
+@@ -376,7 +383,7 @@
+         self.embed_shift_scale = mx.zeros((dim,), dtype=mx.float32)
+         self.resid_mix = mx.array(np.stack((np.ones((dim,), dtype=np.float32), np.zeros((dim,), dtype=np.float32))))
+ 
+-    def __call__(self, x: mx.array, x0: mx.array) -> mx.array:
++    def __call__(self, x: mx.array, x0: mx.array, attn_mask: mx.array | str | None = None) -> mx.array:
+         mix = self.resid_mix.astype(x.dtype)
+         x = mix[0][None, None, :] * x + mix[1][None, None, :] * x0
+         # Zero-init causal token mixing gives each block a cheap learned bigram path
+@@ -387,7 +394,7 @@
+         # raw embedding state even after deeper layers have drifted away from it.
+         x0_shifted = mx.concatenate((mx.zeros_like(x0[:, :1, :]), x0[:, :-1, :]), axis=1)
+         x = x + self.embed_shift_scale.astype(x.dtype)[None, None, :] * x0_shifted
+-        attn_out = self.attn(self.attn_norm(x))
++        attn_out = self.attn(self.attn_norm(x), attn_mask=attn_mask)
+         x = x + self.attn_scale.astype(x.dtype)[None, None, :] * attn_out
+         x = x + self.mlp_scale.astype(x.dtype)[None, None, :] * self.mlp(self.mlp_norm(x))
+         return x
+@@ -403,7 +410,7 @@
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, bos_token_id: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -416,6 +423,7 @@
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.bos_token_id = bos_token_id
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+@@ -485,8 +493,24 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def document_causal_mask(self, input_ids: mx.array, dtype) -> mx.array | None:
++        if self.bos_token_id < 0:
++            return None
++        seq_len = input_ids.shape[1]
++        doc_starts = (input_ids == self.bos_token_id).astype(mx.int32)
++        doc_ids = mx.cumsum(doc_starts, axis=1)
++        positions = mx.arange(seq_len, dtype=mx.int32)
++        causal = positions[:, None] >= positions[None, :]
++        same_doc = doc_ids[:, :, None] == doc_ids[:, None, :]
++        allow = same_doc & causal[None, :, :]
++        # Validation-only document masking is a cheap proxy for the doc-aware gains
++        # seen in prior art, without paying full sliding-window or TTT eval cost.
++        blocked = (~allow).astype(dtype)
++        return blocked[:, None, :, :] * mx.array(-1e9, dtype=dtype)
++
++    def __call__(self, input_ids: mx.array, document_causal: bool = False) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
++        attn_mask = self.document_causal_mask(input_ids, x.dtype) if document_causal else None
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+         x = x + token_features[:, :, 0:1] * self.token_byte_scale.astype(x.dtype)[None, None, :]
+         x = x + token_features[:, :, 1:2] * self.token_space_scale.astype(x.dtype)[None, None, :]
+@@ -498,7 +522,7 @@
+         skips: list[mx.array] = []
+ 
+         for i in range(self.num_encoder_layers):
+-            x = self.blocks[i](x, x0)
++            x = self.blocks[i](x, x0, attn_mask=attn_mask)
+             skips.append(x)
+         for i in range(self.num_decoder_layers):
+             # Odd layer counts have one more decoder block than encoder block. The baseline only
+@@ -520,7 +544,7 @@
+                 # stage learn which tokens actually need its encoder skip.
+                 skip_gate = mx.sigmoid(skip_gate_logits - 5.0)
+                 x = x + skip_gate * self.skip_weights[i].astype(x.dtype)[None, None, :] * skip
+-            x = self.blocks[self.num_encoder_layers + i](x, x0)
++            x = self.blocks[self.num_encoder_layers + i](x, x0, attn_mask=attn_mask)
+         if self.decoder_recurrence_steps:
+             # Route extra-depth compute using both the current token state and the proposed update.
+             # The delta term biases recurrence toward tokens whose shared decoder tail wants to make
+@@ -530,7 +554,7 @@
+             for _ in range(self.decoder_recurrence_steps):
+                 refined = x
+                 for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
+-                    refined = self.blocks[block_idx](refined, x0)
++                    refined = self.blocks[block_idx](refined, x0, attn_mask=attn_mask)
+                 recur_delta = refined - x
+                 recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+                 recur_gate_logits = recur_gate_logits + mx.sum(
+@@ -547,10 +571,10 @@
+         x = x + token_features @ self.token_feature_out_proj.astype(x.dtype)
+         return x
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def loss(self, input_ids: mx.array, target_ids: mx.array, document_causal: bool = False) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self(input_ids, document_causal=document_causal).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+@@ -1023,6 +1047,7 @@
+     if not args.tokenizer_path.endswith(".model"):
+         raise ValueError(f"TOKENIZER_PATH must point to a SentencePiece .model file: {args.tokenizer_path}")
+     sp = spm.SentencePieceProcessor(model_file=args.tokenizer_path)
++    bos_token_id = int(sp.bos_id())
+     if int(sp.vocab_size()) != args.vocab_size:
+         raise ValueError(
+             f"VOCAB_SIZE={args.vocab_size} does not match tokenizer vocab_size={int(sp.vocab_size())}"
+@@ -1062,6 +1087,7 @@
+         decoder_recurrence_steps=args.decoder_recurrence_steps,
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
+         token_feature_lut=token_feature_lut,
++        bos_token_id=bos_token_id,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -1073,6 +1099,11 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(x, y, document_causal=args.eval_doc_causal),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1107,7 +1138,8 @@
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+         f"microbatch_tokens:{args.microbatch_tokens} microbatch_batch_size:{args.microbatch_tokens // args.train_seq_len} "
+         f"val_batch_size:{args.val_batch_size} val_max_batches:{args.val_max_batches} "
+-        f"warmup_steps:{args.warmup_steps} max_wallclock_seconds:{args.max_wallclock_seconds:.3f}"
++        f"warmup_steps:{args.warmup_steps} max_wallclock_seconds:{args.max_wallclock_seconds:.3f} "
++        f"eval_doc_causal:{args.eval_doc_causal}"
+     )
+     log(f"mlx_max_microbatch_tokens:{args.mlx_max_microbatch_tokens}")
+     log(
+@@ -1157,7 +1189,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1175,7 +1207,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1256,7 +1288,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+codex
+{"idea_family":"evaluation","research_summary":"Checked local prior art first: the current loop history shows two recent evaluation attempts failed (`uncertain_eval_tail`, `eval_prefix_rescore256`), while the records README for LoRA TTT reports a meaningful gain from document-isolated evaluation and the SlidingWindowEval README attributes large gains to giving each scored token more relevant left context. I also did a short targeted web pass on packed/document-bounded attention masks and selective eval compute; the useful takeaway was not a new algorithm but support for the basic premise that context quality matters more than naive flat-stream chunking. That pushed this iteration toward a bounded, correctness-oriented eval change instead of another compression-tokenizer tweak or another speculative recurrence refinement.","research_queries":["records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","autoresearch/results.tsv recent loop rows","packed sequence transformer attention mask document boundaries training language model arxiv","sequence packing document boundary attention mask language model training arxiv","MLX scaled_dot_product_attention mask array docs"],"description":"loop:doc_causal_eval","hypothesis":"The current MLX validator scores each non-overlapping 1024-token block as a flat stream, so tokens that appear after a BOS inside the block can still attend to irrelevant tokens from the previous document. Applying a BOS-aware document-causal mask during evaluation should recover some of the doc-isolated context gain seen in prior art, improving challenge-valid val_bpb without changing train cost or artifact bytes.","novelty_vs_prior_art":"This is not full sliding-window eval and not LoRA TTT. It is a cheaper middle ground: keep the existing batched non-overlapping evaluation, but make attention respect document boundaries inside each block via a BOS-derived causal mask. That targets cross-document contamination directly rather than spending extra passes or extra trainable test-time compute.","files_touched":["train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 6ab9d3b01cc244aa3cabaab214ea5a4482b7953e..04b2db0a6c59b43516c3228da07eba64e950ba7a
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -53,6 +53,7 @@
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
+     val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    eval_doc_causal: bool = bool(int(os.environ.get("EVAL_DOC_CAUSAL", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -328,7 +329,7 @@
+         self.rope = nn.RoPE(self.head_dim, traditional=False, base=rope_base)
+         self.scale = self.head_dim ** -0.5
+ 
+-    def __call__(self, x: mx.array) -> mx.array:
++    def __call__(self, x: mx.array, attn_mask: mx.array | str | None = None) -> mx.array:
+         bsz, seqlen, dim = x.shape
+         q = self.c_q(x).reshape(bsz, seqlen, self.num_heads, self.head_dim).transpose(0, 2, 1, 3)
+         k = self.c_k(x).reshape(bsz, seqlen, self.num_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
+@@ -337,7 +338,13 @@
+         q = self.rope(rms_norm(q).astype(COMPUTE_DTYPE))
+         k = self.rope(rms_norm(k).astype(COMPUTE_DTYPE))
+         q = q * self.q_gain.astype(q.dtype)[None, :, None, None]
+-        y = mx.fast.scaled_dot_product_attention(q, k, v, scale=self.scale, mask="causal")
++        y = mx.fast.scaled_dot_product_attention(
++            q,
++            k,
++            v,
++            scale=self.scale,
++            mask="causal" if attn_mask is None else attn_mask,
++        )
+         y = y.transpose(0, 2, 1, 3).reshape(bsz, seqlen, dim)
+         return self.proj(y)
+ 
+@@ -376,7 +383,7 @@
+         self.embed_shift_scale = mx.zeros((dim,), dtype=mx.float32)
+         self.resid_mix = mx.array(np.stack((np.ones((dim,), dtype=np.float32), np.zeros((dim,), dtype=np.float32))))
+ 
+-    def __call__(self, x: mx.array, x0: mx.array) -> mx.array:
++    def __call__(self, x: mx.array, x0: mx.array, attn_mask: mx.array | str | None = None) -> mx.array:
+         mix = self.resid_mix.astype(x.dtype)
+         x = mix[0][None, None, :] * x + mix[1][None, None, :] * x0
+         # Zero-init causal token mixing gives each block a cheap learned bigram path
+@@ -387,7 +394,7 @@
+         # raw embedding state even after deeper layers have drifted away from it.
+         x0_shifted = mx.concatenate((mx.zeros_like(x0[:, :1, :]), x0[:, :-1, :]), axis=1)
+         x = x + self.embed_shift_scale.astype(x.dtype)[None, None, :] * x0_shifted
+-        attn_out = self.attn(self.attn_norm(x))
++        attn_out = self.attn(self.attn_norm(x), attn_mask=attn_mask)
+         x = x + self.attn_scale.astype(x.dtype)[None, None, :] * attn_out
+         x = x + self.mlp_scale.astype(x.dtype)[None, None, :] * self.mlp(self.mlp_norm(x))
+         return x
+@@ -403,7 +410,7 @@
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, bos_token_id: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -416,6 +423,7 @@
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.bos_token_id = bos_token_id
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+@@ -485,8 +493,24 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def document_causal_mask(self, input_ids: mx.array, dtype) -> mx.array | None:
++        if self.bos_token_id < 0:
++            return None
++        seq_len = input_ids.shape[1]
++        doc_starts = (input_ids == self.bos_token_id).astype(mx.int32)
++        doc_ids = mx.cumsum(doc_starts, axis=1)
++        positions = mx.arange(seq_len, dtype=mx.int32)
++        causal = positions[:, None] >= positions[None, :]
++        same_doc = doc_ids[:, :, None] == doc_ids[:, None, :]
++        allow = same_doc & causal[None, :, :]
++        # Validation-only document masking is a cheap proxy for the doc-aware gains
++        # seen in prior art, without paying full sliding-window or TTT eval cost.
++        blocked = (~allow).astype(dtype)
++        return blocked[:, None, :, :] * mx.array(-1e9, dtype=dtype)
++
++    def __call__(self, input_ids: mx.array, document_causal: bool = False) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
++        attn_mask = self.document_causal_mask(input_ids, x.dtype) if document_causal else None
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+         x = x + token_features[:, :, 0:1] * self.token_byte_scale.astype(x.dtype)[None, None, :]
+         x = x + token_features[:, :, 1:2] * self.token_space_scale.astype(x.dtype)[None, None, :]
+@@ -498,7 +522,7 @@
+         skips: list[mx.array] = []
+ 
+         for i in range(self.num_encoder_layers):
+-            x = self.blocks[i](x, x0)
++            x = self.blocks[i](x, x0, attn_mask=attn_mask)
+             skips.append(x)
+         for i in range(self.num_decoder_layers):
+             # Odd layer counts have one more decoder block than encoder block. The baseline only
+@@ -520,7 +544,7 @@
+                 # stage learn which tokens actually need its encoder skip.
+                 skip_gate = mx.sigmoid(skip_gate_logits - 5.0)
+                 x = x + skip_gate * self.skip_weights[i].astype(x.dtype)[None, None, :] * skip
+-            x = self.blocks[self.num_encoder_layers + i](x, x0)
++            x = self.blocks[self.num_encoder_layers + i](x, x0, attn_mask=attn_mask)
+         if self.decoder_recurrence_steps:
+             # Route extra-depth compute using both the current token state and the proposed update.
+             # The delta term biases recurrence toward tokens whose shared decoder tail wants to make
+@@ -530,7 +554,7 @@
+             for _ in range(self.decoder_recurrence_steps):
+                 refined = x
+                 for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
+-                    refined = self.blocks[block_idx](refined, x0)
++                    refined = self.blocks[block_idx](refined, x0, attn_mask=attn_mask)
+                 recur_delta = refined - x
+                 recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+                 recur_gate_logits = recur_gate_logits + mx.sum(
+@@ -547,10 +571,10 @@
+         x = x + token_features @ self.token_feature_out_proj.astype(x.dtype)
+         return x
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def loss(self, input_ids: mx.array, target_ids: mx.array, document_causal: bool = False) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self(input_ids, document_causal=document_causal).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+@@ -1023,6 +1047,7 @@
+     if not args.tokenizer_path.endswith(".model"):
+         raise ValueError(f"TOKENIZER_PATH must point to a SentencePiece .model file: {args.tokenizer_path}")
+     sp = spm.SentencePieceProcessor(model_file=args.tokenizer_path)
++    bos_token_id = int(sp.bos_id())
+     if int(sp.vocab_size()) != args.vocab_size:
+         raise ValueError(
+             f"VOCAB_SIZE={args.vocab_size} does not match tokenizer vocab_size={int(sp.vocab_size())}"
+@@ -1062,6 +1087,7 @@
+         decoder_recurrence_steps=args.decoder_recurrence_steps,
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
+         token_feature_lut=token_feature_lut,
++        bos_token_id=bos_token_id,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -1073,6 +1099,11 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(x, y, document_causal=args.eval_doc_causal),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1107,7 +1138,8 @@
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+         f"microbatch_tokens:{args.microbatch_tokens} microbatch_batch_size:{args.microbatch_tokens // args.train_seq_len} "
+         f"val_batch_size:{args.val_batch_size} val_max_batches:{args.val_max_batches} "
+-        f"warmup_steps:{args.warmup_steps} max_wallclock_seconds:{args.max_wallclock_seconds:.3f}"
++        f"warmup_steps:{args.warmup_steps} max_wallclock_seconds:{args.max_wallclock_seconds:.3f} "
++        f"eval_doc_causal:{args.eval_doc_causal}"
+     )
+     log(f"mlx_max_microbatch_tokens:{args.mlx_max_microbatch_tokens}")
+     log(
+@@ -1157,7 +1189,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1175,7 +1207,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1256,7 +1288,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+tokens used
+89,669
+{"idea_family":"evaluation","research_summary":"Checked local prior art first: the current loop history shows two recent evaluation attempts failed (`uncertain_eval_tail`, `eval_prefix_rescore256`), while the records README for LoRA TTT reports a meaningful gain from document-isolated evaluation and the SlidingWindowEval README attributes large gains to giving each scored token more relevant left context. I also did a short targeted web pass on packed/document-bounded attention masks and selective eval compute; the useful takeaway was not a new algorithm but support for the basic premise that context quality matters more than naive flat-stream chunking. That pushed this iteration toward a bounded, correctness-oriented eval change instead of another compression-tokenizer tweak or another speculative recurrence refinement.","research_queries":["records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","autoresearch/results.tsv recent loop rows","packed sequence transformer attention mask document boundaries training language model arxiv","sequence packing document boundary attention mask language model training arxiv","MLX scaled_dot_product_attention mask array docs"],"description":"loop:doc_causal_eval","hypothesis":"The current MLX validator scores each non-overlapping 1024-token block as a flat stream, so tokens that appear after a BOS inside the block can still attend to irrelevant tokens from the previous document. Applying a BOS-aware document-causal mask during evaluation should recover some of the doc-isolated context gain seen in prior art, improving challenge-valid val_bpb without changing train cost or artifact bytes.","novelty_vs_prior_art":"This is not full sliding-window eval and not LoRA TTT. It is a cheaper middle ground: keep the existing batched non-overlapping evaluation, but make attention respect document boundaries inside each block via a BOS-derived causal mask. That targets cross-document contamination directly rather than spending extra passes or extra trainable test-time compute.","files_touched":["train_gpt_mlx.py"]}

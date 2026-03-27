@@ -1,0 +1,1228 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d2d39-4cb9-7be3-9af4-52ab75a19afe
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+One especially important current SOTA stack combines:
+
+- per-row int6 quantization with strong compression
+- larger MLP expansion enabled by compression savings
+- lightweight lexical/bigram features near the embedding layer
+- orthogonal initialization and scaled output projections
+- Muon plus weight decay chosen partly to improve quantization behavior
+- stochastic weight averaging to smooth the final quantized model
+
+Treat this as high-value inspiration, especially for compression-aware training and cheap lexical features, but do not merely clone it. Favor adjacent or more principled variants over direct imitation.
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Current Plateau Guidance
+
+The current local search has already found many small architectural wins. The incumbent is in the `1.82-1.83` local-MLX band. Prefer high-leverage structural ideas over more tiny local refinements.
+
+### High-priority ideas to try
+
+These are concrete, underexplored directions with strong evidence from literature or the leaderboard. Implement them behind env-controlled toggles where practical.
+
+**Stochastic Weight Averaging (SWA) / EMA for quantization smoothing:**
+Maintain an exponential moving average of model weights during the warmdown phase. Use the averaged weights for the final int8 quantization step. This directly targets the ~0.04 bpb gap between pre-quantization (~1.78) and post-quantization (~1.82) scores. The SOTA stack already uses SWA to smooth quantized models. Implementation: accumulate `ema_weight = decay * ema_weight + (1 - decay) * weight` each step during warmdown, then swap in EMA weights before serialization. Gate with `ENABLE_SWA` and `SWA_DECAY` (default ~0.999).
+
+**Gated Linear Units (GLU) in MLP:**
+Replace the current `LeakyReLU(0.5)² + single up-proj` MLP with a GLU variant (SwiGLU or ReGLU). Split the hidden dim: use half for the gate and half for the value path, keeping total parameter count equal. GLU variants consistently outperform squared activations in small transformers (PaLM, LLaMA). Gate with `MLP_ACT=reglu` or `MLP_ACT=swiglu` alongside the existing activation selector.
+
+**Weight decay for compression quality:**
+Add moderate weight decay (e.g., 0.01-0.1) to matrix parameters. This shrinks weight magnitudes and improves int8 quantization fidelity. The SOTA stack explicitly uses weight decay partly to improve quantization behavior. Gate with `WEIGHT_DECAY` env var (default 0.0 to preserve current baseline).
+
+**Quantization-aware training (QAT) with straight-through estimator:**
+During the forward pass, simulate int8 quantization on weights (round to nearest int8 grid, use straight-through for gradients). This teaches the model to be robust to quantization, closing the pre/post-quantization gap. Only activate during the last fraction of training (e.g., last 30% of steps). Gate with `ENABLE_QAT` and `QAT_START_FRAC` (default 0.7).
+
+**RoPE base frequency tuning:**
+The current default is `rope_base=10000`. For a 1024 seq_len model, a lower base (1000-5000) could improve short-range positional sensitivity. This is a trivial one-line change via the existing `ROPE_BASE` env var that the loop has never explored. Try values like 1000, 2500, 5000.
+
+**Multi-token prediction auxiliary loss:**
+Add a lightweight auxiliary head that predicts 2-3 tokens ahead, sharing the main transformer backbone. This improves representation quality with minimal parameter overhead. Zero-init the aux head and weight the aux loss lightly (0.1-0.2x main loss). Gate with `ENABLE_MULTI_TOKEN_PRED` and `MULTI_TOKEN_LOSS_WEIGHT`.
+
+**Shared QKV projection:**
+Instead of separate Q, K, V linear projections, use a single fused projection and slice out Q/K/V from the output. This saves parameters that can be redirected to more layers or wider MLP. Especially effective with GQA where K/V are already smaller. Gate with `ENABLE_SHARED_QKV`.
+
+**Document-aware batching / attention masking:**
+The current data loader streams a flat token sequence with no document boundary awareness. If document boundaries are available in the shards, mask cross-document attention so the model doesn't waste capacity learning cross-document transitions. This is a data loader + attention mask change.
+
+**Larger vocab exploration:**
+Currently fixed at 1024 tokens. A larger vocab (2048 or 4096) encodes more information per token position. The embedding table costs parameters, but with tied embeddings + int8 compression, the net cost may be offset by better bits-per-byte. Requires re-downloading data with a different tokenizer variant. Try `--variant sp2048` or `--variant sp4096` if available.
+
+### Medium-priority refinements
+
+- eval-time methods remain productive; recent local gains have been disproportionately driven by cache / evaluation logic
+- lightweight score-first test-time adaptation proxies that preserve legality of scoring
+- compression-aware changes that may slightly worsen local proxy loss but improve artifact headroom
+
+### De-prioritize
+
+- more tiny recurrence-gate tweaks
+- more small skip-routing tweaks
+- generic optimizer fiddling with no clear connection to compression quality or eval-time behavior
+
+When choosing among ideas, prefer the cheapest change with credible upside first. A one-line RoPE base change or SWA toggle is often a better local bet than a large architectural rewrite.
+
+## Exploration Rule
+
+Do not get trapped in a local minimum around one idea family.
+
+- If the last two attempts were recurrence-focused, the next attempt must come from a different family.
+- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`, `quantization_smoothing`, `mlp_variant`, `positional_encoding`, `auxiliary_loss`.
+- Incremental tweaks to an already-winning mechanism are lower priority than exploring a new mechanism with comparable upside.
+- Recurrence refinements are allowed only when fixing a concrete bug or when the controller explicitly permits that family.
+- Do not assume the current incumbent stack is globally optimal. Be willing to replace, simplify, recombine, or partially unwind existing mechanisms when interaction effects suggest a better stack may exist.
+- A previously failed idea is not globally dead; treat failures as conditioned on the parent stack they were tried on.
+
+## Research Step
+
+Before proposing an edit, do a brief literature and prior-art pass.
+
+- Always inspect relevant local `records/` READMEs or current loop history first.
+- If web search is available, use it selectively for adjacent ideas, especially for `compression_tokenizer`, `test_time_compute`, and unusual architecture proposals.
+- Prefer a short targeted search over a broad unfocused survey.
+- In your final structured output, report what you checked and how it affected the proposed idea.
+
+## Diagnostics
+
+Use the controller-provided diagnostics summary from the current best run.
+
+- Treat the diagnostics as a failure profile, not just extra metadata.
+- Treat the controller-provided failure exploration as actionable evidence about concrete examples and recurring patterns, not just a curiosity.
+- Prefer ideas that target one or two concrete weak buckets rather than generic changes with no linkage to observed errors.
+- Examples of useful targets include long-context position buckets, token-class weaknesses, high-entropy tokens, repeat/copy behavior, or byte-length/tokenizer fragmentation effects.
+- When concrete hard examples are available, use them to reason about the exact local contexts and token transitions the model is still missing.
+- If you need to inspect the underlying data more closely, you may use local tools such as [`tools/inspect_shard.py`](/Users/matthewzhao/workspace/parameter-golf/tools/inspect_shard.py) or other read-only local exploration to understand shard contents and failure contexts.
+
+## Ablation Compatibility
+
+When you add a substantial new mechanism, prefer to make it ablation-friendly.
+
+- If practical, put the mechanism behind a small env-controlled gate or toggle so the controller can test it in isolation later.
+- Prefer zero-init residual paths, scalar gates, or simple `ENABLE_*` switches over hard-wiring a feature that cannot be disabled.
+- Do not spend many lines on toggle plumbing for a tiny tweak, but major additions should usually be easy to disable.
+- When proposing a mechanism, consider whether it is likely to interact nonlinearly with the current stack and make it removable if so.
+- If you suspect a new idea mainly helps in combination with a changed stack, say so explicitly instead of forcing a purely additive local edit.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+- Do not modify diagnostics, hard-example extraction, feature-toggle plumbing, early-pruning logic, diagnostics logging, metric-reporting lines, or wrapper-visible output formats inside [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Treat those protected regions as read-only infrastructure. If your idea seems to require changing them, choose a different implementation strategy.
+- In particular, do not edit functions or blocks related to:
+  - `bucket_summary`
+  - `diagnostics_headline`
+  - `summarize_top_examples`
+  - `eval_diagnostics`
+  - `early_stop_bpb_thresholds`
+  - `diagnostics_json:` / `diagnostics_headline:` logging
+  - existing `ENABLE_*` feature-toggle definitions
+- Protected-region edits will be rejected by the controller, so avoid spending iterations on them.
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 2/12
+- Current best local result: val_bpb=1.82091280 description=loop:tune_qk_gain_init_1p75 artifact_bytes=7236735.
+
+Recent local results:
+- 2026-03-26T23:52:13+00:00 desc=loop:combo_drop_logit_token_features val_bpb=1.823616 status=keep artifact=7276069
+- 2026-03-27T00:09:47+00:00 desc=loop:tune_eval_prev_token_cache_mix_0p1 val_bpb=1.835408 status=keep artifact=7236886
+- 2026-03-27T00:26:54+00:00 desc=loop:ablate_embed_shift val_bpb=1.831419 status=keep artifact=7198137
+- 2026-03-27T00:47:15+00:00 desc=loop:combo_drop_logit_token_features val_bpb=1.824246 status=keep artifact=7252163
+- 2026-03-27T02:57:00+00:00 desc=loop:loop:reglu_mlp_default val_bpb=1.822391 status=keep artifact=7789132
+
+Prior loop attempts:
+- family=evaluation desc=loop:loop:cache_context_focus decision=revert status=protected_region_modified val_bpb=0.000000 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=The current eval caches use mostly global interpolation strengths, but the hardest remaining errors are concentrated in tokenizer-identifiable contexts like byte fallback, punctuation, digits, continuation fragments, and titlecase/non-ASCII spans. A tokenizer-derived context-focus scale should let the existing symbolic and continuous caches trust retrieval more in exactly those hard buckets, improving validation BPB without adding a new cache mechanism or train-time cost.
+- family=optimizer_schedule desc=loop:tune_qk_gain_init_1p75 decision=keep status=keep val_bpb=1.821223 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=Mutate QK_GAIN_INIT from 1.5 to 1.75 to improve local proxy optimization dynamics without changing the architecture. diagnostics=byte_token:byte_token avg_bpb=5.207; alpha_feature:no_alpha avg_bpb=3.520; punct_feature:has_punct avg_bpb=3.380; digit_feature:has_digit avg_bpb=3.260; token_byte_length:0 avg_bpb=2.675; hard_tokens=▁kn, ▁pe, <0xC3>, ▁inst; avg_entropy=0.000
+- family=combo_revisit desc=loop:combo_drop_output_token_features decision=revert status=keep val_bpb=1.823274 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=Revisit a previously reverted idea under the current stack by disabling output_token_featuresretesting the old mechanism context; the earlier failure may have been interaction-specific to parent stack context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features. diagnostics=byte_token:byte_token avg_bpb=5.350; alpha_feature:no_alpha avg_bpb=3.492; punct_feature:has_punct avg_bpb=3.320; digit_feature:has_digit avg_bpb=3.241; token_byte_length:0 avg_bpb=2.688; hard_tokens=<0xC3>, ▁kn, ▁Ne, ▁high; avg_entropy=0.000
+- family=ablation desc=loop:ablate_prev_token_cache decision=revert status=keep val_bpb=1.858617 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+shift_mix+skip_gates+token_features hypothesis=Disable the symbolic previous-token cache to measure how much of the current local win depends on this eval-time mechanism. diagnostics=byte_token:byte_token avg_bpb=5.254; alpha_feature:no_alpha avg_bpb=3.483; punct_feature:has_punct avg_bpb=3.301; digit_feature:has_digit avg_bpb=3.272; token_byte_length:0 avg_bpb=2.692; hard_tokens=▁kn, <0xC3>, ▁pe, ▁high; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_grad_clip_norm_0p5 decision=revert status=keep val_bpb=1.822756 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=Mutate GRAD_CLIP_NORM from 1.0 to 0.5 to improve local proxy optimization dynamics without changing the architecture. diagnostics=byte_token:byte_token avg_bpb=5.254; alpha_feature:no_alpha avg_bpb=3.585; punct_feature:has_punct avg_bpb=3.420; digit_feature:has_digit avg_bpb=3.303; token_byte_length:0 avg_bpb=2.677; hard_tokens=▁Ne, ▁kn, <0xC3>, ▁inst; avg_entropy=0.000
+- family=architecture_non_recurrent desc=loop:loop:ctx_token_feature_logits decision=revert status=pruned val_bpb=2.402095 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=The current hard examples are mostly low-entropy next-token class decisions: punctuation-triggered bytes, digit continuations, and titlecase/non-ASCII fragments. A zero-init hidden-to-token-feature logit path should let the model express those class priors directly at the vocab layer, improving these buckets with very small artifact and runtime cost. diagnostics=byte_token:byte_token avg_bpb=24.995; alpha_feature:no_alpha avg_bpb=5.313; digit_feature:has_digit avg_bpb=4.550; punct_feature:has_punct avg_bpb=4.228; token_byte_length:0 avg_bpb=3.810; hard_tokens=<s>, <0xC3>, <0xC2>, <0xE2>; avg_entropy=0.000 crash_excerpt=stopping_early: wallclock_cap train_time:284923ms step:51/200 | saved_model:logs/mlx_20260326t232820z_mlx_model.npz bytes:67523526 | serialized_model_int8_zlib:6307090 bytes (payload:17477048 raw_pickle:17489819 payload_ratio:3.86x) | val_progress:1/16 | val_progress:16/16 | final_int8_zlib_roundtrip val_loss:4.0564 val_bpb:2.4021 eval_time:15424ms | final_int8_zlib_roundtrip_exact val_loss:4.05639350 val_bpb:2.40209546 | diag_progress:1/16 | diag_progress:8/16 | diag_progress:16/16 | diagnostics_json:logs/mlx_20260326t232820z_diagnostics.json | diagnostics_headline:byte_token:byte_token avg_bpb=24.995; alpha_feature:no_alpha avg_bpb=5.313; digit_feature:has_digit avg_bpb=4.550; punct_feature:has_punct avg_bpb=4.228; token_byte_length:0 avg_bpb=3.810; hard_tokens=<s>, <0xC3>, <0xC2>, <0xE2>
+- family=combo_revisit desc=loop:combo_drop_logit_token_features decision=revert status=keep val_bpb=1.823616 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=Revisit a previously reverted idea under the current stack by disabling logit_token_featuresretesting the old mechanism context; the earlier failure may have been interaction-specific to parent stack context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features. diagnostics=byte_token:byte_token avg_bpb=5.127; alpha_feature:no_alpha avg_bpb=3.528; punct_feature:has_punct avg_bpb=3.397; digit_feature:has_digit avg_bpb=3.280; token_byte_length:0 avg_bpb=2.660; hard_tokens=▁pe, ▁inst, <0xC3>, ▁kn; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_eval_prev_token_cache_mix_0p1 decision=revert status=keep val_bpb=1.835408 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=Mutate EVAL_PREV_TOKEN_CACHE_MIX from 0.2 to 0.1 to improve local proxy optimization dynamics without changing the architecture. diagnostics=byte_token:byte_token avg_bpb=5.157; alpha_feature:no_alpha avg_bpb=3.522; punct_feature:has_punct avg_bpb=3.383; digit_feature:has_digit avg_bpb=3.190; token_byte_length:0 avg_bpb=2.683; hard_tokens=▁kn, ▁Ne, ▁pe, ▁ins; avg_entropy=0.000
+- family=ablation desc=loop:ablate_embed_shift decision=revert status=keep val_bpb=1.831419 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=Disable previous-embedding lexical shortcuts to test whether they are complementary or redundant with newer token-feature paths. diagnostics=byte_token:byte_token avg_bpb=5.024; alpha_feature:no_alpha avg_bpb=3.608; punct_feature:has_punct avg_bpb=3.499; digit_feature:has_digit avg_bpb=3.286; token_byte_length:0 avg_bpb=2.713; hard_tokens=▁design, ▁kn, ▁Ne, ▁pe; avg_entropy=0.000
+- family=evaluation desc=loop:loop:last_byte_cache_backoff decision=revert status=protected_region_modified val_bpb=0.000000 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=The current exact previous-token cache helps repeated local transitions, but it stays sparse on rare titlecase, punctuation, digit, and byte-fallback contexts. A second tiny backoff cache keyed by the previous token's last byte should generalize those transition statistics across rare fragments and improve the dominant boundary-sensitive buckets without changing train-time cost or artifact bytes.
+- family=combo_revisit desc=loop:combo_drop_logit_token_features decision=revert status=keep val_bpb=1.824246 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=Revisit a previously reverted idea under the current stack by disabling logit_token_featuresretesting the old mechanism context; the earlier failure may have been interaction-specific to parent stack context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features. diagnostics=byte_token:byte_token avg_bpb=4.949; alpha_feature:no_alpha avg_bpb=3.477; digit_feature:has_digit avg_bpb=3.341; punct_feature:has_punct avg_bpb=3.312; token_byte_length:0 avg_bpb=2.671; hard_tokens=▁Ne, ▁pe, ▁kn, ▁design; avg_entropy=0.000
+- family=architecture_non_recurrent desc=loop:loop:reglu_mlp_default decision=revert status=keep val_bpb=1.822391 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=The current hard errors are mostly local, low-entropy lexical transitions where multiplicative interactions matter: byte fallback after punctuation, digit continuations, and titlecase fragments. A parameter-matched ReGLU MLP should give the existing tokenizer-feature and routing stack a stronger conditional nonlinearity than `leaky_relu^2`, improving those buckets without materially increasing parameter count or MLP FLOPs. diagnostics=byte_token:byte_token avg_bpb=5.367; alpha_feature:no_alpha avg_bpb=3.549; punct_feature:has_punct avg_bpb=3.381; digit_feature:has_digit avg_bpb=3.292; token_byte_length:0 avg_bpb=2.681; hard_tokens=▁pe, <0xC3>, ▁kn, ▁Ne; avg_entropy=0.000
+
+Family constraint:
+No family is blocked this iteration, but prefer exploration over local hill-climbing.
+
+Current best diagnostics:
+byte_token:byte_token avg_bpb=5.193; alpha_feature:no_alpha avg_bpb=3.468; punct_feature:has_punct avg_bpb=3.294; digit_feature:has_digit avg_bpb=3.260; token_byte_length:0 avg_bpb=2.674; hard_tokens=▁kn, ▁pe, <0xC3>, ▁Ne; avg_entropy=0.000
+
+Failure exploration of current best:
+Failure exploration
+- diagnostics: /Users/matthewzhao/workspace/parameter-golf/logs/mlx_20260325t180003z_diagnostics.json
+- headline: byte_token:byte_token avg_bpb=5.193; alpha_feature:no_alpha avg_bpb=3.468; punct_feature:has_punct avg_bpb=3.294; digit_feature:has_digit avg_bpb=3.260; token_byte_length:0 avg_bpb=2.674; hard_tokens=▁kn, ▁pe, <0xC3>, ▁Ne
+- hardest buckets:
+  - byte_token::byte_token avg_bpb=5.193 count=671
+  - alpha_feature::no_alpha avg_bpb=3.468 count=28415
+  - punct_feature::has_punct avg_bpb=3.294 count=19199
+  - digit_feature::has_digit avg_bpb=3.260 count=5479
+  - token_byte_length::0 avg_bpb=2.674 count=152350
+- hard tokens: ▁kn, ▁pe, <0xC3>, ▁Ne, ▁car, ▁tra, ▁design, ▁ac
+- recurring patterns:
+  - named_entity_or_titlecase: 10
+  - digit_transition: 8
+  - byte_fallback: 7
+  - punct_or_quote: 4
+  - fragment_continuation: 3
+- representative examples:
+  - tags=byte_fallback,digit_transition,named_entity_or_titlecase loss=16.408 bpb=23.671 :: ... p ▁ 3 ▁c and id ates ▁acc ord ing ▁to ▁R [▁R] -> [<0x5E>]  ...
+  - tags=byte_fallback,digit_transition,punct_or_quote,named_entity_or_titlecase loss=15.246 bpb=21.995 :: ... ion ▁of ▁J ol in ▁T s a i ’ s ▁( [▁(] -> [<0xE8>]  ...
+  - tags=byte_fallback,digit_transition,named_entity_or_titlecase loss=15.237 bpb=21.983 :: ... ▁n en en ▁need s ▁m one y . ▁ 8 <0x7E> [<0x7E>] -> [<0x7D>]  ...
+  - tags=byte_fallback,digit_transition,punct_or_quote,named_entity_or_titlecase loss=15.186 bpb=21.909 :: ... <0x9D> <0xE6> <0x9E> <0x97> ) ▁D anc ing ▁D iv a ▁( [▁(] -> [<0xE8>]  ...
+  - tags=named_entity_or_titlecase loss=15.161 bpb=7.291 :: ... ul f ▁of ▁M e x ic o . ▁B P ▁pr [▁pr] -> [▁ha]  ...
+  - tags=byte_fallback,digit_transition,punct_or_quote,named_entity_or_titlecase loss=14.349 bpb=20.701 :: ... ▁s ing er ▁T i en ▁F u - c hen ▁( [▁(] -> [<0xE7>]  ...
+
+Current active feature stack:
+- decoder_recurrence: on (1) :: Shared decoder-tail recurrence
+- shift_mix: on (1) :: Causal hidden-state shift mixing
+- embed_shift: on (1) :: Previous-embedding lexical shortcut
+- skip_gates: on (1) :: Token-conditioned encoder/decoder skip routing
+- token_features: on (1) :: Input-side tokenizer metadata features
+- output_token_features: on (1) :: Output-side token metadata projection
+- logit_token_features: on (1) :: Metadata-conditioned logit biases
+- context_token_logits: on (1) :: Context-conditioned token logit adapter
+- prev_token_cache: on (1) :: Eval-time symbolic previous-token cache
+- continuous_cache: on (1) :: Eval-time continuous hidden-state cache
+
+Current feature signature:
+context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features
+
+Rejected ideas that may be worth retrying because the stack has changed:
+- desc=loop:ablate_prev_token_cache family=ablation prior_parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+prev_token_cache+shift_mix+skip_gates+token_features prior_val_bpb=1.858617 why_failed_then=Disable the symbolic previous-token cache to measure how much of the current local win depends on this eval-time mechanism.
+
+Instructions for this iteration:
+1. Inspect the target file, current results, and local prior-art notes before deciding on a change.
+2. If search is available, do a short targeted literature search for the chosen idea family before editing.
+3. Make one bounded but meaningful research move in the target file. This may be additive, subtractive, replacement-oriented, or interaction-aware rather than purely additive.
+4. Do not run training yourself. The controller will run the experiment after you finish editing.
+5. Do not modify files outside the target file.
+6. Do not edit the autoresearch scripts or prompt files.
+7. Do not edit protected infrastructure inside the target file. In practice this means diagnostics helpers, hard-example extraction, early-pruning logic, metric-reporting/logging lines, and existing `ENABLE_*` toggle plumbing are read-only.
+8. Protected-region edits are rejected by the controller, so if your idea seems to require them, choose a different implementation approach.
+9. Use the diagnostics and failure exploration to target a concrete weakness when possible instead of only optimizing the aggregate score.
+10. Keep the change bounded and explain why it is novel relative to existing prior art.
+11. You are not required to be greedy. It is acceptable to replace, simplify, or remove part of the current stack if you believe it is blocking a better combination.
+12. Avoid repeating prior failed ideas unless you are explicitly fixing the failure mode or the parent stack has materially changed and you can state why that changes the interaction.
+13. Your chosen `idea_family` must respect the family constraint.
+14. If you add a substantial new mechanism, prefer to make it ablation-friendly via a small env-controlled toggle or zero-init gate when practical.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment and fill in `research_summary` plus `research_queries`.
+
+mcp: glean_default starting
+mcp: glean_default ready
+mcp startup: ready: glean_default
+Plan update
+  → Inspect local prior-art notes, results, and target file to choose a bounded idea family
+  • Do a short targeted literature/prior-art search for the selected idea
+  • Implement one isolated change in train_gpt_mlx.py and sanity-check the diff
+exec
+/bin/zsh -lc 'tail -n 20 autoresearch/results.tsv' in /Users/matthewzhao/workspace/parameter-golf succeeded in 1ms:
+2026-03-26T12:39:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260326t102924z	final_int8_zlib_roundtrip_exact	1.82408750	7237333	keep	loop:tune_qk_gain_init_1p75	autoresearch/logs/mlx_20260326t102924z.log
+2026-03-26T14:18:30+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260326t123938z	final_int8_zlib_roundtrip_exact	1.83021202	7201181	keep	loop:combo_drop_embed_shift	autoresearch/logs/mlx_20260326t123938z.log
+2026-03-26T15:39:16+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260326t141830z	final_int8_zlib_roundtrip_exact	1.84828046	7269843	keep	loop:ablate_skip_gates	autoresearch/logs/mlx_20260326t141830z.log
+2026-03-26T17:00:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260326t153916z	final_int8_zlib_roundtrip_exact	1.86576543	6951904	keep	loop:tune_warmdown_iters_1500	autoresearch/logs/mlx_20260326t153916z.log
+2026-03-26T17:43:26+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260326t172539z	final_int8_zlib_roundtrip_exact	1.82522980	7248663	keep	loop:combo_drop_logit_token_features	autoresearch/logs/mlx_20260326t172539z.log
+2026-03-26T18:01:25+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260326t174326z	final_int8_zlib_roundtrip_exact	1.83574970	7235545	keep	loop:tune_eval_prev_token_cache_mix_0p1	autoresearch/logs/mlx_20260326t174326z.log
+2026-03-26T18:19:10+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260326t180125z	final_int8_zlib_roundtrip_exact	1.83168621	7235553	keep	loop:ablate_token_features	autoresearch/logs/mlx_20260326t180125z.log
+2026-03-26T18:23:54+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260326t182312z	missing	0.00000000	94865	crash	loop:loop:fix_optimizer_param_coverage	autoresearch/logs/mlx_20260326t182312z.log
+2026-03-26T18:41:26+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260326t182354z	final_int8_zlib_roundtrip_exact	1.82503368	7250768	keep	loop:combo_drop_logit_token_features	autoresearch/logs/mlx_20260326t182354z.log
+2026-03-26T22:07:13+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260326t214842z	final_int8_zlib_roundtrip_exact	1.82546824	7245771	keep	loop:loop:ctx_logit_bias_gate	autoresearch/logs/mlx_20260326t214842z.log
+2026-03-26T22:28:44+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260326t221042z	final_int8_zlib_roundtrip_exact	1.82122284	7238213	keep	loop:tune_qk_gain_init_1p75	autoresearch/logs/mlx_20260326t221042z.log
+2026-03-26T22:47:47+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260326t222844z	final_int8_zlib_roundtrip_exact	1.82327415	7206417	keep	loop:combo_drop_output_token_features	autoresearch/logs/mlx_20260326t222844z.log
+2026-03-26T23:05:40+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260326t224747z	final_int8_zlib_roundtrip_exact	1.85861697	7205519	keep	loop:ablate_prev_token_cache	autoresearch/logs/mlx_20260326t224747z.log
+2026-03-26T23:23:46+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260326t230541z	final_int8_zlib_roundtrip_exact	1.82275630	7242273	keep	loop:tune_grad_clip_norm_0p5	autoresearch/logs/mlx_20260326t230541z.log
+2026-03-26T23:34:48+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260326t232820z	final_int8_zlib_roundtrip_exact	2.40209546	6401969	pruned	loop:loop:ctx_token_feature_logits	autoresearch/logs/mlx_20260326t232820z.log
+2026-03-26T23:52:13+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260326t233448z	final_int8_zlib_roundtrip_exact	1.82361623	7276069	keep	loop:combo_drop_logit_token_features	autoresearch/logs/mlx_20260326t233448z.log
+2026-03-27T00:09:47+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260326t235214z	final_int8_zlib_roundtrip_exact	1.83540826	7236886	keep	loop:tune_eval_prev_token_cache_mix_0p1	autoresearch/logs/mlx_20260326t235214z.log
+2026-03-27T00:26:54+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260327t000947z	final_int8_zlib_roundtrip_exact	1.83141937	7198137	keep	loop:ablate_embed_shift	autoresearch/logs/mlx_20260327t000947z.log
+2026-03-27T00:47:15+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260327t002948z	final_int8_zlib_roundtrip_exact	1.82424631	7252163	keep	loop:combo_drop_logit_token_features	autoresearch/logs/mlx_20260327t002948z.log
+2026-03-27T02:57:00+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260327t005104z	final_int8_zlib_roundtrip_exact	1.82239102	7789132	keep	loop:loop:reglu_mlp_default	autoresearch/logs/mlx_20260327t005104z.log
+exec
+/bin/zsh -lc 'pwd && git status --short --branch' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+/Users/matthewzhao/workspace/parameter-golf
+## main...origin/main
+ M train_gpt_mlx.py
+?? autoresearch/
+?? letters/
+?? tools/
+exec
+/bin/zsh -lc 'rg -n "SWA|EMA|QAT|ROPE_BASE|MLP_ACT|shared qkv|multi-token|weight decay|decay" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+92:    mlp_act: str = os.environ.get("MLP_ACT", "reglu")
+98:    rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+exec
+/bin/zsh -lc "rg --files records autoresearch | sed -n '1,200p'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+records/track_10min_16mb/2026-03-18_LowerLR/README.md
+autoresearch/run_loop.py
+records/track_10min_16mb/2026-03-18_LowerLR/train_gpt.py
+records/track_10min_16mb/2026-03-18_LowerLR/submission.json
+records/track_10min_16mb/2026-03-18_LowerLR/train.log
+autoresearch/results.tsv
+autoresearch/program_mlx.md
+autoresearch/program_cuda.md
+autoresearch/agent_output.schema.json
+autoresearch/README.md
+autoresearch/run_experiment.py
+autoresearch/best_env_mlx_local-mlx.json
+records/track_10min_16mb/2026-03-19_WarmdownQuantization/train.log
+records/track_10min_16mb/2026-03-19_WarmdownQuantization/submission.json
+records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md
+records/track_10min_16mb/2026-03-19_WarmdownQuantization/train_gpt.py
+records/track_10min_16mb/2026-03-17_NaiveBaseline/train.log
+records/track_10min_16mb/2026-03-17_NaiveBaseline/submission.json
+records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md
+records/track_10min_16mb/2026-03-17_NaiveBaseline/train_gpt.py
+exec
+/bin/zsh -lc "sed -n '1,220p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import heapq
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+# Warmdown-Quantization: Training for Compression
+
+## Score
+**val_bpb = 1.2154** (baseline: 1.2244, improvement: 0.009 BPB / 0.017 nats)
+
+## Key Insight
+
+On 8xH100, the dominant bottleneck isn't model quality — it's quantization quality. The post-training int8 quantization penalty (0.014 BPB with default settings) is larger than most hyperparameter improvements combined. We attack this bottleneck from multiple angles.
+
+## Novel Contributions
+
+### 1. Always-Decaying Learning Rate Schedule (WARMDOWN_ITERS=20000)
+
+Setting WARMDOWN_ITERS far beyond the actual training steps (~12,200) produces dramatically better post-quantization quality. The LR decays linearly from 61% of peak at step 0 to near-zero at the final step.
+
+Aggressive LR decay produces tighter weight distributions with fewer outliers. Since int8 quantization error is proportional to the weight range per row, smoother weights map to the int8 grid with much less damage.
+
+Post-quant penalty drops from 0.014 BPB (WD=1200 default) to 0.005 BPB (WD=20000). We mapped the full curve across 10 warmdown values, finding the sweet spot at WD=20000 where the entire training run is in the decay phase. WD=30000 overshoots — too little high-LR learning.
+
+### 2. FP16 Tied Embeddings
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+# Sliding Window + FP16 Embed + 10L + Muon WD + Overtone Init
+
+**Mean val_bpb: 1.1748** (3 seeds, p<0.001)
+
+## Key Techniques
+
+1. **Sliding window evaluation** (stride=64, seq_len=1024): Every token scored with 960+ context instead of 0-1023 average. Compiled `forward_logits` method for efficient batch inference.
+
+2. **FP16 tied embedding export**: Keep `tok_emb.weight` in fp16 — int8 errors compound through both input and output paths.
+
+3. **10 transformer layers** (up from 9): Muon weight decay compresses enough to fit the extra layer.
+
+4. **Decoupled weight decay for Muon optimizer** (0.02): Improves generalization and quantization robustness.
+
+5. **Overtone spectral embedding init**: SVD power-law spectrum shaping (`S_k ~ k^{-0.5}`).
+
+6. **Phase-transition residual mixing**: Sigmoid-scheduled `resid_mix` initialization.
+
+## Results
+
+exec
+/bin/zsh -lc 'git diff -- train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..c389280 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -7,6 +7,7 @@ Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `t
+ from __future__ import annotations
+ 
+ import glob
++import heapq
+ import json
+ import math
+ import os
+@@ -52,6 +53,17 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    diagnostic_max_batches: int = int(os.environ.get("DIAGNOSTIC_MAX_BATCHES", 16))
++    diagnostic_top_tokens: int = int(os.environ.get("DIAGNOSTIC_TOP_TOKENS", 12))
++    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+exec
+/bin/zsh -lc "sed -n '220,520p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+    x = g.astype(mx.float32)
+    x = x / (mx.sqrt(mx.sum(x * x)) + eps)
+    transposed = x.shape[0] > x.shape[1]
+    if transposed:
+        x = x.T
+    for _ in range(steps):
+        a_mat = x @ x.T
+        b_mat = b * a_mat + c * (a_mat @ a_mat)
+        x = a * x + b_mat @ x
+    if transposed:
+        x = x.T
+    return x.astype(g.dtype)
+
+
+def load_data_shard(path: Path) -> np.ndarray:
+    header_bytes = 256 * np.dtype("<i4").itemsize
+    token_bytes = np.dtype("<u2").itemsize
+    header = np.fromfile(path, dtype="<i4", count=256)
+    if header.size != 256 or int(header[0]) != 20240520 or int(header[1]) != 1:
+        raise ValueError(f"Unexpected shard header for {path}")
+exec
+/bin/zsh -lc "sed -n '520,920p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        self.num_encoder_layers = num_layers // 2
+        self.num_decoder_layers = num_layers - self.num_encoder_layers
+        if decoder_recurrence_tail_blocks > self.num_decoder_layers:
+            raise ValueError(
+                "decoder_recurrence_tail_blocks cannot exceed the number of decoder layers: "
+                f"got {decoder_recurrence_tail_blocks} for {self.num_decoder_layers} decoder layers"
+            )
+        self.decoder_recurrence_tail_blocks = decoder_recurrence_tail_blocks
+        self.decoder_recurrence_start = num_layers - decoder_recurrence_tail_blocks
+        self.num_skip_weights = min(self.num_encoder_layers, self.num_decoder_layers)
+        self.skip_weights = mx.ones((self.num_skip_weights, dim), dtype=mx.float32)
+        self.skip_gate = mx.zeros((self.num_skip_weights, dim), dtype=mx.float32)
+        self.skip_gate_skip = mx.zeros((self.num_skip_weights, dim), dtype=mx.float32)
+        self.recur_scale = mx.zeros((dim,), dtype=mx.float32)
+        self.recur_scale_delta = mx.zeros((dim,), dtype=mx.float32)
+        self.token_byte_scale = mx.zeros((dim,), dtype=mx.float32)
+        self.token_space_scale = mx.zeros((dim,), dtype=mx.float32)
+        self.token_boundary_scale = mx.zeros((dim,), dtype=mx.float32)
+        self.prev_token_byte_scale = mx.zeros((dim,), dtype=mx.float32)
+        self.prev_token_space_scale = mx.zeros((dim,), dtype=mx.float32)
+exec
+/bin/zsh -lc 'rg -n "class SplitOptimizers|weight decay|weight_decay|def quantize|serialized_model_int8_zlib|save|warmdown|for step in range|compiled_loss_and_grad|optimizer" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+27:import mlx.optimizers as optim
+72:    # memory pressure without changing the effective optimizer batch.
+79:    warmdown_iters: int = int(os.environ.get("WARMDOWN_ITERS", 1200))
+140:        if self.warmdown_iters <= 0:
+143:            warmdown_start = max(self.iterations - self.warmdown_iters, 0)
+144:            return max((self.iterations - step) / max(self.warmdown_iters, 1), 0.0) if warmdown_start <= step < self.iterations else 1.0
+146:        warmdown_ms = self.warmdown_iters * step_ms
+148:        return remaining_ms / max(warmdown_ms, 1e-9) if remaining_ms <= warmdown_ms else 1.0
+814:class SplitOptimizers:
+927:def quantize_float_array(arr: mx.array) -> tuple[np.ndarray, np.ndarray]:
+945:def quantize_state_dict_int8(flat_state: dict[str, mx.array]) -> tuple[dict[str, object], dict[str, int]]:
+1005:            # Broadcast the saved row scale back across trailing dimensions.
+1136:    compiled_loss_and_grad,
+1144:        loss, grads = compiled_loss_and_grad(x, y)
+1688:    compiled_loss_and_grad = mx.compile(
+1744:        f"optimizer:muon+adam muon_matrix_params:{len(opt.matrix_keys)} control_params:{len(opt.control_keys)} "
+1763:        # to snapshot and restore model/optimizer state, which is expensive on unified-memory Macs.
+1771:                warmup_loss, grads = loss_and_grad_chunked(args, train_loader, compiled_loss_and_grad)
+1850:            loss, grads = loss_and_grad_chunked(args, train_loader, compiled_loss_and_grad)
+1882:    mx.savez(str(out_path), **flat_state)
+exec
+/bin/zsh -lc "sed -n '920,1220p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        return np.ascontiguousarray(_np_float32(arr))
+    if arr.dtype in {mx.float32, mx.bfloat16}:
+        passthrough_orig_dtypes[name] = str(arr.dtype).split(".")[-1]
+        return np.ascontiguousarray(np.array(arr.astype(mx.float16), dtype=INT8_KEEP_FLOAT_STORE_DTYPE, copy=False))
+    return np.ascontiguousarray(np.array(arr, copy=True))
+
+
+def quantize_float_array(arr: mx.array) -> tuple[np.ndarray, np.ndarray]:
+    f32 = _np_float32(arr)
+    if f32.ndim == 2:
+        # Matrices get one scale per row, which usually tracks output-channel
+        # ranges much better than a single tensor-wide scale.
+        clip_abs = np.quantile(np.abs(f32), INT8_CLIP_Q, axis=1) if f32.size else np.empty((f32.shape[0],), dtype=np.float32)
+        clipped = np.clip(f32, -clip_abs[:, None], clip_abs[:, None])
+        scale = np.maximum(clip_abs / 127.0, 1.0 / 127.0).astype(np.float32, copy=False)
+        q = np.clip(np.round(clipped / scale[:, None]), -127, 127).astype(np.int8, copy=False)
+        return np.ascontiguousarray(q), np.ascontiguousarray(scale.astype(INT8_PER_ROW_SCALE_DTYPE, copy=False))
+
+    # Vectors / scalars use a simpler per-tensor scale.
+    clip_abs = float(np.quantile(np.abs(f32).reshape(-1), INT8_CLIP_Q)) if f32.size else 0.0
+exec
+/bin/zsh -lc "sed -n '1720,1915p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        f"enable_output_token_features:{int(args.enable_output_token_features)} "
+        f"enable_logit_token_features:{int(args.enable_logit_token_features)} "
+        f"enable_context_token_logits:{int(args.enable_context_token_logits)}"
+    )
+    log(
+        f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+        f"microbatch_tokens:{args.microbatch_tokens} microbatch_batch_size:{args.microbatch_tokens // args.train_seq_len} "
+        f"val_batch_size:{args.val_batch_size} val_max_batches:{args.val_max_batches} "
+        f"diagnostic_max_batches:{args.diagnostic_max_batches} "
+        f"eval_prev_token_cache_size:{args.eval_prev_token_cache_size} "
+        f"eval_prev_token_cache_mix:{args.eval_prev_token_cache_mix:.3f} "
+        f"eval_prev_token_cache_min_count:{args.eval_prev_token_cache_min_count} "
+        f"eval_continuous_cache_size:{args.eval_continuous_cache_size} "
+        f"eval_continuous_cache_mix:{args.eval_continuous_cache_mix:.3f} "
+        f"eval_continuous_cache_temp:{args.eval_continuous_cache_temp:.2f} "
+        f"enable_prev_token_cache:{int(args.enable_prev_token_cache)} "
+        f"enable_continuous_cache:{int(args.enable_continuous_cache)} "
+        f"early_stop_step50_max_bpb:{args.early_stop_step50_max_bpb:.4f} "
+        f"early_stop_step100_max_bpb:{args.early_stop_step100_max_bpb:.4f} "
+        f"early_stop_step150_max_bpb:{args.early_stop_step150_max_bpb:.4f} "
+Plan update
+Local context points toward a compression-aware optimizer tweak. I’m checking quantization-focused prior art before editing so the change is distinct from the existing GLU and eval-cache work.
+  ✓ Inspect local prior-art notes, results, and target file to choose a bounded idea family
+  → Do a short targeted literature/prior-art search for the selected idea
+  • Implement one isolated change in train_gpt_mlx.py and sanity-check the diff
+🌐 Searching the web...
+🌐 Searched: stochastic weight averaging quantization robustness paper
+🌐 Searching the web...
+🌐 Searched: arxiv stochastic weight averaging improves quantization robustness
+🌐 Searching the web...
+🌐 Searched: Izmailov stochastic weight averaging arxiv
+exec
+/bin/zsh -lc "rg -n \"class GPT|def loss\\(|def token_nlls\\(|return x =|def clip_grad_tree|def main\\(\" train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+486:class GPT(nn.Module):
+725:    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+755:    def token_nlls(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+1587:def clip_grad_tree(grads_tree: dict, max_norm: float) -> dict:
+1603:def main() -> None:
+exec
+/bin/zsh -lc "sed -n '1560,1625p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+    hardest_rows.sort(key=lambda row: -float(row["avg_bpb"]))
+    diag = {
+        "diagnostic_batches": int(total_batches),
+        "diagnostic_tokens": int(losses.size),
+        "overall": {
+            "avg_loss": float(losses.mean(dtype=np.float64)),
+            "avg_bpb": float((losses.sum(dtype=np.float64) / math.log(2.0)) / max(byte_counts.sum(dtype=np.float64), 1e-9)),
+        },
+        "buckets": buckets,
+        "hardest_buckets": hardest_rows[:8],
+        "top_hard_tokens": summarize_top_tokens(sp, tgt_ids, losses, args.diagnostic_top_tokens),
+        "top_hard_examples": summarize_top_examples(
+            sp,
+            prev_ids,
+            tgt_ids,
+            losses,
+            byte_counts,
+            args.diagnostic_top_tokens,
+        ),
+    }
+exec
+/bin/zsh -lc 'git checkout -b autoresearch/mlx-20260326' in /Users/matthewzhao/workspace/parameter-golf exited 128 in 0ms:
+fatal: cannot lock ref 'refs/heads/autoresearch/mlx-20260326': unable to create directory for .git/refs/heads/autoresearch/mlx-20260326
+exec
+/bin/zsh -lc 'git branch --list && ls .git/refs/heads && file .git/refs/heads/autoresearch || true' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+* main
+main
+.git/refs/heads/autoresearch: cannot open `.git/refs/heads/autoresearch' (No such file or directory)
+Plan update
+I found the MLX path already has GLU support and no quantization-smoothing mechanism. I’m implementing a warmdown-only EMA/SWA path that swaps averaged weights into final serialization and int8 roundtrip eval.
+  ✓ Inspect local prior-art notes, results, and target file to choose a bounded idea family
+  ✓ Do a short targeted literature/prior-art search for the selected idea
+  → Implement one isolated change in train_gpt_mlx.py and sanity-check the diff
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -123,2 +123,4 @@
+     grad_clip_norm: float = float(os.environ.get("GRAD_CLIP_NORM", 0.0))
++    enable_swa: bool = bool(int(os.environ.get("ENABLE_SWA", "0")))
++    swa_decay: float = float(os.environ.get("SWA_DECAY", 0.999))
+ 
+@@ -1602,2 +1604,16 @@
+ 
++def swa_update(
++    ema_state: dict[str, mx.array] | None,
++    flat_params: dict[str, mx.array],
++    decay: float,
++) -> dict[str, mx.array]:
++    if ema_state is None:
++        return {k: v for k, v in flat_params.items()}
++    one_minus_decay = 1.0 - decay
++    return {
++        k: ema_state[k] * decay + v.astype(ema_state[k].dtype) * one_minus_decay
++        for k, v in flat_params.items()
++    }
++
++
+ def main() -> None:
+@@ -1747,3 +1763,4 @@
+         f"matrix_lr:{args.matrix_lr} scalar_lr:{args.scalar_lr} control_lr_scale:{args.control_lr_scale} "
+-        f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
++        f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps} "
++        f"enable_swa:{int(args.enable_swa)} swa_decay:{args.swa_decay:.6f}"
+     )
+@@ -1807,2 +1824,3 @@
+     stop_after_step: int | None = None
++    swa_state: dict[str, mx.array] | None = None
+     t0 = time.perf_counter()
+@@ -1859,2 +1877,5 @@
+         opt.step(model, grads, step=step, lr_mul=lr_mul)
++        if args.enable_swa and lr_mul < 1.0:
++            swa_state = swa_update(swa_state, dict(tree_flatten(model.parameters())), args.swa_decay)
++            mx.eval(swa_state)
+         mx.synchronize()
+@@ -1881,2 +1902,9 @@
+     flat_state = {k: v for k, v in tree_flatten(model.state)}
++    if swa_state is not None:
++        flat_state.update(swa_state)
++        model.update(tree_unflatten(list(swa_state.items())))
++        mx.eval(model.state)
++        log(f"swa_applied:1 swa_tensors:{len(swa_state)}")
++    else:
++        log("swa_applied:0 swa_tensors:0")
+     mx.savez(str(out_path), **flat_state)
+apply_patch(auto_approved=true) exited 0 in 95ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index c38928093e7dea3ae386674f17162939bfa7d0f6..06b38b1b550db97a3428518f81396b5dad23ddb5
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -121,6 +121,8 @@
+     muon_momentum_warmup_start: float = float(os.environ.get("MUON_MOMENTUM_WARMUP_START", 0.85))
+     muon_momentum_warmup_steps: int = int(os.environ.get("MUON_MOMENTUM_WARMUP_STEPS", 500))
+     grad_clip_norm: float = float(os.environ.get("GRAD_CLIP_NORM", 0.0))
++    enable_swa: bool = bool(int(os.environ.get("ENABLE_SWA", "0")))
++    swa_decay: float = float(os.environ.get("SWA_DECAY", 0.999))
+ 
+     out_dir: str = os.environ.get("OUT_DIR", "logs")
+ 
+@@ -1600,6 +1602,20 @@
+     return tree_unflatten([(k, g * scale) for k, g in flat.items()])
+ 
+ 
++def swa_update(
++    ema_state: dict[str, mx.array] | None,
++    flat_params: dict[str, mx.array],
++    decay: float,
++) -> dict[str, mx.array]:
++    if ema_state is None:
++        return {k: v for k, v in flat_params.items()}
++    one_minus_decay = 1.0 - decay
++    return {
++        k: ema_state[k] * decay + v.astype(ema_state[k].dtype) * one_minus_decay
++        for k, v in flat_params.items()
++    }
++
++
+ def main() -> None:
+     # ==============================================================================
+     # TOKENIZER + VALIDATION METRIC SETUP
+@@ -1745,7 +1761,8 @@
+         f"scalar_params:{len(opt.scalar_keys)} "
+         f"embed_lr:{args.tied_embed_lr} "
+         f"matrix_lr:{args.matrix_lr} scalar_lr:{args.scalar_lr} control_lr_scale:{args.control_lr_scale} "
+-        f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
++        f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps} "
++        f"enable_swa:{int(args.enable_swa)} swa_decay:{args.swa_decay:.6f}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+@@ -1805,6 +1822,7 @@
+     train_time_ms = 0.0
+     max_wallclock_ms = 1000.0 * args.max_wallclock_seconds if args.max_wallclock_seconds > 0 else None
+     stop_after_step: int | None = None
++    swa_state: dict[str, mx.array] | None = None
+     t0 = time.perf_counter()
+     step = 0
+     while True:
+@@ -1857,6 +1875,9 @@
+         grads = clip_grad_tree(grads, args.grad_clip_norm)
+         train_loss_value = float(train_loss.item())
+         opt.step(model, grads, step=step, lr_mul=lr_mul)
++        if args.enable_swa and lr_mul < 1.0:
++            swa_state = swa_update(swa_state, dict(tree_flatten(model.parameters())), args.swa_decay)
++            mx.eval(swa_state)
+         mx.synchronize()
+ 
+         step_ms = 1000.0 * (time.perf_counter() - step_t0)
+@@ -1879,6 +1900,13 @@
+     # model and running one final validation pass.
+     out_path = out_dir / f"{args.run_id}_mlx_model.npz"
+     flat_state = {k: v for k, v in tree_flatten(model.state)}
++    if swa_state is not None:
++        flat_state.update(swa_state)
++        model.update(tree_unflatten(list(swa_state.items())))
++        mx.eval(model.state)
++        log(f"swa_applied:1 swa_tensors:{len(swa_state)}")
++    else:
++        log("swa_applied:0 swa_tensors:0")
+     mx.savez(str(out_path), **flat_state)
+     log(f"saved_model:{out_path} bytes:{out_path.stat().st_size}")
+ 
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index c38928093e7dea3ae386674f17162939bfa7d0f6..06b38b1b550db97a3428518f81396b5dad23ddb5
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -121,6 +121,8 @@
+     muon_momentum_warmup_start: float = float(os.environ.get("MUON_MOMENTUM_WARMUP_START", 0.85))
+     muon_momentum_warmup_steps: int = int(os.environ.get("MUON_MOMENTUM_WARMUP_STEPS", 500))
+     grad_clip_norm: float = float(os.environ.get("GRAD_CLIP_NORM", 0.0))
++    enable_swa: bool = bool(int(os.environ.get("ENABLE_SWA", "0")))
++    swa_decay: float = float(os.environ.get("SWA_DECAY", 0.999))
+ 
+     out_dir: str = os.environ.get("OUT_DIR", "logs")
+ 
+@@ -1600,6 +1602,20 @@
+     return tree_unflatten([(k, g * scale) for k, g in flat.items()])
+ 
+ 
++def swa_update(
++    ema_state: dict[str, mx.array] | None,
++    flat_params: dict[str, mx.array],
++    decay: float,
++) -> dict[str, mx.array]:
++    if ema_state is None:
++        return {k: v for k, v in flat_params.items()}
++    one_minus_decay = 1.0 - decay
++    return {
++        k: ema_state[k] * decay + v.astype(ema_state[k].dtype) * one_minus_decay
++        for k, v in flat_params.items()
++    }
++
++
+ def main() -> None:
+     # ==============================================================================
+     # TOKENIZER + VALIDATION METRIC SETUP
+@@ -1745,7 +1761,8 @@
+         f"scalar_params:{len(opt.scalar_keys)} "
+         f"embed_lr:{args.tied_embed_lr} "
+         f"matrix_lr:{args.matrix_lr} scalar_lr:{args.scalar_lr} control_lr_scale:{args.control_lr_scale} "
+-        f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
++        f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps} "
++        f"enable_swa:{int(args.enable_swa)} swa_decay:{args.swa_decay:.6f}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+@@ -1805,6 +1822,7 @@
+     train_time_ms = 0.0
+     max_wallclock_ms = 1000.0 * args.max_wallclock_seconds if args.max_wallclock_seconds > 0 else None
+     stop_after_step: int | None = None
++    swa_state: dict[str, mx.array] | None = None
+     t0 = time.perf_counter()
+     step = 0
+     while True:
+@@ -1857,6 +1875,9 @@
+         grads = clip_grad_tree(grads, args.grad_clip_norm)
+         train_loss_value = float(train_loss.item())
+         opt.step(model, grads, step=step, lr_mul=lr_mul)
++        if args.enable_swa and lr_mul < 1.0:
++            swa_state = swa_update(swa_state, dict(tree_flatten(model.parameters())), args.swa_decay)
++            mx.eval(swa_state)
+         mx.synchronize()
+ 
+         step_ms = 1000.0 * (time.perf_counter() - step_t0)
+@@ -1879,6 +1900,13 @@
+     # model and running one final validation pass.
+     out_path = out_dir / f"{args.run_id}_mlx_model.npz"
+     flat_state = {k: v for k, v in tree_flatten(model.state)}
++    if swa_state is not None:
++        flat_state.update(swa_state)
++        model.update(tree_unflatten(list(swa_state.items())))
++        mx.eval(model.state)
++        log(f"swa_applied:1 swa_tensors:{len(swa_state)}")
++    else:
++        log("swa_applied:0 swa_tensors:0")
+     mx.savez(str(out_path), **flat_state)
+     log(f"saved_model:{out_path} bytes:{out_path.stat().st_size}")
+ 
+
+exec
+/bin/zsh -lc "git diff -- train_gpt_mlx.py | sed -n '1,220p'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..06b38b1 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -7,6 +7,7 @@ Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `t
+ from __future__ import annotations
+ 
+ import glob
++import heapq
+ import json
+ import math
+ import os
+@@ -52,6 +53,17 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    diagnostic_max_batches: int = int(os.environ.get("DIAGNOSTIC_MAX_BATCHES", 16))
++    diagnostic_top_tokens: int = int(os.environ.get("DIAGNOSTIC_TOP_TOKENS", 12))
++    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+exec
+/bin/zsh -lc 'python3 -m py_compile train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 14ms:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index c38928093e7dea3ae386674f17162939bfa7d0f6..06b38b1b550db97a3428518f81396b5dad23ddb5
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -121,6 +121,8 @@
+     muon_momentum_warmup_start: float = float(os.environ.get("MUON_MOMENTUM_WARMUP_START", 0.85))
+     muon_momentum_warmup_steps: int = int(os.environ.get("MUON_MOMENTUM_WARMUP_STEPS", 500))
+     grad_clip_norm: float = float(os.environ.get("GRAD_CLIP_NORM", 0.0))
++    enable_swa: bool = bool(int(os.environ.get("ENABLE_SWA", "0")))
++    swa_decay: float = float(os.environ.get("SWA_DECAY", 0.999))
+ 
+     out_dir: str = os.environ.get("OUT_DIR", "logs")
+ 
+@@ -1600,6 +1602,20 @@
+     return tree_unflatten([(k, g * scale) for k, g in flat.items()])
+ 
+ 
++def swa_update(
++    ema_state: dict[str, mx.array] | None,
++    flat_params: dict[str, mx.array],
++    decay: float,
++) -> dict[str, mx.array]:
++    if ema_state is None:
++        return {k: v for k, v in flat_params.items()}
++    one_minus_decay = 1.0 - decay
++    return {
++        k: ema_state[k] * decay + v.astype(ema_state[k].dtype) * one_minus_decay
++        for k, v in flat_params.items()
++    }
++
++
+ def main() -> None:
+     # ==============================================================================
+     # TOKENIZER + VALIDATION METRIC SETUP
+@@ -1745,7 +1761,8 @@
+         f"scalar_params:{len(opt.scalar_keys)} "
+         f"embed_lr:{args.tied_embed_lr} "
+         f"matrix_lr:{args.matrix_lr} scalar_lr:{args.scalar_lr} control_lr_scale:{args.control_lr_scale} "
+-        f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
++        f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps} "
++        f"enable_swa:{int(args.enable_swa)} swa_decay:{args.swa_decay:.6f}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+@@ -1805,6 +1822,7 @@
+     train_time_ms = 0.0
+     max_wallclock_ms = 1000.0 * args.max_wallclock_seconds if args.max_wallclock_seconds > 0 else None
+     stop_after_step: int | None = None
++    swa_state: dict[str, mx.array] | None = None
+     t0 = time.perf_counter()
+     step = 0
+     while True:
+@@ -1857,6 +1875,9 @@
+         grads = clip_grad_tree(grads, args.grad_clip_norm)
+         train_loss_value = float(train_loss.item())
+         opt.step(model, grads, step=step, lr_mul=lr_mul)
++        if args.enable_swa and lr_mul < 1.0:
++            swa_state = swa_update(swa_state, dict(tree_flatten(model.parameters())), args.swa_decay)
++            mx.eval(swa_state)
+         mx.synchronize()
+ 
+         step_ms = 1000.0 * (time.perf_counter() - step_t0)
+@@ -1879,6 +1900,13 @@
+     # model and running one final validation pass.
+     out_path = out_dir / f"{args.run_id}_mlx_model.npz"
+     flat_state = {k: v for k, v in tree_flatten(model.state)}
++    if swa_state is not None:
++        flat_state.update(swa_state)
++        model.update(tree_unflatten(list(swa_state.items())))
++        mx.eval(model.state)
++        log(f"swa_applied:1 swa_tensors:{len(swa_state)}")
++    else:
++        log("swa_applied:0 swa_tensors:0")
+     mx.savez(str(out_path), **flat_state)
+     log(f"saved_model:{out_path} bytes:{out_path.stat().st_size}")
+ 
+
+exec
+/bin/zsh -lc 'rg -n "ENABLE_SWA|SWA_DECAY|def swa_update|swa_applied|enable_swa|swa_decay|swa_state" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+124:    enable_swa: bool = bool(int(os.environ.get("ENABLE_SWA", "0")))
+125:    swa_decay: float = float(os.environ.get("SWA_DECAY", 0.999))
+1605:def swa_update(
+1765:        f"enable_swa:{int(args.enable_swa)} swa_decay:{args.swa_decay:.6f}"
+1825:    swa_state: dict[str, mx.array] | None = None
+1878:        if args.enable_swa and lr_mul < 1.0:
+1879:            swa_state = swa_update(swa_state, dict(tree_flatten(model.parameters())), args.swa_decay)
+1880:            mx.eval(swa_state)
+1903:    if swa_state is not None:
+1904:        flat_state.update(swa_state)
+1905:        model.update(tree_unflatten(list(swa_state.items())))
+1907:        log(f"swa_applied:1 swa_tensors:{len(swa_state)}")
+1909:        log("swa_applied:0 swa_tensors:0")
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index c38928093e7dea3ae386674f17162939bfa7d0f6..06b38b1b550db97a3428518f81396b5dad23ddb5
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -121,6 +121,8 @@
+     muon_momentum_warmup_start: float = float(os.environ.get("MUON_MOMENTUM_WARMUP_START", 0.85))
+     muon_momentum_warmup_steps: int = int(os.environ.get("MUON_MOMENTUM_WARMUP_STEPS", 500))
+     grad_clip_norm: float = float(os.environ.get("GRAD_CLIP_NORM", 0.0))
++    enable_swa: bool = bool(int(os.environ.get("ENABLE_SWA", "0")))
++    swa_decay: float = float(os.environ.get("SWA_DECAY", 0.999))
+ 
+     out_dir: str = os.environ.get("OUT_DIR", "logs")
+ 
+@@ -1600,6 +1602,20 @@
+     return tree_unflatten([(k, g * scale) for k, g in flat.items()])
+ 
+ 
++def swa_update(
++    ema_state: dict[str, mx.array] | None,
++    flat_params: dict[str, mx.array],
++    decay: float,
++) -> dict[str, mx.array]:
++    if ema_state is None:
++        return {k: v for k, v in flat_params.items()}
++    one_minus_decay = 1.0 - decay
++    return {
++        k: ema_state[k] * decay + v.astype(ema_state[k].dtype) * one_minus_decay
++        for k, v in flat_params.items()
++    }
++
++
+ def main() -> None:
+     # ==============================================================================
+     # TOKENIZER + VALIDATION METRIC SETUP
+@@ -1745,7 +1761,8 @@
+         f"scalar_params:{len(opt.scalar_keys)} "
+         f"embed_lr:{args.tied_embed_lr} "
+         f"matrix_lr:{args.matrix_lr} scalar_lr:{args.scalar_lr} control_lr_scale:{args.control_lr_scale} "
+-        f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
++        f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps} "
++        f"enable_swa:{int(args.enable_swa)} swa_decay:{args.swa_decay:.6f}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+@@ -1805,6 +1822,7 @@
+     train_time_ms = 0.0
+     max_wallclock_ms = 1000.0 * args.max_wallclock_seconds if args.max_wallclock_seconds > 0 else None
+     stop_after_step: int | None = None
++    swa_state: dict[str, mx.array] | None = None
+     t0 = time.perf_counter()
+     step = 0
+     while True:
+@@ -1857,6 +1875,9 @@
+         grads = clip_grad_tree(grads, args.grad_clip_norm)
+         train_loss_value = float(train_loss.item())
+         opt.step(model, grads, step=step, lr_mul=lr_mul)
++        if args.enable_swa and lr_mul < 1.0:
++            swa_state = swa_update(swa_state, dict(tree_flatten(model.parameters())), args.swa_decay)
++            mx.eval(swa_state)
+         mx.synchronize()
+ 
+         step_ms = 1000.0 * (time.perf_counter() - step_t0)
+@@ -1879,6 +1900,13 @@
+     # model and running one final validation pass.
+     out_path = out_dir / f"{args.run_id}_mlx_model.npz"
+     flat_state = {k: v for k, v in tree_flatten(model.state)}
++    if swa_state is not None:
++        flat_state.update(swa_state)
++        model.update(tree_unflatten(list(swa_state.items())))
++        mx.eval(model.state)
++        log(f"swa_applied:1 swa_tensors:{len(swa_state)}")
++    else:
++        log("swa_applied:0 swa_tensors:0")
+     mx.savez(str(out_path), **flat_state)
+     log(f"saved_model:{out_path} bytes:{out_path.stat().st_size}")
+ 
+
+exec
+/bin/zsh -lc "rg -n \"SWA|EMA|weight averaging|moving average\" records autoresearch -g 'README.md' -g '*.md'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+autoresearch/program_mlx.md:41:- stochastic weight averaging to smooth the final quantized model
+autoresearch/program_mlx.md:67:**Stochastic Weight Averaging (SWA) / EMA for quantization smoothing:**
+autoresearch/program_mlx.md:68:Maintain an exponential moving average of model weights during the warmdown phase. Use the averaged weights for the final int8 quantization step. This directly targets the ~0.04 bpb gap between pre-quantization (~1.78) and post-quantization (~1.82) scores. The SOTA stack already uses SWA to smooth quantized models. Implementation: accumulate `ema_weight = decay * ema_weight + (1 - decay) * weight` each step during warmdown, then swap in EMA weights before serialization. Gate with `ENABLE_SWA` and `SWA_DECAY` (default ~0.999).
+autoresearch/program_mlx.md:106:When choosing among ideas, prefer the cheapest change with credible upside first. A one-line RoPE base change or SWA toggle is often a better local bet than a large architectural rewrite.
+autoresearch/loop_logs/20260326T174835/iter_001/prompt.md:45:- stochastic weight averaging to smooth the final quantized model
+autoresearch/loop_logs/20260326T174835/iter_001/prompt.md:71:**Stochastic Weight Averaging (SWA) / EMA for quantization smoothing:**
+autoresearch/loop_logs/20260326T174835/iter_001/prompt.md:72:Maintain an exponential moving average of model weights during the warmdown phase. Use the averaged weights for the final int8 quantization step. This directly targets the ~0.04 bpb gap between pre-quantization (~1.78) and post-quantization (~1.82) scores. The SOTA stack already uses SWA to smooth quantized models. Implementation: accumulate `ema_weight = decay * ema_weight + (1 - decay) * weight` each step during warmdown, then swap in EMA weights before serialization. Gate with `ENABLE_SWA` and `SWA_DECAY` (default ~0.999).
+autoresearch/loop_logs/20260326T174835/iter_001/prompt.md:110:When choosing among ideas, prefer the cheapest change with credible upside first. A one-line RoPE base change or SWA toggle is often a better local bet than a large architectural rewrite.
+autoresearch/loop_logs/20260323T120029/iter_001/prompt.md:45:- stochastic weight averaging to smooth the final quantized model
+autoresearch/loop_logs/20260326T174835/iter_002/prompt.md:45:- stochastic weight averaging to smooth the final quantized model
+autoresearch/loop_logs/20260326T174835/iter_002/prompt.md:71:**Stochastic Weight Averaging (SWA) / EMA for quantization smoothing:**
+autoresearch/loop_logs/20260326T174835/iter_002/prompt.md:72:Maintain an exponential moving average of model weights during the warmdown phase. Use the averaged weights for the final int8 quantization step. This directly targets the ~0.04 bpb gap between pre-quantization (~1.78) and post-quantization (~1.82) scores. The SOTA stack already uses SWA to smooth quantized models. Implementation: accumulate `ema_weight = decay * ema_weight + (1 - decay) * weight` each step during warmdown, then swap in EMA weights before serialization. Gate with `ENABLE_SWA` and `SWA_DECAY` (default ~0.999).
+autoresearch/loop_logs/20260326T174835/iter_002/prompt.md:110:When choosing among ideas, prefer the cheapest change with credible upside first. A one-line RoPE base change or SWA toggle is often a better local bet than a large architectural rewrite.
+autoresearch/loop_logs/20260324T152923/iter_001/prompt.md:45:- stochastic weight averaging to smooth the final quantized model
+autoresearch/loop_logs/20260323T120029/iter_003/prompt.md:45:- stochastic weight averaging to smooth the final quantized model
+autoresearch/loop_logs/20260322T212801/iter_001/prompt.md:45:- stochastic weight averaging to smooth the final quantized model
+autoresearch/loop_logs/20260324T152923/iter_002/prompt.md:45:- stochastic weight averaging to smooth the final quantized model
+autoresearch/loop_logs/20260323T001758/iter_001/prompt.md:45:- stochastic weight averaging to smooth the final quantized model
+autoresearch/loop_logs/20260325T234108/iter_007/prompt.md:45:- stochastic weight averaging to smooth the final quantized model
+autoresearch/loop_logs/20260325T145131/iter_002/prompt.md:45:- stochastic weight averaging to smooth the final quantized model
+exec
+/bin/zsh -lc 'git status --short train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+ M train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index c38928093e7dea3ae386674f17162939bfa7d0f6..06b38b1b550db97a3428518f81396b5dad23ddb5
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -121,6 +121,8 @@
+     muon_momentum_warmup_start: float = float(os.environ.get("MUON_MOMENTUM_WARMUP_START", 0.85))
+     muon_momentum_warmup_steps: int = int(os.environ.get("MUON_MOMENTUM_WARMUP_STEPS", 500))
+     grad_clip_norm: float = float(os.environ.get("GRAD_CLIP_NORM", 0.0))
++    enable_swa: bool = bool(int(os.environ.get("ENABLE_SWA", "0")))
++    swa_decay: float = float(os.environ.get("SWA_DECAY", 0.999))
+ 
+     out_dir: str = os.environ.get("OUT_DIR", "logs")
+ 
+@@ -1600,6 +1602,20 @@
+     return tree_unflatten([(k, g * scale) for k, g in flat.items()])
+ 
+ 
++def swa_update(
++    ema_state: dict[str, mx.array] | None,
++    flat_params: dict[str, mx.array],
++    decay: float,
++) -> dict[str, mx.array]:
++    if ema_state is None:
++        return {k: v for k, v in flat_params.items()}
++    one_minus_decay = 1.0 - decay
++    return {
++        k: ema_state[k] * decay + v.astype(ema_state[k].dtype) * one_minus_decay
++        for k, v in flat_params.items()
++    }
++
++
+ def main() -> None:
+     # ==============================================================================
+     # TOKENIZER + VALIDATION METRIC SETUP
+@@ -1745,7 +1761,8 @@
+         f"scalar_params:{len(opt.scalar_keys)} "
+         f"embed_lr:{args.tied_embed_lr} "
+         f"matrix_lr:{args.matrix_lr} scalar_lr:{args.scalar_lr} control_lr_scale:{args.control_lr_scale} "
+-        f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
++        f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps} "
++        f"enable_swa:{int(args.enable_swa)} swa_decay:{args.swa_decay:.6f}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+@@ -1805,6 +1822,7 @@
+     train_time_ms = 0.0
+     max_wallclock_ms = 1000.0 * args.max_wallclock_seconds if args.max_wallclock_seconds > 0 else None
+     stop_after_step: int | None = None
++    swa_state: dict[str, mx.array] | None = None
+     t0 = time.perf_counter()
+     step = 0
+     while True:
+@@ -1857,6 +1875,9 @@
+         grads = clip_grad_tree(grads, args.grad_clip_norm)
+         train_loss_value = float(train_loss.item())
+         opt.step(model, grads, step=step, lr_mul=lr_mul)
++        if args.enable_swa and lr_mul < 1.0:
++            swa_state = swa_update(swa_state, dict(tree_flatten(model.parameters())), args.swa_decay)
++            mx.eval(swa_state)
+         mx.synchronize()
+ 
+         step_ms = 1000.0 * (time.perf_counter() - step_t0)
+@@ -1879,6 +1900,13 @@
+     # model and running one final validation pass.
+     out_path = out_dir / f"{args.run_id}_mlx_model.npz"
+     flat_state = {k: v for k, v in tree_flatten(model.state)}
++    if swa_state is not None:
++        flat_state.update(swa_state)
++        model.update(tree_unflatten(list(swa_state.items())))
++        mx.eval(model.state)
++        log(f"swa_applied:1 swa_tensors:{len(swa_state)}")
++    else:
++        log("swa_applied:0 swa_tensors:0")
+     mx.savez(str(out_path), **flat_state)
+     log(f"saved_model:{out_path} bytes:{out_path.stat().st_size}")
+ 
+
+🌐 Searching the web...
+🌐 Searched: "Averaging Weights Leads to Wider Optima and Better Generalization" arxiv
+codex
+{"idea_family":"optimizer_schedule","research_summary":"Checked local loop history in autoresearch/results.tsv, the MLX prompt guidance, and record READMEs for 2026-03-19 WarmdownQuantization and SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit. Those notes both point at post-quantization degradation as a major bottleneck and at flatter late-training solutions helping int8 export. I also did a short targeted literature pass on SWA/EMA: Izmailov et al. (2018) on SWA and Morales-Brotons et al. (2024) on EMA both support late weight averaging as a cheap way to land in wider minima. Direct search results tying EMA specifically to post-training quantization were noisy, so the quantization benefit here is partly an inference from flat-minima behavior plus the controller's prior-art note that the current SOTA stack uses SWA for quantized models. Based on that, I implemented a bounded warmdown-only EMA path for final serialization and int8 roundtrip eval, behind new env toggles, without touching protected diagnostics/eval infrastructure.","research_queries":["local: autoresearch/results.tsv recent MLX attempts and current best diagnostics","local: records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","local: train_gpt_mlx.py existing optimizer/serialization path and MLP_ACT support","web: \"Averaging Weights Leads to Wider Optima and Better Generalization\" arxiv","web: \"Exponential Moving Average of Weights in Deep Learning: Dynamics and Benefits\" arxiv","web: stochastic weight averaging quantization robustness paper"],"description":"loop:warmdown_swa_export","hypothesis":"The current MLX stack likely loses measurable quality during final per-row int8 export, and the failure buckets are exactly the kind of brittle low-entropy decisions that can worsen under quantization noise. Maintaining an EMA only once warmdown begins should smooth late-step weight jitter, move the model toward a flatter endpoint, and reduce post-quantization damage with almost no train-time or artifact-size cost.","novelty_vs_prior_art":"This is not another architecture tweak or full-run averaging scheme: it adds an ablation-friendly warmdown-only EMA that affects only the final exported/evaluated weights. Relative to the existing MLX script, it introduces quantization-aware smoothing without changing the forward path, optimizer split, or protected evaluation helpers.","files_touched":["train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index c38928093e7dea3ae386674f17162939bfa7d0f6..06b38b1b550db97a3428518f81396b5dad23ddb5
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -121,6 +121,8 @@
+     muon_momentum_warmup_start: float = float(os.environ.get("MUON_MOMENTUM_WARMUP_START", 0.85))
+     muon_momentum_warmup_steps: int = int(os.environ.get("MUON_MOMENTUM_WARMUP_STEPS", 500))
+     grad_clip_norm: float = float(os.environ.get("GRAD_CLIP_NORM", 0.0))
++    enable_swa: bool = bool(int(os.environ.get("ENABLE_SWA", "0")))
++    swa_decay: float = float(os.environ.get("SWA_DECAY", 0.999))
+ 
+     out_dir: str = os.environ.get("OUT_DIR", "logs")
+ 
+@@ -1600,6 +1602,20 @@
+     return tree_unflatten([(k, g * scale) for k, g in flat.items()])
+ 
+ 
++def swa_update(
++    ema_state: dict[str, mx.array] | None,
++    flat_params: dict[str, mx.array],
++    decay: float,
++) -> dict[str, mx.array]:
++    if ema_state is None:
++        return {k: v for k, v in flat_params.items()}
++    one_minus_decay = 1.0 - decay
++    return {
++        k: ema_state[k] * decay + v.astype(ema_state[k].dtype) * one_minus_decay
++        for k, v in flat_params.items()
++    }
++
++
+ def main() -> None:
+     # ==============================================================================
+     # TOKENIZER + VALIDATION METRIC SETUP
+@@ -1745,7 +1761,8 @@
+         f"scalar_params:{len(opt.scalar_keys)} "
+         f"embed_lr:{args.tied_embed_lr} "
+         f"matrix_lr:{args.matrix_lr} scalar_lr:{args.scalar_lr} control_lr_scale:{args.control_lr_scale} "
+-        f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
++        f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps} "
++        f"enable_swa:{int(args.enable_swa)} swa_decay:{args.swa_decay:.6f}"
+     )
+     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
+     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
+@@ -1805,6 +1822,7 @@
+     train_time_ms = 0.0
+     max_wallclock_ms = 1000.0 * args.max_wallclock_seconds if args.max_wallclock_seconds > 0 else None
+     stop_after_step: int | None = None
++    swa_state: dict[str, mx.array] | None = None
+     t0 = time.perf_counter()
+     step = 0
+     while True:
+@@ -1857,6 +1875,9 @@
+         grads = clip_grad_tree(grads, args.grad_clip_norm)
+         train_loss_value = float(train_loss.item())
+         opt.step(model, grads, step=step, lr_mul=lr_mul)
++        if args.enable_swa and lr_mul < 1.0:
++            swa_state = swa_update(swa_state, dict(tree_flatten(model.parameters())), args.swa_decay)
++            mx.eval(swa_state)
+         mx.synchronize()
+ 
+         step_ms = 1000.0 * (time.perf_counter() - step_t0)
+@@ -1879,6 +1900,13 @@
+     # model and running one final validation pass.
+     out_path = out_dir / f"{args.run_id}_mlx_model.npz"
+     flat_state = {k: v for k, v in tree_flatten(model.state)}
++    if swa_state is not None:
++        flat_state.update(swa_state)
++        model.update(tree_unflatten(list(swa_state.items())))
++        mx.eval(model.state)
++        log(f"swa_applied:1 swa_tensors:{len(swa_state)}")
++    else:
++        log("swa_applied:0 swa_tensors:0")
+     mx.savez(str(out_path), **flat_state)
+     log(f"saved_model:{out_path} bytes:{out_path.stat().st_size}")
+ 
+
+tokens used
+215,999
+{"idea_family":"optimizer_schedule","research_summary":"Checked local loop history in autoresearch/results.tsv, the MLX prompt guidance, and record READMEs for 2026-03-19 WarmdownQuantization and SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit. Those notes both point at post-quantization degradation as a major bottleneck and at flatter late-training solutions helping int8 export. I also did a short targeted literature pass on SWA/EMA: Izmailov et al. (2018) on SWA and Morales-Brotons et al. (2024) on EMA both support late weight averaging as a cheap way to land in wider minima. Direct search results tying EMA specifically to post-training quantization were noisy, so the quantization benefit here is partly an inference from flat-minima behavior plus the controller's prior-art note that the current SOTA stack uses SWA for quantized models. Based on that, I implemented a bounded warmdown-only EMA path for final serialization and int8 roundtrip eval, behind new env toggles, without touching protected diagnostics/eval infrastructure.","research_queries":["local: autoresearch/results.tsv recent MLX attempts and current best diagnostics","local: records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","local: train_gpt_mlx.py existing optimizer/serialization path and MLP_ACT support","web: \"Averaging Weights Leads to Wider Optima and Better Generalization\" arxiv","web: \"Exponential Moving Average of Weights in Deep Learning: Dynamics and Benefits\" arxiv","web: stochastic weight averaging quantization robustness paper"],"description":"loop:warmdown_swa_export","hypothesis":"The current MLX stack likely loses measurable quality during final per-row int8 export, and the failure buckets are exactly the kind of brittle low-entropy decisions that can worsen under quantization noise. Maintaining an EMA only once warmdown begins should smooth late-step weight jitter, move the model toward a flatter endpoint, and reduce post-quantization damage with almost no train-time or artifact-size cost.","novelty_vs_prior_art":"This is not another architecture tweak or full-run averaging scheme: it adds an ablation-friendly warmdown-only EMA that affects only the final exported/evaluated weights. Relative to the existing MLX script, it introduces quantization-aware smoothing without changing the forward path, optimizer split, or protected evaluation helpers.","files_touched":["train_gpt_mlx.py"]}

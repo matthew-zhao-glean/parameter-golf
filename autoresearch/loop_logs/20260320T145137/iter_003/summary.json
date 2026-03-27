@@ -1,0 +1,16 @@
+{
+  "iteration": 3,
+  "description": "loop:loop:delta_recur_gate",
+  "hypothesis": "The current token-conditioned recurrence gate only looks at the pre-update hidden state, so it may spend extra depth on tokens that are salient but not actually in need of refinement. Adding a second zero-init control vector that gates on the normalized recurrent delta should focus the final shared block on tokens where the proposed update is large and coherent, improving quality per parameter with only one extra dim-sized tensor.",
+  "novelty_vs_prior_art": "This is not the existing LoRA test-time training, longer-context eval, or shared-depth tying work. It also differs from the prior `token_recur_gate` attempt by routing recurrence on the block's proposed update (`refined - x`) rather than only on the current token state, which is a new delta-aware recurrence controller.",
+  "files_touched": [
+    "/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"
+  ],
+  "result": {
+    "status": "keep",
+    "val_bpb": 2.16719703,
+    "artifact_bytes": 7092596,
+    "log_path": "autoresearch/logs/mlx_20260320t222334z.log"
+  },
+  "decision": "keep"
+}

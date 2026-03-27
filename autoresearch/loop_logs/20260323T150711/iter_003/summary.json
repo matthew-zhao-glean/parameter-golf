@@ -1,0 +1,60 @@
+{
+  "iteration": 3,
+  "idea_family": "test_time_compute",
+  "research_summary": "Checked local prior art first: `autoresearch/results.tsv` to avoid repeating failed cache variants, `records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md` for eval-time adaptation precedent, and `records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md` for frontier eval-side wins. Inspected the current MLX eval paths and diagnostics in `train_gpt_mlx.py`; the strongest remaining weakness is boundary-sensitive hard tokens (`..`, `\u201d`, `\u2581\u201c`, `ov`), while the current best already benefits from short-range caches. I also ran a short targeted web search for selective/neural cache interpolation and surprisal-based cache ideas on arXiv/ACL, but the search did not surface a directly implementable paper-specific recipe, so I chose a bounded adjacent variant: keep the continuous cache's exact recent tail, and allocate the rest of the cache budget to earlier high-surprisal states.",
+  "research_queries": [
+    "local: autoresearch/results.tsv recent MLX attempts and best row",
+    "local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md",
+    "local: inspect apply_continuous_cache_nlls and eval diagnostics in train_gpt_mlx.py",
+    "web: neural cache language model adaptive interpolation entropy paper",
+    "web: neural cache language models selective cache high surprisal paper",
+    "web: transformer cache selection surprisal language model paper"
+  ],
+  "description": "loop:loop:surprisal_cache_selective",
+  "hypothesis": "The current continuous cache spends equal budget on many easy recent states, which likely pushes out the rarer punctuation/fragment contexts highlighted by diagnostics. Preserving a small exact recency tail while reusing the remaining cache slots for earlier high-surprisal states should improve retrieval of hard boundary tokens without fully giving up the short-range reuse that already works.",
+  "novelty_vs_prior_art": "This is not the existing LoRA TTT path, not sliding-window eval, and not the prior symbolic backoff/cache-feature experiments. It changes the continuous hidden-state cache from a uniform recent window into a hybrid recent-plus-salient retrieval policy driven by observed surprisal, which is a more principled memory-allocation change than the earlier class/backoff heuristics.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "MUON_MOMENTUM_WARMUP_STEPS": "781",
+    "SCALAR_LR": "0.052432",
+    "TRAIN_FILES": "/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000008.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000009.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000000.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000001.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000002.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000003.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin"
+  },
+  "train_subset": {
+    "start_index": 8,
+    "count": 8,
+    "total_available": 10,
+    "selected": [
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000008.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000009.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000000.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000001.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000002.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000003.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin"
+    ]
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.84451866,
+    "artifact_bytes": 7289052,
+    "log_path": "autoresearch/logs/mlx_20260323t225401z.log"
+  },
+  "diagnostics_headline": "boundary_context:boundary_context avg_bpb=66618148.575; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., \u201d, \u2581\u201c, ov; avg_entropy=0.000",
+  "score": {
+    "composite": 1.8535186600000002,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.01,
+    "family_bonus": 0.001
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 12000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}

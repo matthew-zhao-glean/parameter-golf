@@ -1,0 +1,12 @@
+backend: mlx
+script: train_gpt_mlx.py
+run_id: mlx_20260326t002527z
+commit: 45bbccf
+profile: local-mlx
+log: /Users/matthewzhao/workspace/parameter-golf/autoresearch/logs/mlx_20260326t002527z.log
+command: /Users/matthewzhao/workspace/parameter-golf/.venv/bin/python3 /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+status: keep
+metric_name: final_int8_zlib_roundtrip_exact
+val_bpb: 1.83842172
+artifact_bytes: 7248034
+diagnostics_path: logs/mlx_20260326t002527z_diagnostics.json

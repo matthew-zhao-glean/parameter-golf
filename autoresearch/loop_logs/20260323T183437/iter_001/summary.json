@@ -1,0 +1,61 @@
+{
+  "iteration": 1,
+  "idea_family": "architecture_non_recurrent",
+  "research_summary": "Checked local prior art first: `autoresearch/results.tsv`, the recent loop summaries, and the record READMEs for LoRA TTT, sliding-window eval, and the strong Muon+compression stack. That review showed boundary-sensitive tokens still dominate errors (`..`, `\u201d`, `\u2581\u201c`, `ov`), while recent local wins from tokenizer-aware changes came more from byte-edge structure than from manual quote/punctuation buckets or larger bigram adapters. I then did a short targeted literature pass on character-aware and subword-aware language modeling; the useful takeaway was that surface-form cues help most when they can influence the output distribution directly, not only the hidden state. That pushed this iteration toward a small zero-init edge-conditioned logit adapter rather than another eval cache tweak or another coarse tokenizer metadata bucket.",
+  "research_queries": [
+    "local: autoresearch/results.tsv recent MLX rows and prior loop attempts",
+    "local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md",
+    "local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md",
+    "local: inspect token_feature_logit_bilinear and token_edge adapters in train_gpt_mlx.py",
+    "web: site:aclanthology.org character aware neural language model subword output",
+    "web: site:arxiv.org language model output layer character-aware subword features",
+    "web: site:aclanthology.org subword language model morphology output embeddings"
+  ],
+  "description": "loop:loop:edge_logit_bilinear",
+  "hypothesis": "The current byte-edge path only nudges hidden states, so hard boundary fragments may lose that signal by the tied output projection. A tiny zero-init bilinear that maps current+previous edge features directly into edge-aware logit bias should target punctuation and continuation fragments more precisely, improving the boundary-context bucket with minimal parameter and compression cost.",
+  "novelty_vs_prior_art": "This is not the prior manual quote-fragment metadata, not the failed trainable bigram gate, and not the existing hidden-state edge adapter alone. It adds a direct LM-head edge-feature interaction, so tokenizer edge bytes can steer the output distribution explicitly while reusing the same tiny shared byte embeddings.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "MUON_MOMENTUM_WARMUP_STEPS": "781",
+    "SCALAR_LR": "0.052432",
+    "TRAIN_FILES": "/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000000.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000001.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000002.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000003.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000006.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000007.bin"
+  },
+  "train_subset": {
+    "start_index": 0,
+    "count": 8,
+    "total_available": 10,
+    "selected": [
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000000.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000001.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000002.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000003.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000006.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000007.bin"
+    ]
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.84480883,
+    "artifact_bytes": 7298532,
+    "log_path": "autoresearch/logs/mlx_20260324t013643z.log"
+  },
+  "diagnostics_headline": "boundary_context:boundary_context avg_bpb=66613514.407; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., \u201d, \u2581\u201c, .\u201d; avg_entropy=0.000",
+  "score": {
+    "composite": 1.84480883,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.0,
+    "family_bonus": 0.0
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 12000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}

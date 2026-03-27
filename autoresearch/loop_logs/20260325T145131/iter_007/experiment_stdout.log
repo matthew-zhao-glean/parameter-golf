@@ -1,0 +1,33 @@
+backend: mlx
+script: train_gpt_mlx.py
+run_id: mlx_20260326t000247z
+commit: 45bbccf
+profile: local-mlx
+log: /Users/matthewzhao/workspace/parameter-golf/autoresearch/logs/mlx_20260326t000247z.log
+command: /Users/matthewzhao/workspace/parameter-golf/.venv/bin/python3 /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+status: pruned
+metric_name: final_int8_zlib_roundtrip_exact
+val_bpb: 2.39242135
+artifact_bytes: 6391948
+diagnostics_path: logs/mlx_20260326t000247z_diagnostics.json
+log tail:
+val_progress:1/16
+val_progress:16/16
+step:50/200 val_loss:4.0345 val_bpb:2.3891 train_time:227335ms step_avg:4546.70ms
+stopping_early: prune val_bpb:2.3891 threshold:2.3000 step:50/200
+step:51/200 train_loss:4.4192 train_time:232272ms step_avg:4554.35ms tok_s:13275
+val_progress:1/16
+val_progress:16/16
+step:51/200 val_loss:4.0233 val_bpb:2.3825 train_time:232272ms step_avg:4554.36ms
+stopping_early: wallclock_cap train_time:232272ms step:51/200
+saved_model:logs/mlx_20260326t000247z_mlx_model.npz bytes:67523526
+serialized_model_int8_zlib:6297036 bytes (payload:17477048 raw_pickle:17489819 payload_ratio:3.86x)
+val_progress:1/16
+val_progress:16/16
+final_int8_zlib_roundtrip val_loss:4.0401 val_bpb:2.3924 eval_time:11460ms
+final_int8_zlib_roundtrip_exact val_loss:4.04005693 val_bpb:2.39242135
+diag_progress:1/16
+diag_progress:8/16
+diag_progress:16/16
+diagnostics_json:logs/mlx_20260326t000247z_diagnostics.json
+diagnostics_headline:byte_token:byte_token avg_bpb=23.401; alpha_feature:no_alpha avg_bpb=5.439; punct_feature:has_punct avg_bpb=4.515; digit_feature:has_digit avg_bpb=4.180; token_byte_length:0 avg_bpb=3.837; hard_tokens=<s>, <0xC3>, <0xC2>, <0xE2>

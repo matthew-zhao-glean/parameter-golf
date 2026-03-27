@@ -1,0 +1,770 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d1701-e41e-7470-9167-7882586b9ade
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+One especially important current SOTA stack combines:
+
+- per-row int6 quantization with strong compression
+- larger MLP expansion enabled by compression savings
+- lightweight lexical/bigram features near the embedding layer
+- orthogonal initialization and scaled output projections
+- Muon plus weight decay chosen partly to improve quantization behavior
+- stochastic weight averaging to smooth the final quantized model
+
+Treat this as high-value inspiration, especially for compression-aware training and cheap lexical features, but do not merely clone it. Favor adjacent or more principled variants over direct imitation.
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Exploration Rule
+
+Do not get trapped in a local minimum around one idea family.
+
+- If the last two attempts were recurrence-focused, the next attempt must come from a different family.
+- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+- Incremental tweaks to an already-winning mechanism are lower priority than exploring a new mechanism with comparable upside.
+- Recurrence refinements are allowed only when fixing a concrete bug or when the controller explicitly permits that family.
+
+## Research Step
+
+Before proposing an edit, do a brief literature and prior-art pass.
+
+- Always inspect relevant local `records/` READMEs or current loop history first.
+- If web search is available, use it selectively for adjacent ideas, especially for `compression_tokenizer`, `test_time_compute`, and unusual architecture proposals.
+- Prefer a short targeted search over a broad unfocused survey.
+- In your final structured output, report what you checked and how it affected the proposed idea.
+
+## Diagnostics
+
+Use the controller-provided diagnostics summary from the current best run.
+
+- Treat the diagnostics as a failure profile, not just extra metadata.
+- Prefer ideas that target one or two concrete weak buckets rather than generic changes with no linkage to observed errors.
+- Examples of useful targets include long-context position buckets, token-class weaknesses, high-entropy tokens, repeat/copy behavior, or byte-length/tokenizer fragmentation effects.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 1/6
+- Current best local result: val_bpb=1.92567168 description=loop:loop:doc_causal_eval artifact_bytes=7273192.
+
+Recent local results:
+- 2026-03-22T09:12:43+00:00 desc=loop:tune_warmdown_iters_1500 val_bpb=1.993568 status=keep artifact=6976207
+- 2026-03-22T11:51:10+00:00 desc=loop:loop:meta_logit_bilinear val_bpb=1.927981 status=keep artifact=7272384
+- 2026-03-22T13:32:19+00:00 desc=loop:tune_scalar_lr_0p049002 val_bpb=1.928743 status=keep artifact=7270455
+- 2026-03-22T15:15:57+00:00 desc=loop:loop:doc_causal_eval val_bpb=1.925672 status=keep artifact=7273192
+- 2026-03-22T17:17:55+00:00 desc=loop:tune_muon_momentum_warmup_steps_625 val_bpb=1.931624 status=keep artifact=7258048
+
+Prior loop attempts:
+- family=evaluation desc=loop:loop:eval_prefix_rescore256 decision=revert status=keep val_bpb=1.972185 hypothesis=The current MLX validation path under-scores quality by evaluating each 1024-token block independently, where the first tokens in every block see very little left context. Re-scoring only the first 256 targets of each block inside a shifted full-length window should recover much of sliding-window's context benefit at far lower eval cost, improving challenge-valid val_bpb without changing training or artifact bytes. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_warmdown_iters_1500 decision=revert status=keep val_bpb=1.996111 hypothesis=Mutate WARMDOWN_ITERS from 1200 to 1500 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+- family=compression_tokenizer desc=loop:loop:byte_meta_adapters decision=keep status=keep val_bpb=1.933945 hypothesis=The current model gets lexical identity from token embeddings, but it has no explicit view of how much byte mass or tokenizer-fragmentation structure each token represents. Adding zero-init adapters from fixed tokenizer metadata should help it allocate capacity toward the bits-per-byte objective, especially for fragmented subwords and boundary-sensitive tokens, without changing train cost much or perturbing the baseline at initialization. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_scalar_lr_0p049002 decision=revert status=keep val_bpb=1.934898 hypothesis=Mutate SCALAR_LR from 0.045796 to 0.049002 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+- family=architecture_non_recurrent desc=loop:loop:token_meta_block_gates decision=revert status=keep val_bpb=1.935514 hypothesis=The current byte/space/boundary metadata only perturbs the embedding stream once, so deeper blocks still spend identical per-token compute regardless of tokenizer fragmentation. Adding zero-init per-block metadata-conditioned gates on the attention and MLP residual branches should let the model allocate depth differently for byte-heavy, boundary, and continuation tokens while preserving the existing initialization and artifact budget. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_muon_momentum_warmup_steps_625 decision=revert status=keep val_bpb=1.936323 hypothesis=Mutate MUON_MOMENTUM_WARMUP_STEPS from 500 to 625 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+- family=compression_tokenizer desc=loop:loop:token_meta_outproj decision=keep status=keep val_bpb=1.928533 hypothesis=The current MLX model only injects tokenizer metadata near the embedding layer, so fragmentation cues can wash out before the tied LM head. Adding richer fixed tokenizer features and a zero-init output-side metadata projection should let the model calibrate logits directly for continuation and byte-fallback contexts, improving tokenizer-agnostic bits-per-byte with minimal artifact and train-cost impact. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_warmdown_iters_1500 decision=revert status=keep val_bpb=1.993568 hypothesis=Mutate WARMDOWN_ITERS from 1200 to 1500 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+- family=compression_tokenizer desc=loop:loop:meta_logit_bilinear decision=keep status=keep val_bpb=1.927981 hypothesis=The current model uses tokenizer metadata only to perturb hidden states, so fragmentation and boundary cues can still wash out before the tied head. Adding a zero-init factorized logit bias that combines current/previous-token metadata with fixed output-token metadata should directly calibrate continuation, boundary, and byte-token probabilities for the tokenizer-agnostic BPB objective at negligible artifact cost. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_scalar_lr_0p049002 decision=revert status=keep val_bpb=1.928743 hypothesis=Mutate SCALAR_LR from 0.045796 to 0.049002 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+- family=evaluation desc=loop:loop:doc_causal_eval decision=revert status=keep val_bpb=1.925672 hypothesis=The current MLX validator scores each non-overlapping 1024-token block as a flat stream, so tokens that appear after a BOS inside the block can still attend to irrelevant tokens from the previous document. Applying a BOS-aware document-causal mask during evaluation should recover some of the doc-isolated context gain seen in prior art, improving challenge-valid val_bpb without changing train cost or artifact bytes. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_muon_momentum_warmup_steps_625 decision=revert status=keep val_bpb=1.931624 hypothesis=Mutate MUON_MOMENTUM_WARMUP_STEPS from 500 to 625 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+
+Family constraint:
+No family is blocked this iteration, but prefer exploration over local hill-climbing.
+
+Current best diagnostics:
+No diagnostics available.
+
+Instructions for this iteration:
+1. Inspect the target file, current results, and local prior-art notes before deciding on a change.
+2. If search is available, do a short targeted literature search for the chosen idea family before editing.
+3. Make exactly one coherent improvement attempt in the target file.
+4. Do not run training yourself. The controller will run the experiment after you finish editing.
+5. Do not modify files outside the target file.
+6. Do not edit the autoresearch scripts or prompt files.
+7. Use the diagnostics to target a concrete weakness when possible instead of only optimizing the aggregate score.
+8. Keep the change bounded and explain why it is novel relative to existing prior art.
+9. Avoid repeating prior failed ideas unless you are explicitly fixing the failure mode and can state how.
+10. Your chosen `idea_family` must respect the family constraint.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment and fill in `research_summary` plus `research_queries`.
+
+mcp: glean_default starting
+2026-03-22T19:24:53.562997Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer resource_metadata=\"https://scio-prod-be.glean.com/.well-known/oauth-protected-resource/mcp/default\", error=\"invalid_token\", error_description=\"Authentication required\"" })
+mcp: glean_default failed: The glean_default MCP server is not logged in. Run `codex mcp login glean_default`.
+mcp startup: failed: glean_default
+exec
+/bin/zsh -lc 'git status --short' in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc 'rg -n "README|diagnostic|doc_causal_eval|meta_logit_bilinear|byte_meta|token_meta|LoRA|TTT|recurrent|recurrence|sliding window" records autoresearch train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "pwd && rg --files records autoresearch | sed 's#"'^#./#'"' | head -n 200" in /Users/matthewzhao/workspace/parameter-golf succeeded in 2ms:
+ M train_gpt_mlx.py
+?? autoresearch/
+ succeeded in 2ms:
+/Users/matthewzhao/workspace/parameter-golf
+./autoresearch/best_env_mlx_local-mlx.json
+./autoresearch/run_experiment.py
+./autoresearch/README.md
+./records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train.log
+./records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/submission.json
+./records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md
+./records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train_gpt.py
+./autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log
+./autoresearch/loop_logs/20260321T120557/iter_001/agent_last_message.json
+./autoresearch/loop_logs/20260321T120557/iter_001/experiment_stdout.log
+./autoresearch/loop_logs/20260321T120557/iter_001/prompt.md
+./autoresearch/loop_logs/20260321T120557/iter_001/summary.json
+./records/track_10min_16mb/2026-03-17_NaiveBaseline/train.log
+./records/track_10min_16mb/2026-03-17_NaiveBaseline/submission.json
+./records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md
+./records/track_10min_16mb/2026-03-17_NaiveBaseline/train_gpt.py
+./autoresearch/loop_logs/20260321T120557/iter_006/experiment_stdout.log
+./autoresearch/loop_logs/20260321T120557/iter_006/summary.json
+./records/track_10min_16mb/2026-03-17_LoRA_TTT/submission.json
+ succeeded in 2ms:
+train_gpt_mlx.py:84:    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+train_gpt_mlx.py:85:    decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
+train_gpt_mlx.py:400:    # - optional learned token-conditioned recurrence on a short shared decoder tail for extra depth per parameter
+train_gpt_mlx.py:405:                 qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+train_gpt_mlx.py:410:        if decoder_recurrence_steps < 0:
+train_gpt_mlx.py:411:            raise ValueError(f"decoder_recurrence_steps must be non-negative, got {decoder_recurrence_steps}")
+train_gpt_mlx.py:412:        if decoder_recurrence_tail_blocks <= 0:
+train_gpt_mlx.py:414:                f"decoder_recurrence_tail_blocks must be positive, got {decoder_recurrence_tail_blocks}"
+train_gpt_mlx.py:418:        self.decoder_recurrence_steps = decoder_recurrence_steps
+train_gpt_mlx.py:425:        if decoder_recurrence_tail_blocks > self.num_decoder_layers:
+train_gpt_mlx.py:427:                "decoder_recurrence_tail_blocks cannot exceed the number of decoder layers: "
+train_gpt_mlx.py:428:                f"got {decoder_recurrence_tail_blocks} for {self.num_decoder_layers} decoder layers"
+train_gpt_mlx.py:430:        self.decoder_recurrence_tail_blocks = decoder_recurrence_tail_blocks
+train_gpt_mlx.py:431:        self.decoder_recurrence_start = num_layers - decoder_recurrence_tail_blocks
+train_gpt_mlx.py:524:        if self.decoder_recurrence_steps:
+train_gpt_mlx.py:526:            # The delta term biases recurrence toward tokens whose shared decoder tail wants to make
+train_gpt_mlx.py:530:            for _ in range(self.decoder_recurrence_steps):
+train_gpt_mlx.py:532:                for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
+train_gpt_mlx.py:1062:        decoder_recurrence_steps=args.decoder_recurrence_steps,
+train_gpt_mlx.py:1063:        decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
+exec
+/bin/zsh -lc "sed -n '1,220p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+
+exec
+/bin/zsh -lc "sed -n '220,620p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+    def __init__(
+        self,
+        pattern: str,
+        log_fn: Callable[[str], None] | None = None,
+        dataset_name: str = "",
+    ):
+        self.files = [Path(p) for p in sorted(glob.glob(pattern))]
+        if not self.files:
+            raise FileNotFoundError(f"No files found for pattern: {pattern}")
+        self.epoch = 1
+        self.file_idx = 0
+        self.log_fn = log_fn
+        self.dataset_name = dataset_name
+        self.tokens = load_data_shard(self.files[0])
+        self.pos = 0
+
+    def next_file(self) -> None:
+        self.file_idx = (self.file_idx + 1) % len(self.files)
+        if self.file_idx == 0:
+            self.epoch += 1
+exec
+/bin/zsh -lc "sed -n '620,1180p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+            for k, p in params.items()
+            if (
+                p.ndim < 2
+                and any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)
+            )
+            or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)
+        ]
+        self.scalar_keys = [
+            k
+            for k, p in params.items()
+            if (
+                k.startswith("blocks.") and p.ndim < 2 and k not in self.control_keys
+            )
+        ]
+
+        self.muon = Muon(self.matrix_keys, params, args)
+        self.adam_embed = optim.Adam(
+            learning_rate=args.tied_embed_lr,
+            betas=[args.beta1, args.beta2],
+            eps=args.adam_eps,
+exec
+/bin/zsh -lc 'git diff -- train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..6ab9d3b 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -52,6 +52,7 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -80,6 +81,8 @@ class Hyperparameters:
+     logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
++    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
++    decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '1,220p' records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+# Sliding Window + FP16 Embed + 10L + Muon WD + Overtone Init
+
+**Mean val_bpb: 1.1748** (3 seeds, p<0.001)
+
+## Key Techniques
+
+1. **Sliding window evaluation** (stride=64, seq_len=1024): Every token scored with 960+ context instead of 0-1023 average. Compiled `forward_logits` method for efficient batch inference.
+
+2. **FP16 tied embedding export**: Keep `tok_emb.weight` in fp16 — int8 errors compound through both input and output paths.
+
+3. **10 transformer layers** (up from 9): Muon weight decay compresses enough to fit the extra layer.
+
+4. **Decoupled weight decay for Muon optimizer** (0.02): Improves generalization and quantization robustness.
+
+5. **Overtone spectral embedding init**: SVD power-law spectrum shaping (`S_k ~ k^{-0.5}`).
+
+6. **Phase-transition residual mixing**: Sigmoid-scheduled `resid_mix` initialization.
+
+## Results
+
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+This record captures an unlimited-compute non-record submission built from the current root `train_gpt.py`.
+
+This run is not intended to satisfy the 10-minute cutoff for the main leaderboard. It uses the same 9x512 SP-1024 tied-embedding baseline layout, but extends training to a 4-hour wallclock cap on `pgut3` while evaluating against the full 50k-document validation split every 20k steps.
+
+Configuration:
+- Track: `non-record`, unlimited compute, still under the `16,000,000` byte artifact cap
+- Layout: `VOCAB_SIZE=1024 NUM_LAYERS=9 MODEL_DIM=512 NUM_HEADS=8 NUM_KV_HEADS=4 MLP_MULT=2`
+- Tied output/input embeddings: `TIE_EMBEDDINGS=1`
+- Tied embedding LR: `TIED_EMBED_LR=0.05`
+- Batching: `TRAIN_BATCH_TOKENS=524288 TRAIN_SEQ_LEN=1024`
+- Validation cadence: `VAL_LOSS_EVERY=20000` on the full `fineweb_val_*` split
+
+Command (track-relevant params):
+```bash
+OMP_NUM_THREADS=1 \
+TORCH_NCCL_ASYNC_ERROR_HANDLING=1 \
+RUN_ID=train_gpt_pgut3_quasi10b_sp1024_4h_20260318_075102 \
+DATA_PATH=/tmp/fineweb_quasi10Bfrom50B_50keval_sp1024_v0/datasets/fineweb10B_sp1024 \
+TOKENIZER_PATH=/tmp/fineweb_quasi10Bfrom50B_50keval_sp1024_v0/tokenizers/fineweb_1024_bpe.model \
+VOCAB_SIZE=1024 \
+ succeeded in 0ms:
+This record captures `LoRA TTT`: the naive baseline model with document-aware LoRA test-time training at evaluation.
+
+## Method
+
+**Training** is identical to the naive baseline.
+
+**Evaluation** adds per-document LoRA test-time training (TTT). For each document in the validation set:
+1. Find document boundaries using BOS tokens
+2. Split the document into overlapping chunks (chunk_size=256 within eval_seq_len=1024 context windows)
+3. For each chunk, score it (accumulate loss/bytes for BPB), *then* train rank-8 LoRA adapters on that chunk's loss (so you only train on the context -- no leakage)
+4. Reset LoRA parameters between documents (no leakake across documents)
+
+Documents are batched (batch_size=64) and sorted by length for efficiency. The LoRA adapters target `lm_head`, `c_q`, and `c_v` projections in all transformer blocks. A single Adam optimizer with `lr=0.01, betas=(0.9, 0.95)` trains all LoRA parameters with one gradient step per chunk.
+
+## Notes
+
+This is very similar to [a record I submmited to the modded nano-gpt speedrun repo](https://samacquaviva.com/projects/nanogpt/).
+The major addition is to make the test-time training ~5x faster by using LoRAs: this let's you have per-sequence adaptation (no leaking between validation sequences) while still batching.
+
+This is not a heavily optimized run: I just wanted to plant the TTT seed.
+🌐 Searching the web...
+🌐 Searched: adaptive computation time transformer language model entropy-based extra depth paper
+🌐 Searching the web...
+🌐 Searched: site:openreview.net Universal Transformer adaptive computation time
+exec
+/bin/zsh -lc 'tail -n 120 train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+                f"got VAL_BATCH_SIZE={args.val_batch_size}, GRAD_ACCUM_STEPS={args.grad_accum_steps}, "
+                f"TRAIN_SEQ_LEN={args.train_seq_len}"
+            )
+        warm_val_seqs = min(val_batch_tokens // args.train_seq_len, (val_tokens.size - 1) // args.train_seq_len)
+        warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+        x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+        y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+        warm_val_loss = compiled_loss(x_val, y_val)
+        mx.eval(warm_val_loss)
+        mx.synchronize()
+
+        train_loader = TokenLoader(args.train_files, log_fn=log, dataset_name=dataset_name)
+
+    train_time_ms = 0.0
+    max_wallclock_ms = 1000.0 * args.max_wallclock_seconds if args.max_wallclock_seconds > 0 else None
+    stop_after_step: int | None = None
+    t0 = time.perf_counter()
+    step = 0
+    while True:
+        last_step = step == args.iterations or (stop_after_step is not None and step >= stop_after_step)
+exec
+/bin/zsh -lc "rg -n \"forward_logits|softcap\\(|eval_val\\(|compiled_loss|cross_entropy|logsumexp|argmax|topk|entropy\" train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+464:    def softcap(self, logits: mx.array) -> mx.array:
+545:        # calibrate logit-space entropy using fragmentation cues without forcing every
+551:        # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+558:            logits = self.softcap(logits_proj + self.token_feature_logit_bias(flat_context_features, x.dtype))
+559:            return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
+566:            logits = self.softcap(
+569:            loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+901:    compiled_loss_and_grad,
+909:        loss, grads = compiled_loss_and_grad(x, y)
+918:def eval_val(
+920:    compiled_loss,
+928:    # - val_loss: token cross-entropy (natural log)
+958:        batch_loss = compiled_loss(x, y).astype(mx.float32)
+1075:    compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
+1076:    compiled_loss_and_grad = mx.compile(
+1141:                warmup_loss, grads = loss_and_grad_chunked(args, train_loader, compiled_loss_and_grad)
+1160:        warm_val_loss = compiled_loss(x_val, y_val)
+1176:            val_loss, val_bpb = eval_val(
+1178:                compiled_loss,
+1203:            loss, grads = loss_and_grad_chunked(args, train_loader, compiled_loss_and_grad)
+exec
+/bin/zsh -lc "rg -n '\"idea_family\":\"test_time_compute\"|family=test_time_compute|test_time_compute' autoresearch/loop_logs autoresearch/results.tsv" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+autoresearch/loop_logs/20260320T162741/iter_001/prompt.md:57:- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:69:- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:145:- family=test_time_compute desc=loop:loop:eval_adaptive_recur decision=revert status=keep val_bpb=1.992744 hypothesis=The learned final-block recurrence gate already identifies token states that still want refinement after the trained forward pass. Reusing that router at evaluation for one extra damped recurrence step only on high-gate tokens should add selective test-time depth without increasing train cost or artifact size, improving val_bpb if the gate is a good hardness signal.
+autoresearch/loop_logs/20260321T120557/iter_005/agent_stdout.log:69:- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+autoresearch/loop_logs/20260321T120557/iter_005/agent_stdout.log:141:- family=test_time_compute desc=loop:loop:eval_adaptive_recur decision=revert status=keep val_bpb=1.992744 hypothesis=The learned final-block recurrence gate already identifies token states that still want refinement after the trained forward pass. Reusing that router at evaluation for one extra damped recurrence step only on high-gate tokens should add selective test-time depth without increasing train cost or artifact size, improving val_bpb if the gate is a good hardness signal.
+autoresearch/loop_logs/20260321T120557/iter_005/agent_stdout.log:1381:{"idea_family":"test_time_compute","research_summary":"Reviewed `train_gpt_mlx.py` and the recent local autoresearch log. The current file already has learned decoder-tail recurrence and a previously reverted eval-time adaptive recurrence that reused the learned gate. Recent wins came from skip-token gating and scalar-LR tuning; no uncertainty-driven eval routing exists yet.","research_queries":["local: inspect recent rows in autoresearch/results.tsv","local: inspect decoder recurrence, skip gating, and eval paths in train_gpt_mlx.py","local: check prior failed eval_adaptive_recur mechanism for overlap"],"description":"loop:uncertain_eval_tail","hypothesis":"Some tokens remain uncertain after the trained forward pass even when the learned recurrence gate stays conservative. Spending one extra decoder-tail pass only on low-confidence tokens during evaluation should add useful selective depth without changing train cost or artifact bytes, improving val_bpb if predictive uncertainty is a better hardness signal than the learned router alone.","novelty_vs_prior_art":"This differs from the earlier `eval_adaptive_recur` attempt by routing extra eval compute from model confidence derived from the current logits, not from the learned recurrence gate. It also adds no new trainable parameters, so it isolates a test-time-compute hypothesis instead of another training-time architectural tweak.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260321T120557/iter_005/agent_stdout.log:1539:{"idea_family":"test_time_compute","research_summary":"Reviewed `train_gpt_mlx.py` and the recent local autoresearch log. The current file already has learned decoder-tail recurrence and a previously reverted eval-time adaptive recurrence that reused the learned gate. Recent wins came from skip-token gating and scalar-LR tuning; no uncertainty-driven eval routing exists yet.","research_queries":["local: inspect recent rows in autoresearch/results.tsv","local: inspect decoder recurrence, skip gating, and eval paths in train_gpt_mlx.py","local: check prior failed eval_adaptive_recur mechanism for overlap"],"description":"loop:uncertain_eval_tail","hypothesis":"Some tokens remain uncertain after the trained forward pass even when the learned recurrence gate stays conservative. Spending one extra decoder-tail pass only on low-confidence tokens during evaluation should add useful selective depth without changing train cost or artifact bytes, improving val_bpb if predictive uncertainty is a better hardness signal than the learned router alone.","novelty_vs_prior_art":"This differs from the earlier `eval_adaptive_recur` attempt by routing extra eval compute from model confidence derived from the current logits, not from the learned recurrence gate. It also adds no new trainable parameters, so it isolates a test-time-compute hypothesis instead of another training-time architectural tweak.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260321T120557/iter_001/prompt.md:57:- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+autoresearch/loop_logs/20260321T120557/iter_001/prompt.md:133:- family=test_time_compute desc=loop:loop:eval_adaptive_recur decision=revert status=keep val_bpb=1.992744 hypothesis=The learned final-block recurrence gate already identifies token states that still want refinement after the trained forward pass. Reusing that router at evaluation for one extra damped recurrence step only on high-gate tokens should add selective test-time depth without increasing train cost or artifact size, improving val_bpb if the gate is a good hardness signal.
+autoresearch/loop_logs/20260320T153855/iter_001/agent_stdout.log:69:- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+autoresearch/loop_logs/20260321T120557/iter_003/agent_stdout.log:69:- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+autoresearch/loop_logs/20260321T120557/iter_003/agent_stdout.log:143:- family=test_time_compute desc=loop:loop:eval_adaptive_recur decision=revert status=keep val_bpb=1.992744 hypothesis=The learned final-block recurrence gate already identifies token states that still want refinement after the trained forward pass. Reusing that router at evaluation for one extra damped recurrence step only on high-gate tokens should add selective test-time depth without increasing train cost or artifact size, improving val_bpb if the gate is a good hardness signal.
+autoresearch/loop_logs/20260321T120557/iter_005/agent_last_message.json:1:{"idea_family":"test_time_compute","research_summary":"Reviewed `train_gpt_mlx.py` and the recent local autoresearch log. The current file already has learned decoder-tail recurrence and a previously reverted eval-time adaptive recurrence that reused the learned gate. Recent wins came from skip-token gating and scalar-LR tuning; no uncertainty-driven eval routing exists yet.","research_queries":["local: inspect recent rows in autoresearch/results.tsv","local: inspect decoder recurrence, skip gating, and eval paths in train_gpt_mlx.py","local: check prior failed eval_adaptive_recur mechanism for overlap"],"description":"loop:uncertain_eval_tail","hypothesis":"Some tokens remain uncertain after the trained forward pass even when the learned recurrence gate stays conservative. Spending one extra decoder-tail pass only on low-confidence tokens during evaluation should add useful selective depth without changing train cost or artifact bytes, improving val_bpb if predictive uncertainty is a better hardness signal than the learned router alone.","novelty_vs_prior_art":"This differs from the earlier `eval_adaptive_recur` attempt by routing extra eval compute from model confidence derived from the current logits, not from the learned recurrence gate. It also adds no new trainable parameters, so it isolates a test-time-compute hypothesis instead of another training-time architectural tweak.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260320T162847/iter_001/agent_stdout.log:69:- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+autoresearch/loop_logs/20260320T162847/iter_001/agent_stdout.log:395:I inspected the current MLX script, local results, and the relevant record READMEs. The next attempt will stay bounded to `train_gpt_mlx.py` and explore `test_time_compute` rather than another training-side recurrence tweak.
+autoresearch/loop_logs/20260320T162847/iter_001/agent_stdout.log:2708:{"idea_family":"test_time_compute","description":"loop:eval_adaptive_recur","hypothesis":"The learned final-block recurrence gate already identifies token states that still want refinement after the trained forward pass. Reusing that router at evaluation for one extra damped recurrence step only on high-gate tokens should add selective test-time depth without increasing train cost or artifact size, improving val_bpb if the gate is a good hardness signal.","novelty_vs_prior_art":"This is not LoRA test-time training or sliding-window scoring: it adds no adapter weights, no gradient updates, and no extra context. It repurposes the model's existing learned recurrence router as an eval-only compute allocator, which is a different test-time compute mechanism from the prior art listed.","files_touched":["train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260320T162847/iter_001/agent_stdout.log:2895:{"idea_family":"test_time_compute","description":"loop:eval_adaptive_recur","hypothesis":"The learned final-block recurrence gate already identifies token states that still want refinement after the trained forward pass. Reusing that router at evaluation for one extra damped recurrence step only on high-gate tokens should add selective test-time depth without increasing train cost or artifact size, improving val_bpb if the gate is a good hardness signal.","novelty_vs_prior_art":"This is not LoRA test-time training or sliding-window scoring: it adds no adapter weights, no gradient updates, and no extra context. It repurposes the model's existing learned recurrence router as an eval-only compute allocator, which is a different test-time compute mechanism from the prior art listed.","files_touched":["train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260320T162847/iter_001/agent_last_message.json:1:{"idea_family":"test_time_compute","description":"loop:eval_adaptive_recur","hypothesis":"The learned final-block recurrence gate already identifies token states that still want refinement after the trained forward pass. Reusing that router at evaluation for one extra damped recurrence step only on high-gate tokens should add selective test-time depth without increasing train cost or artifact size, improving val_bpb if the gate is a good hardness signal.","novelty_vs_prior_art":"This is not LoRA test-time training or sliding-window scoring: it adds no adapter weights, no gradient updates, and no extra context. It repurposes the model's existing learned recurrence router as an eval-only compute allocator, which is a different test-time compute mechanism from the prior art listed.","files_touched":["train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260321T120557/iter_005/prompt.md:57:- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+autoresearch/loop_logs/20260321T120557/iter_005/prompt.md:129:- family=test_time_compute desc=loop:loop:eval_adaptive_recur decision=revert status=keep val_bpb=1.992744 hypothesis=The learned final-block recurrence gate already identifies token states that still want refinement after the trained forward pass. Reusing that router at evaluation for one extra damped recurrence step only on high-gate tokens should add selective test-time depth without increasing train cost or artifact size, improving val_bpb if the gate is a good hardness signal.
+exec
+/bin/zsh -lc "rg -n 'bigram|lexical|embed_shift|causal_shift|product of the current and previous raw embeddings|meta_logit_bilinear|token_feature' autoresearch/loop_logs | head -n 120" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:133:- 2026-03-21T07:14:38+00:00 desc=loop:loop:embed_bigram_gate val_bpb=1.985121 status=keep artifact=7312931
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:142:- family=architecture_non_recurrent desc=loop:loop:causal_shift_mix decision=keep status=keep val_bpb=2.034630 hypothesis=Add a zero-initialized per-channel causal token-shift path inside every block so the model can cheaply interpolate each state toward the previous token before attention/MLP. This gives the small SP1024 model an explicit bigram/local-smoothing mechanism at negligible artifact cost while preserving exact baseline behavior at initialization.
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:144:- family=architecture_non_recurrent desc=loop:loop:loop:embed_shift_lexical decision=keep status=keep val_bpb=1.980930 hypothesis=The current causal shift path only mixes each block toward the previous token's current hidden state, which can lose lexical bigram information after several layers. Adding a separate zero-initialized per-channel shortcut from the previous token's original embedding should preserve cheap token-identity context across depth and improve compression at negligible artifact cost.
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:147:- family=architecture_non_recurrent desc=loop:loop:embed_bigram_gate decision=revert status=keep val_bpb=1.985121 hypothesis=The current additive previous-token embedding shortcut preserves lexical context, but it cannot represent token-pair interactions directly. Adding a zero-initialized per-channel bigram feature from the elementwise product of the current and previous raw embeddings should give the small model a cheap explicit lexical bigram signal across depth while preserving exact baseline behavior at initialization.
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:194:/bin/zsh -lc 'pwd && rg -n "recur|gate|shift|SCALAR_LR|WARMDOWN_ITERS|MUON_MOMENTUM_WARMUP_STEPS|eval_adaptive|bigram|lora|ttt|tokenizer|sliding|decoder_tail" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:203:131:        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales",
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:205:376:        self.embed_shift_scale = mx.zeros((dim,), dtype=mx.float32)
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:206:382:        # Zero-init causal token mixing gives each block a cheap learned bigram path
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:210:389:        x = x + self.embed_shift_scale.astype(x.dtype)[None, None, :] * x0_shifted
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:272:        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales",
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:285:-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales",
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:286:+        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales",
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:324:-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales",
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:325:+        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales",
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:371:-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales",
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:372:+        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales",
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:417:        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales",
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:443:-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales",
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:444:+        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales",
+autoresearch/loop_logs/20260321T120557/iter_001/agent_stdout.log:482:{"idea_family":"architecture_non_recurrent","description":"loop:skip_token_gate","hypothesis":"The encoder-decoder skip path currently adds the same encoder state to every token in a decoder stage. Adding zero-init token-conditioned gates that look at both the current decoder state and the candidate skip state should let the model retrieve encoder memory only where it helps, improving compression without adding new matrix weights or changing initialization behavior much.","novelty_vs_prior_art":"This is not another recurrence tweak or optimizer mutation: it adds learned per-token routing on the existing U-net-style skip connections, whereas prior local work gated decoder-tail recurrence or added fixed lexical shift paths. The mechanism is selective skip retrieval rather than extra shared-depth compute.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}
+🌐 Searching the web...
+🌐 Searched: site:aclanthology.org subword language model character features sentencepiece punctuation digit lexical class
+exec
+/bin/zsh -lc "rg -n 'digit|punct|uppercase|ascii|char_count|character-aware|char feature|token_feature_lut = np.stack|piece.encode' autoresearch/loop_logs train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+train_gpt_mlx.py:831:        base_bytes_lut[token_id] = len(piece.encode("utf-8"))
+autoresearch/loop_logs/20260322T000308/iter_001/agent_stdout.log:492:         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
+autoresearch/loop_logs/20260322T000308/iter_001/agent_stdout.log:556:         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
+autoresearch/loop_logs/20260322T000308/iter_001/agent_stdout.log:622:         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
+autoresearch/loop_logs/20260322T000308/iter_001/agent_stdout.log:713:         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
+autoresearch/loop_logs/20260322T000308/iter_001/agent_stdout.log:781:         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
+autoresearch/loop_logs/20260321T164736/iter_003/agent_stdout.log:585:         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
+autoresearch/loop_logs/20260321T164736/iter_003/agent_stdout.log:629:         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
+autoresearch/loop_logs/20260321T164736/iter_003/agent_stdout.log:673:         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
+autoresearch/loop_logs/20260321T164736/iter_003/agent_stdout.log:812:         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
+autoresearch/loop_logs/20260321T164736/iter_003/agent_stdout.log:909:         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
+autoresearch/loop_logs/20260321T164736/iter_003/agent_stdout.log:1020:         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
+autoresearch/loop_logs/20260321T164736/iter_003/agent_stdout.log:1134:         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
+autoresearch/loop_logs/20260321T164736/iter_003/agent_stdout.log:1270:         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
+autoresearch/loop_logs/20260321T164736/iter_003/agent_stdout.log:1419:         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
+autoresearch/loop_logs/20260321T164736/iter_003/agent_stdout.log:1558:         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
+autoresearch/loop_logs/20260321T164736/iter_003/agent_stdout.log:1680:         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
+autoresearch/loop_logs/20260321T164736/iter_003/agent_stdout.log:1816:         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
+autoresearch/loop_logs/20260321T164736/iter_003/agent_stdout.log:1996:         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
+autoresearch/loop_logs/20260321T164736/iter_003/agent_stdout.log:2127:         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -818,2 +818,8 @@
+     is_byte_token_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_char_count_lut = np.zeros((table_size,), dtype=np.float32)
++    piece_has_alpha_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_has_digit_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_has_punct_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_has_upper_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_has_non_ascii_lut = np.zeros((table_size,), dtype=np.bool_)
+     for token_id in range(sp_vocab_size):
+@@ -831,2 +837,9 @@
+         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
++        if piece:
++            piece_char_count_lut[token_id] = float(len(piece))
++            piece_has_alpha_lut[token_id] = any(ch.isalpha() for ch in piece)
++            piece_has_digit_lut[token_id] = any(ch.isdigit() for ch in piece)
++            piece_has_punct_lut[token_id] = any(not ch.isalnum() for ch in piece)
++            piece_has_upper_lut[token_id] = any(ch.isupper() for ch in piece)
++            piece_has_non_ascii_lut[token_id] = any(ord(ch) >= 128 for ch in piece)
+     is_continuation_token_lut = ~has_leading_space_lut & ~is_boundary_token_lut
+@@ -839,2 +852,8 @@
+             is_byte_token_lut.astype(np.float32),
++            np.log1p(piece_char_count_lut),
++            piece_has_alpha_lut.astype(np.float32),
++            piece_has_digit_lut.astype(np.float32),
++            piece_has_punct_lut.astype(np.float32),
++            piece_has_upper_lut.astype(np.float32),
++            piece_has_non_ascii_lut.astype(np.float32),
+         ),
+apply_patch(auto_approved=true) exited 0 in 117ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 6ab9d3b01cc244aa3cabaab214ea5a4482b7953e..f4f6317e62f778100f6c35c9a6e72baf67f77741
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -816,6 +816,12 @@
+     has_leading_space_lut = np.zeros((table_size,), dtype=np.bool_)
+     is_boundary_token_lut = np.ones((table_size,), dtype=np.bool_)
+     is_byte_token_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_char_count_lut = np.zeros((table_size,), dtype=np.float32)
++    piece_has_alpha_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_has_digit_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_has_punct_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_has_upper_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_has_non_ascii_lut = np.zeros((table_size,), dtype=np.bool_)
+     for token_id in range(sp_vocab_size):
+         if sp.is_control(token_id) or sp.is_unknown(token_id) or sp.is_unused(token_id):
+             continue
+@@ -829,6 +835,13 @@
+             has_leading_space_lut[token_id] = True
+             piece = piece[1:]
+         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
++        if piece:
++            piece_char_count_lut[token_id] = float(len(piece))
++            piece_has_alpha_lut[token_id] = any(ch.isalpha() for ch in piece)
++            piece_has_digit_lut[token_id] = any(ch.isdigit() for ch in piece)
++            piece_has_punct_lut[token_id] = any(not ch.isalnum() for ch in piece)
++            piece_has_upper_lut[token_id] = any(ch.isupper() for ch in piece)
++            piece_has_non_ascii_lut[token_id] = any(ord(ch) >= 128 for ch in piece)
+     is_continuation_token_lut = ~has_leading_space_lut & ~is_boundary_token_lut
+     token_features = np.stack(
+         (
+@@ -837,6 +850,12 @@
+             is_boundary_token_lut.astype(np.float32),
+             is_continuation_token_lut.astype(np.float32),
+             is_byte_token_lut.astype(np.float32),
++            np.log1p(piece_char_count_lut),
++            piece_has_alpha_lut.astype(np.float32),
++            piece_has_digit_lut.astype(np.float32),
++            piece_has_punct_lut.astype(np.float32),
++            piece_has_upper_lut.astype(np.float32),
++            piece_has_non_ascii_lut.astype(np.float32),
+         ),
+         axis=1,
+     )
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 6ab9d3b01cc244aa3cabaab214ea5a4482b7953e..f4f6317e62f778100f6c35c9a6e72baf67f77741
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -816,6 +816,12 @@
+     has_leading_space_lut = np.zeros((table_size,), dtype=np.bool_)
+     is_boundary_token_lut = np.ones((table_size,), dtype=np.bool_)
+     is_byte_token_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_char_count_lut = np.zeros((table_size,), dtype=np.float32)
++    piece_has_alpha_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_has_digit_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_has_punct_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_has_upper_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_has_non_ascii_lut = np.zeros((table_size,), dtype=np.bool_)
+     for token_id in range(sp_vocab_size):
+         if sp.is_control(token_id) or sp.is_unknown(token_id) or sp.is_unused(token_id):
+             continue
+@@ -829,6 +835,13 @@
+             has_leading_space_lut[token_id] = True
+             piece = piece[1:]
+         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
++        if piece:
++            piece_char_count_lut[token_id] = float(len(piece))
++            piece_has_alpha_lut[token_id] = any(ch.isalpha() for ch in piece)
++            piece_has_digit_lut[token_id] = any(ch.isdigit() for ch in piece)
++            piece_has_punct_lut[token_id] = any(not ch.isalnum() for ch in piece)
++            piece_has_upper_lut[token_id] = any(ch.isupper() for ch in piece)
++            piece_has_non_ascii_lut[token_id] = any(ord(ch) >= 128 for ch in piece)
+     is_continuation_token_lut = ~has_leading_space_lut & ~is_boundary_token_lut
+     token_features = np.stack(
+         (
+@@ -837,6 +850,12 @@
+             is_boundary_token_lut.astype(np.float32),
+             is_continuation_token_lut.astype(np.float32),
+             is_byte_token_lut.astype(np.float32),
++            np.log1p(piece_char_count_lut),
++            piece_has_alpha_lut.astype(np.float32),
++            piece_has_digit_lut.astype(np.float32),
++            piece_has_punct_lut.astype(np.float32),
++            piece_has_upper_lut.astype(np.float32),
++            piece_has_non_ascii_lut.astype(np.float32),
+         ),
+         axis=1,
+     )
+
+exec
+/bin/zsh -lc "git diff -- train_gpt_mlx.py | sed -n '1,220p'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..f4f6317 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -52,6 +52,7 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -80,6 +81,8 @@ class Hyperparameters:
+     logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
++    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
++    decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+exec
+/bin/zsh -lc 'python3 -m py_compile train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 3ms:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 6ab9d3b01cc244aa3cabaab214ea5a4482b7953e..f4f6317e62f778100f6c35c9a6e72baf67f77741
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -816,6 +816,12 @@
+     has_leading_space_lut = np.zeros((table_size,), dtype=np.bool_)
+     is_boundary_token_lut = np.ones((table_size,), dtype=np.bool_)
+     is_byte_token_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_char_count_lut = np.zeros((table_size,), dtype=np.float32)
++    piece_has_alpha_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_has_digit_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_has_punct_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_has_upper_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_has_non_ascii_lut = np.zeros((table_size,), dtype=np.bool_)
+     for token_id in range(sp_vocab_size):
+         if sp.is_control(token_id) or sp.is_unknown(token_id) or sp.is_unused(token_id):
+             continue
+@@ -829,6 +835,13 @@
+             has_leading_space_lut[token_id] = True
+             piece = piece[1:]
+         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
++        if piece:
++            piece_char_count_lut[token_id] = float(len(piece))
++            piece_has_alpha_lut[token_id] = any(ch.isalpha() for ch in piece)
++            piece_has_digit_lut[token_id] = any(ch.isdigit() for ch in piece)
++            piece_has_punct_lut[token_id] = any(not ch.isalnum() for ch in piece)
++            piece_has_upper_lut[token_id] = any(ch.isupper() for ch in piece)
++            piece_has_non_ascii_lut[token_id] = any(ord(ch) >= 128 for ch in piece)
+     is_continuation_token_lut = ~has_leading_space_lut & ~is_boundary_token_lut
+     token_features = np.stack(
+         (
+@@ -837,6 +850,12 @@
+             is_boundary_token_lut.astype(np.float32),
+             is_continuation_token_lut.astype(np.float32),
+             is_byte_token_lut.astype(np.float32),
++            np.log1p(piece_char_count_lut),
++            piece_has_alpha_lut.astype(np.float32),
++            piece_has_digit_lut.astype(np.float32),
++            piece_has_punct_lut.astype(np.float32),
++            piece_has_upper_lut.astype(np.float32),
++            piece_has_non_ascii_lut.astype(np.float32),
+         ),
+         axis=1,
+     )
+
+🌐 Searching the web...
+🌐 Searched: site:aclanthology.org character-aware neural language models subword features
+codex
+{"idea_family":"compression_tokenizer","research_summary":"Checked local prior art first: `autoresearch/results.tsv`, current `train_gpt_mlx.py`, and record READMEs for LoRA TTT, sliding-window eval, and the 16MB non-record baseline. Recent wins in this MLX branch came from fixed tokenizer metadata (`byte_meta_adapters`, `token_meta_outproj`, `meta_logit_bilinear`), but those features are still mostly structural: byte mass, boundary, continuation, and byte-token flags. I also did a short targeted literature pass on character/subword-aware language modeling. ACL papers such as Character-Word LSTM Language Models (https://aclanthology.org/E17-1040/), Reusing Weights in Subword-Aware Neural Language Models (https://aclanthology.org/N18-1128/), and Inducing Character-level Structure in Subword-based Language Models (https://aclanthology.org/2023.findings-acl.770/) all support the general idea that lightweight character-level signals can complement subword tokens. That pushed me toward a cheap tokenizer-LUT extension rather than a heavier char encoder or another eval-only trick.","research_queries":["local: inspect autoresearch/results.tsv and recent loop history for kept/reverted MLX ideas","local: read records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: read records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","local: read records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md","web: site:aclanthology.org character-aware neural language models subword features","web: site:aclanthology.org subword-aware neural language models character features"],"description":"loop:charclass_meta_lut","hypothesis":"The current tokenizer metadata captures fragmentation structure but not the lexical composition of each SentencePiece token. Adding fixed char-class features such as character count, alpha/digit/punctuation, uppercase, and non-ASCII flags should let the existing metadata adapters and bilinear logit bias better distinguish token classes that compress differently under a tokenizer-agnostic BPB metric, at negligible artifact and train-cost overhead.","novelty_vs_prior_art":"This is not another recurrence, optimizer, or eval-routing tweak, and it does not just clone the existing metadata stack. The change keeps the same lightweight fixed-feature mechanism but broadens it from boundary/byte statistics to coarse lexical piece composition, which current local attempts do not encode.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 6ab9d3b01cc244aa3cabaab214ea5a4482b7953e..f4f6317e62f778100f6c35c9a6e72baf67f77741
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -816,6 +816,12 @@
+     has_leading_space_lut = np.zeros((table_size,), dtype=np.bool_)
+     is_boundary_token_lut = np.ones((table_size,), dtype=np.bool_)
+     is_byte_token_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_char_count_lut = np.zeros((table_size,), dtype=np.float32)
++    piece_has_alpha_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_has_digit_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_has_punct_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_has_upper_lut = np.zeros((table_size,), dtype=np.bool_)
++    piece_has_non_ascii_lut = np.zeros((table_size,), dtype=np.bool_)
+     for token_id in range(sp_vocab_size):
+         if sp.is_control(token_id) or sp.is_unknown(token_id) or sp.is_unused(token_id):
+             continue
+@@ -829,6 +835,13 @@
+             has_leading_space_lut[token_id] = True
+             piece = piece[1:]
+         base_bytes_lut[token_id] = len(piece.encode("utf-8"))
++        if piece:
++            piece_char_count_lut[token_id] = float(len(piece))
++            piece_has_alpha_lut[token_id] = any(ch.isalpha() for ch in piece)
++            piece_has_digit_lut[token_id] = any(ch.isdigit() for ch in piece)
++            piece_has_punct_lut[token_id] = any(not ch.isalnum() for ch in piece)
++            piece_has_upper_lut[token_id] = any(ch.isupper() for ch in piece)
++            piece_has_non_ascii_lut[token_id] = any(ord(ch) >= 128 for ch in piece)
+     is_continuation_token_lut = ~has_leading_space_lut & ~is_boundary_token_lut
+     token_features = np.stack(
+         (
+@@ -837,6 +850,12 @@
+             is_boundary_token_lut.astype(np.float32),
+             is_continuation_token_lut.astype(np.float32),
+             is_byte_token_lut.astype(np.float32),
++            np.log1p(piece_char_count_lut),
++            piece_has_alpha_lut.astype(np.float32),
++            piece_has_digit_lut.astype(np.float32),
++            piece_has_punct_lut.astype(np.float32),
++            piece_has_upper_lut.astype(np.float32),
++            piece_has_non_ascii_lut.astype(np.float32),
+         ),
+         axis=1,
+     )
+
+tokens used
+196,134
+{"idea_family":"compression_tokenizer","research_summary":"Checked local prior art first: `autoresearch/results.tsv`, current `train_gpt_mlx.py`, and record READMEs for LoRA TTT, sliding-window eval, and the 16MB non-record baseline. Recent wins in this MLX branch came from fixed tokenizer metadata (`byte_meta_adapters`, `token_meta_outproj`, `meta_logit_bilinear`), but those features are still mostly structural: byte mass, boundary, continuation, and byte-token flags. I also did a short targeted literature pass on character/subword-aware language modeling. ACL papers such as Character-Word LSTM Language Models (https://aclanthology.org/E17-1040/), Reusing Weights in Subword-Aware Neural Language Models (https://aclanthology.org/N18-1128/), and Inducing Character-level Structure in Subword-based Language Models (https://aclanthology.org/2023.findings-acl.770/) all support the general idea that lightweight character-level signals can complement subword tokens. That pushed me toward a cheap tokenizer-LUT extension rather than a heavier char encoder or another eval-only trick.","research_queries":["local: inspect autoresearch/results.tsv and recent loop history for kept/reverted MLX ideas","local: read records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: read records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","local: read records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md","web: site:aclanthology.org character-aware neural language models subword features","web: site:aclanthology.org subword-aware neural language models character features"],"description":"loop:charclass_meta_lut","hypothesis":"The current tokenizer metadata captures fragmentation structure but not the lexical composition of each SentencePiece token. Adding fixed char-class features such as character count, alpha/digit/punctuation, uppercase, and non-ASCII flags should let the existing metadata adapters and bilinear logit bias better distinguish token classes that compress differently under a tokenizer-agnostic BPB metric, at negligible artifact and train-cost overhead.","novelty_vs_prior_art":"This is not another recurrence, optimizer, or eval-routing tweak, and it does not just clone the existing metadata stack. The change keeps the same lightweight fixed-feature mechanism but broadens it from boundary/byte statistics to coarse lexical piece composition, which current local attempts do not encode.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}

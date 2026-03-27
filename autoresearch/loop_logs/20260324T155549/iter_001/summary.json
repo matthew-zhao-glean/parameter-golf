@@ -1,0 +1,30 @@
+{
+  "iteration": 1,
+  "idea_family": "evaluation",
+  "research_summary": "I inspected `autoresearch/results.tsv`, the public `records/` READMEs for `SlidingWindowEval` and `LoRA_TTT`, and the live MLX eval path around `apply_continuous_cache_nlls` before editing. Local evidence said eval-time context reuse is real, fixed `cont_cache_topk16` was the current best, and the follow-up `cont_cache_locality_bias` regressed, so I avoided another global cache retune. I also did a short literature pass on kNN/cache LM interpolation and adaptive semiparametric retrieval; the useful takeaway was that retrieval helps most when interpolation is selective, but global mixing is often too blunt. That pushed this iteration toward a bounded variant: keep the continuous cache, but only apply top-k selectivity on predecessor contexts that look hard by tokenizer metadata (boundary, byte, digit, punctuation, or no-alpha), which matches the current diagnostics buckets.",
+  "research_queries": [
+    "local: autoresearch/results.tsv current best row and recent cache attempts",
+    "local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md",
+    "local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "local: train_gpt_mlx.py eval_val and apply_continuous_cache_nlls",
+    "web: \"Generalization through Memorization: Nearest Neighbor Language Models\"",
+    "web: \"Adaptive Semiparametric Language Models\" arxiv",
+    "web: adaptive interpolation kNN language model uncertainty"
+  ],
+  "description": "loop:loop:cont_cache_ctx_topk",
+  "hypothesis": "The current continuous cache win likely comes from a small set of very relevant neighbors, but only on hard local transitions. Restricting the cache to top-k neighbors only when the predecessor token is boundary-like, byte-like, or punctuation/digit-heavy should preserve broad-context smoothing on easy spans while sharpening retrieval exactly where the diagnostics say the model still fails.",
+  "novelty_vs_prior_art": "This is not the earlier fixed `cont_cache_topk16` retry and not the failed locality-bias variant. The new mechanism makes selectivity conditional on predecessor-token difficulty, using tokenizer-derived context flags to decide when the continuous cache should behave like a sparse retriever versus a dense local smoother.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "parent_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "child_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "result": {
+    "status": "protected_region_modified",
+    "val_bpb": 0.0,
+    "artifact_bytes": 0,
+    "log_path": ""
+  },
+  "diagnostics_headline": "",
+  "decision": "revert"
+}

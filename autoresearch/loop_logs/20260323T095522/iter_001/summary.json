@@ -1,0 +1,44 @@
+{
+  "iteration": 1,
+  "idea_family": "evaluation",
+  "research_summary": "Checked `autoresearch/results.tsv`, the current `train_gpt_mlx.py` eval path, and local record READMEs for `LoRA_TTT`, `SlidingWindowEval`, and the 16MB non-record baseline before editing. That ruled out redoing document-isolated or full sliding-window evaluation and highlighted that the current best MLX win is still the eval-only previous-token cache. The diagnostics point at boundary-sensitive hard tokens such as `..`, `\u201d`, `\u2581\u201c`, and `ov`, which are exactly the kinds of sparse local transitions that a raw MLE cache can overfit. I also did a short targeted literature pass on neural caches and classic count smoothing; the useful takeaway was to keep the cache idea but replace unsmoothed conditional counts with a discounted backoff estimate rather than making the cache larger or more aggressive.",
+  "research_queries": [
+    "local: autoresearch/results.tsv recent MLX best rows and eval-only attempts",
+    "local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md",
+    "local: records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md",
+    "local: train_gpt_mlx.py eval_val and apply_prev_token_cache_nlls",
+    "web: neural cache language model interpolation paper",
+    "web: n-gram cache smoothing absolute discount Kneser Ney language model"
+  ],
+  "description": "loop:loop:cache_absdisc_backoff",
+  "hypothesis": "The current eval-time previous-token cache uses raw conditional frequencies, which likely helps exact repeats but can over-copy on sparse punctuation and continuation transitions. Replacing that with an absolute-discount backoff estimate should preserve the strong local-copy signal while shrinking unreliable counts toward the row-local unigram history, improving challenge-valid BPB on the hard boundary-sensitive buckets.",
+  "novelty_vs_prior_art": "This is not another larger or multi-scale cache, not LoRA TTT, and not the previously tried trained bigram/logit mechanisms. It keeps the successful previous-token cache structure but changes the estimator itself to a discounted backoff cache, which is a more principled smoothing variant than the repo's existing raw-count interpolation.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "MUON_MOMENTUM_WARMUP_STEPS": "625",
+    "SCALAR_LR": "0.045796"
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.90100602,
+    "artifact_bytes": 7292304,
+    "log_path": "autoresearch/logs/mlx_20260323t165747z.log"
+  },
+  "diagnostics_headline": "boundary_context:boundary_context avg_bpb=66706452.072; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., \u201d, \u2581\u201c, ov; avg_entropy=0.000",
+  "score": {
+    "composite": 1.91100602,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.01,
+    "family_bonus": 0.0
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 12000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}

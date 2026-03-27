@@ -1,0 +1,33 @@
+{
+  "iteration": 4,
+  "idea_family": "optimizer_schedule",
+  "research_summary": "Controller-generated hyperparameter mutation; no separate literature step for this env-only tuning iteration.",
+  "research_queries": [],
+  "description": "loop:tune_scalar_lr_0p049002",
+  "hypothesis": "Mutate SCALAR_LR from 0.045796 to 0.049002 to improve local proxy optimization dynamics without changing the architecture.",
+  "novelty_vs_prior_art": "Controller-driven env-only hyperparameter mutation rather than a code edit.",
+  "files_touched": [],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "SCALAR_LR": "0.049002"
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.92086532,
+    "artifact_bytes": 7302529,
+    "log_path": "autoresearch/logs/mlx_20260323t105438z.log"
+  },
+  "diagnostics_headline": "boundary_context:boundary_context avg_bpb=66503571.369; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., \u201d, \u2581\u201c, .\u201d; avg_entropy=0.000",
+  "score": {
+    "composite": 1.9191153200000002,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.0,
+    "family_bonus": 0.0017499999999999998
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 12000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}

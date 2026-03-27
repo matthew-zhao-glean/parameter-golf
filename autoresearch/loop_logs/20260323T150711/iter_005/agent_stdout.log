@@ -1,0 +1,1302 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d1d07-6da8-7611-8260-a55577fdc261
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+One especially important current SOTA stack combines:
+
+- per-row int6 quantization with strong compression
+- larger MLP expansion enabled by compression savings
+- lightweight lexical/bigram features near the embedding layer
+- orthogonal initialization and scaled output projections
+- Muon plus weight decay chosen partly to improve quantization behavior
+- stochastic weight averaging to smooth the final quantized model
+
+Treat this as high-value inspiration, especially for compression-aware training and cheap lexical features, but do not merely clone it. Favor adjacent or more principled variants over direct imitation.
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Exploration Rule
+
+Do not get trapped in a local minimum around one idea family.
+
+- If the last two attempts were recurrence-focused, the next attempt must come from a different family.
+- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+- Incremental tweaks to an already-winning mechanism are lower priority than exploring a new mechanism with comparable upside.
+- Recurrence refinements are allowed only when fixing a concrete bug or when the controller explicitly permits that family.
+
+## Research Step
+
+Before proposing an edit, do a brief literature and prior-art pass.
+
+- Always inspect relevant local `records/` READMEs or current loop history first.
+- If web search is available, use it selectively for adjacent ideas, especially for `compression_tokenizer`, `test_time_compute`, and unusual architecture proposals.
+- Prefer a short targeted search over a broad unfocused survey.
+- In your final structured output, report what you checked and how it affected the proposed idea.
+
+## Diagnostics
+
+Use the controller-provided diagnostics summary from the current best run.
+
+- Treat the diagnostics as a failure profile, not just extra metadata.
+- Prefer ideas that target one or two concrete weak buckets rather than generic changes with no linkage to observed errors.
+- Examples of useful targets include long-context position buckets, token-class weaknesses, high-entropy tokens, repeat/copy behavior, or byte-length/tokenizer fragmentation effects.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+- Do not modify diagnostics, diagnostics logging, metric-reporting lines, or wrapper-visible output formats inside [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 5/6
+- Current best local result: val_bpb=1.84435139 description=loop:tune_scalar_lr_0p052432 artifact_bytes=7287746.
+
+Recent local results:
+- 2026-03-23T21:10:23+00:00 desc=loop:tune_muon_momentum_warmup_steps_976 val_bpb=1.845265 status=keep artifact=7279043
+- 2026-03-23T22:28:51+00:00 desc=loop:loop:quote_frag_meta val_bpb=1.849683 status=keep artifact=7309027
+- 2026-03-23T22:51:25+00:00 desc=loop:tune_qk_gain_init_1p75 val_bpb=1.846530 status=keep artifact=7291241
+- 2026-03-23T23:11:40+00:00 desc=loop:loop:surprisal_cache_selective val_bpb=1.844519 status=keep artifact=7289052
+- 2026-03-23T23:28:37+00:00 desc=loop:tune_logit_softcap_24 val_bpb=1.848097 status=keep artifact=7295664
+
+Prior loop attempts:
+- family=evaluation desc=loop:loop:cache_featmix_gate decision=revert status=keep val_bpb=1.864283 hypothesis=The current prev-token cache likely helps exactly the boundary-sensitive tokens called out by diagnostics, but a uniform interpolation weight is too blunt. Increasing cache trust and relaxing the count threshold only for punctuation, boundary, and continuation tokens should preserve gains on bursty local reuse while reducing over-copy on ordinary alphabetic tokens. diagnostics=boundary_context:boundary_context avg_bpb=66524860.898; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, .”; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_muon_momentum_warmup_steps_781 decision=keep status=keep val_bpb=1.869581 hypothesis=Mutate MUON_MOMENTUM_WARMUP_STEPS from 625 to 781 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66548702.623; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=test_time_compute desc=loop:loop:prevtok_class_backoff decision=revert status=keep val_bpb=1.886405 hypothesis=The current previous-token cache is strong when the exact predecessor repeats, but boundary-sensitive punctuation and continuation contexts are often too sparse for raw per-token counts. Backing the cache off through a tiny tokenizer-derived class of the previous token should let rare quote/punctuation/continuation contexts borrow local evidence without reverting to the over-aggressive exact-count behavior that hurt other cache variants. diagnostics=boundary_context:boundary_context avg_bpb=66592888.224; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_warmdown_iters_1500 decision=revert status=keep val_bpb=1.924498 hypothesis=Mutate WARMDOWN_ITERS from 1200 to 1500 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=69111012.893; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=test_time_compute desc=loop:loop:ctx_cont_cache_backoff decision=keep status=keep val_bpb=1.844691 hypothesis=The current best run already shows that FineWeb validation contains exploitable short-range lexical reuse, especially around punctuation and quote fragments. A recent hidden-state cache should recover similar-context reuse even when the exact previous token is too sparse, while a concentration-gated low mix should avoid the over-copy failure mode that hurt earlier symbolic backoffs. diagnostics=boundary_context:boundary_context avg_bpb=66651596.177; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, .”; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_scalar_lr_0p052432 decision=keep status=keep val_bpb=1.844351 hypothesis=Mutate SCALAR_LR from 0.049002 to 0.052432 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66604401.027; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=architecture_non_recurrent desc=loop:ctx_bigram_gate16 decision=revert status=keep val_bpb=1.845360 hypothesis=A learned low-rank next-token lexical adapter keyed by the current context token should recover some of the same short-range reuse that made eval caches effective, but in a trainable form that survives quantization and does not depend on evaluation-only machinery. Gating that adapter with tokenizer-derived context features should focus capacity on the boundary/continuation buckets called out by diagnostics, reducing the over-global behavior that likely hurt earlier ungated lexical bigram attempts. diagnostics=boundary_context:boundary_context avg_bpb=66665849.323; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_muon_momentum_warmup_steps_976 decision=revert status=keep val_bpb=1.845265 hypothesis=Mutate MUON_MOMENTUM_WARMUP_STEPS from 781 to 976 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66661548.854; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=compression_tokenizer desc=loop:loop:quote_frag_meta decision=revert status=keep val_bpb=1.849683 hypothesis=The current tokenizer metadata is still too coarse for the hardest boundary-sensitive pieces. Adding fixed features for quote-like tokens, dot/repeated-punctuation pieces, all-punctuation tokens, and short lowercase continuation fragments should let the existing metadata adapters and bilinear logit path target tokens like `..`, `”`, `▁“`, and `ov` more directly, improving BPB with negligible train-time and artifact overhead. diagnostics=boundary_context:boundary_context avg_bpb=66992101.525; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_qk_gain_init_1p75 decision=revert status=keep val_bpb=1.846530 hypothesis=Mutate QK_GAIN_INIT from 1.5 to 1.75 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66791574.750; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=test_time_compute desc=loop:loop:surprisal_cache_selective decision=revert status=keep val_bpb=1.844519 hypothesis=The current continuous cache spends equal budget on many easy recent states, which likely pushes out the rarer punctuation/fragment contexts highlighted by diagnostics. Preserving a small exact recency tail while reusing the remaining cache slots for earlier high-surprisal states should improve retrieval of hard boundary tokens without fully giving up the short-range reuse that already works. diagnostics=boundary_context:boundary_context avg_bpb=66618148.575; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_logit_softcap_24 decision=revert status=keep val_bpb=1.848097 hypothesis=Mutate LOGIT_SOFTCAP from 30.0 to 24 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66830915.257; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+
+Family constraint:
+No family is blocked this iteration, but prefer exploration over local hill-climbing.
+
+Current best diagnostics:
+boundary_context:boundary_context avg_bpb=66604401.027; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+
+Instructions for this iteration:
+1. Inspect the target file, current results, and local prior-art notes before deciding on a change.
+2. If search is available, do a short targeted literature search for the chosen idea family before editing.
+3. Make exactly one coherent improvement attempt in the target file.
+4. Do not run training yourself. The controller will run the experiment after you finish editing.
+5. Do not modify files outside the target file.
+6. Do not edit the autoresearch scripts or prompt files.
+7. Use the diagnostics to target a concrete weakness when possible instead of only optimizing the aggregate score.
+8. Keep the change bounded and explain why it is novel relative to existing prior art.
+9. Avoid repeating prior failed ideas unless you are explicitly fixing the failure mode and can state how.
+10. Your chosen `idea_family` must respect the family constraint.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment and fill in `research_summary` plus `research_queries`.
+
+mcp: glean_default starting
+2026-03-23T23:28:39.774720Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer resource_metadata=\"https://scio-prod-be.glean.com/.well-known/oauth-protected-resource/mcp/default\", error=\"invalid_token\", error_description=\"Authentication required\"" })
+mcp: glean_default failed: The glean_default MCP server is not logged in. Run `codex mcp login glean_default`.
+mcp startup: failed: glean_default
+exec
+/bin/zsh -lc 'git status --short' in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "pwd && rg --files . | rg '("'^|/)(train_gpt_mlx'"\\.py|results\\.tsv|README\\.md)"'$|''^records/'"'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 2ms:
+ M train_gpt_mlx.py
+?? autoresearch/
+ succeeded in 0ms:
+/Users/matthewzhao/workspace/parameter-golf
+./data/README.md
+./train_gpt_mlx.py
+./README.md
+./records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md
+./records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md
+./records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md
+./records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md
+./records/track_10min_16mb/2026-03-19_10L_MixedPrecision/README.md
+./records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md
+./records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/README.md
+./records/track_10min_16mb/2026-03-18_LongContextSeq2048/README.md
+./records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md
+./records/track_10min_16mb/2026-03-18_FP16Embed_WD3600/README.md
+./records/track_10min_16mb/2026-03-18_LowerLR/README.md
+./autoresearch/results.tsv
+./autoresearch/README.md
+exec
+/bin/zsh -lc "sed -n '1,240p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+
+exec
+/bin/zsh -lc 'tail -n 20 autoresearch/results.tsv' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+2026-03-23T10:54:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t093247z	final_int8_zlib_roundtrip_exact	1.93105608	7360956	keep	loop:loop:recent_copy_attn4r16	autoresearch/logs/mlx_20260323t093247z.log
+2026-03-23T12:08:42+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t105438z	final_int8_zlib_roundtrip_exact	1.92086532	7302529	keep	loop:tune_scalar_lr_0p049002	autoresearch/logs/mlx_20260323t105438z.log
+2026-03-23T13:15:22+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t121355z	final_int8_zlib_roundtrip_exact	1.87187435	7307078	keep	loop:loop:prevtok_cache_eval256	autoresearch/logs/mlx_20260323t121355z.log
+2026-03-23T14:39:20+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t131522z	final_int8_zlib_roundtrip_exact	1.87314057	7292407	keep	loop:tune_muon_momentum_warmup_steps_625	autoresearch/logs/mlx_20260323t131522z.log
+2026-03-23T17:14:02+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t165747z	final_int8_zlib_roundtrip_exact	1.90100602	7292304	keep	loop:loop:cache_absdisc_backoff	autoresearch/logs/mlx_20260323t165747z.log
+2026-03-23T17:30:29+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t171402z	final_int8_zlib_roundtrip_exact	1.92482519	7021887	keep	loop:tune_warmdown_iters_1500	autoresearch/logs/mlx_20260323t171402z.log
+2026-03-23T17:50:29+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t173419z	final_int8_zlib_roundtrip_exact	1.87020232	7294663	keep	loop:loop:prevtok_trigram_backoff	autoresearch/logs/mlx_20260323t173419z.log
+2026-03-23T18:06:36+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t175029z	final_int8_zlib_roundtrip_exact	1.87023369	7292778	keep	loop:tune_scalar_lr_0p049002	autoresearch/logs/mlx_20260323t175029z.log
+2026-03-23T18:25:36+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t180915z	final_int8_zlib_roundtrip_exact	1.86428280	7292055	keep	loop:loop:cache_featmix_gate	autoresearch/logs/mlx_20260323t180915z.log
+2026-03-23T18:41:49+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t182536z	final_int8_zlib_roundtrip_exact	1.86958072	7281485	keep	loop:tune_muon_momentum_warmup_steps_781	autoresearch/logs/mlx_20260323t182536z.log
+2026-03-23T19:20:26+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t190416z	final_int8_zlib_roundtrip_exact	1.88640526	7285675	keep	loop:loop:prevtok_class_backoff	autoresearch/logs/mlx_20260323t190416z.log
+2026-03-23T19:36:37+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t192027z	final_int8_zlib_roundtrip_exact	1.92449845	7012060	keep	loop:tune_warmdown_iters_1500	autoresearch/logs/mlx_20260323t192027z.log
+2026-03-23T20:16:12+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t194024z	final_int8_zlib_roundtrip_exact	1.84469119	7285256	keep	loop:loop:ctx_cont_cache_backoff	autoresearch/logs/mlx_20260323t194024z.log
+2026-03-23T20:33:18+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t201612z	final_int8_zlib_roundtrip_exact	1.84435139	7287746	keep	loop:tune_scalar_lr_0p052432	autoresearch/logs/mlx_20260323t201612z.log
+2026-03-23T20:53:32+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t203552z	final_int8_zlib_roundtrip_exact	1.84535988	7290335	keep	loop:ctx_bigram_gate16	autoresearch/logs/mlx_20260323t203552z.log
+2026-03-23T21:10:23+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t205333z	final_int8_zlib_roundtrip_exact	1.84526479	7279043	keep	loop:tune_muon_momentum_warmup_steps_976	autoresearch/logs/mlx_20260323t205333z.log
+2026-03-23T22:28:51+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t221056z	final_int8_zlib_roundtrip_exact	1.84968294	7309027	keep	loop:loop:quote_frag_meta	autoresearch/logs/mlx_20260323t221056z.log
+2026-03-23T22:51:25+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t222851z	final_int8_zlib_roundtrip_exact	1.84652951	7291241	keep	loop:tune_qk_gain_init_1p75	autoresearch/logs/mlx_20260323t222851z.log
+2026-03-23T23:11:40+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t225401z	final_int8_zlib_roundtrip_exact	1.84451866	7289052	keep	loop:loop:surprisal_cache_selective	autoresearch/logs/mlx_20260323t225401z.log
+2026-03-23T23:28:37+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t231141z	final_int8_zlib_roundtrip_exact	1.84809746	7295664	keep	loop:tune_logit_softcap_24	autoresearch/logs/mlx_20260323t231141z.log
+exec
+/bin/zsh -lc "for f in records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md; do echo 'FILE:' "'$f; sed -n '"'1,220p' \""'$f"; done' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+FILE: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md
+This record captures `LoRA TTT`: the naive baseline model with document-aware LoRA test-time training at evaluation.
+
+## Method
+
+**Training** is identical to the naive baseline.
+
+**Evaluation** adds per-document LoRA test-time training (TTT). For each document in the validation set:
+1. Find document boundaries using BOS tokens
+2. Split the document into overlapping chunks (chunk_size=256 within eval_seq_len=1024 context windows)
+3. For each chunk, score it (accumulate loss/bytes for BPB), *then* train rank-8 LoRA adapters on that chunk's loss (so you only train on the context -- no leakage)
+4. Reset LoRA parameters between documents (no leakake across documents)
+
+Documents are batched (batch_size=64) and sorted by length for efficiency. The LoRA adapters target `lm_head`, `c_q`, and `c_v` projections in all transformer blocks. A single Adam optimizer with `lr=0.01, betas=(0.9, 0.95)` trains all LoRA parameters with one gradient step per chunk.
+
+## Notes
+
+This is very similar to [a record I submmited to the modded nano-gpt speedrun repo](https://samacquaviva.com/projects/nanogpt/).
+The major addition is to make the test-time training ~5x faster by using LoRAs: this let's you have per-sequence adaptation (no leaking between validation sequences) while still batching.
+
+exec
+/bin/zsh -lc 'rg -n "prev_token_cache|continuous_cache|token_feature|meta|boundary|quote|logit|embed_shift|decoder_recurrence|class GPT|def evaluate|def forward|sliding|cache" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+58:    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+59:    eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
+60:    eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
+61:    eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+62:    eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+63:    eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
+88:    logit_chunk_tokens: int = int(os.environ.get("LOGIT_CHUNK_TOKENS", 0))
+89:    logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+92:    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+93:    decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
+139:        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit",
+384:        self.embed_shift_scale = mx.zeros((dim,), dtype=mx.float32)
+397:        x = x + self.embed_shift_scale.astype(x.dtype)[None, None, :] * x0_shifted
+404:class GPT(nn.Module):
+409:    # - fixed tokenizer-byte metadata with zero-init residual adapters near the embedding layer
+412:                 logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+413:                 qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+414:                 token_feature_lut: np.ndarray):
+416:        if logit_softcap <= 0.0:
+417:            raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+exec
+/bin/zsh -lc 'git diff -- train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 67ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..ae2b27c 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -52,6 +52,15 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    diagnostic_max_batches: int = int(os.environ.get("DIAGNOSTIC_MAX_BATCHES", 16))
++    diagnostic_top_tokens: int = int(os.environ.get("DIAGNOSTIC_TOP_TOKENS", 12))
++    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
++    eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
++    eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
++    eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
++    eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
++    eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+exec
+/bin/zsh -lc "sed -n '820,910p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '340,620p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        scale = np.asarray(quant_obj["scales"][name], dtype=np.float32)
+        if qmeta.get(name, {}).get("scheme") == "per_row" or scale.ndim > 0:
+            # Broadcast the saved row scale back across trailing dimensions.
+            out_arr = q_np.astype(np.float32) * scale.reshape((q_np.shape[0],) + (1,) * (q_np.ndim - 1))
+        else:
+            out_arr = q_np.astype(np.float32) * float(scale)
+        out[name] = mx.array(out_arr, dtype=MX_DTYPE_FROM_NAME[dtype_name])
+    for name, arr in quant_obj["passthrough"].items():
+        # Restore small tensors, undoing the temporary fp16 storage cast if needed.
+        out_arr = np.array(arr, copy=True)
+        orig_dtype = passthrough_orig_dtypes.get(name)
+        if isinstance(orig_dtype, str):
+            out[name] = mx.array(out_arr, dtype=MX_DTYPE_FROM_NAME[orig_dtype])
+        else:
+            out[name] = mx.array(out_arr)
+    return out
+
+
+def build_sentencepiece_luts(
+    sp: spm.SentencePieceProcessor, vocab_size: int
+ succeeded in 0ms:
+        bsz, seqlen, dim = x.shape
+        q = self.c_q(x).reshape(bsz, seqlen, self.num_heads, self.head_dim).transpose(0, 2, 1, 3)
+        k = self.c_k(x).reshape(bsz, seqlen, self.num_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
+        v = self.c_v(x).reshape(bsz, seqlen, self.num_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
+
+        q = self.rope(rms_norm(q).astype(COMPUTE_DTYPE))
+        k = self.rope(rms_norm(k).astype(COMPUTE_DTYPE))
+        q = q * self.q_gain.astype(q.dtype)[None, :, None, None]
+        y = mx.fast.scaled_dot_product_attention(q, k, v, scale=self.scale, mask="causal")
+        y = y.transpose(0, 2, 1, 3).reshape(bsz, seqlen, dim)
+        return self.proj(y)
+
+
+class MLP(nn.Module):
+    # Baseline MLP uses relu^2 instead of GELU/SiLU. It is cheap and works well in this setup.
+    def __init__(self, dim: int, mlp_mult: int):
+        super().__init__()
+        hidden = dim * mlp_mult
+        self.fc = CastedLinear(dim, hidden)
+        self.proj = CastedLinear(hidden, dim)
+🌐 Searching the web...
+🌐 Searched: subword language model character n-gram embeddings tokenizer pieces punctuation quote fragments continuation suffix paper
+🌐 Searching the web...
+🌐 Searched: ACL fastText subword information paper character n-gram embeddings Bojanowski 2017
+exec
+/bin/zsh -lc 'ls -ld data/datasets/fineweb10B_sp1024 data/tokenizers/fineweb_1024_bpe.model' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+drwxr-xr-x@ 13 matthewzhao  staff     416 Mar 19 23:12 data/datasets/fineweb10B_sp1024
+-rw-r--r--@  2 matthewzhao  staff  254483 Mar 19 23:12 data/tokenizers/fineweb_1024_bpe.model
+exec
+/bin/zsh -lc "rg -n \"quote_frag_meta|ctx_bigram_gate16|surprisal_cache_selective|token_feature_lut|token_feature_logit_bilinear|prev_token_boundary_scale\" autoresearch -g '"'!logs/**'"'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+autoresearch/results.tsv:67:2026-03-23T20:53:32+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t203552z	final_int8_zlib_roundtrip_exact	1.84535988	7290335	keep	loop:ctx_bigram_gate16	autoresearch/logs/mlx_20260323t203552z.log
+autoresearch/results.tsv:69:2026-03-23T22:28:51+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t221056z	final_int8_zlib_roundtrip_exact	1.84968294	7309027	keep	loop:loop:quote_frag_meta	autoresearch/logs/mlx_20260323t221056z.log
+autoresearch/results.tsv:71:2026-03-23T23:11:40+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t225401z	final_int8_zlib_roundtrip_exact	1.84451866	7289052	keep	loop:loop:surprisal_cache_selective	autoresearch/logs/mlx_20260323t225401z.log
+autoresearch/loop_logs/20260322T122451/iter_001/agent_stdout.log:501:/bin/zsh -lc "rg -n 'digit|punct|uppercase|ascii|char_count|character-aware|char feature|token_feature_lut = np.stack|piece.encode' autoresearch/loop_logs train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+autoresearch/loop_logs/20260323T001758/iter_001/agent_stdout.log:347:133:        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit",
+autoresearch/loop_logs/20260323T001758/iter_001/agent_stdout.log:354:408:                 token_feature_lut: np.ndarray):
+autoresearch/loop_logs/20260323T001758/iter_001/agent_stdout.log:537:-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit",
+autoresearch/loop_logs/20260323T001758/iter_001/agent_stdout.log:538:+        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,recent_token_bias,recent_token_feature_scale",
+autoresearch/loop_logs/20260323T001758/iter_001/agent_stdout.log:542:-                 token_feature_lut: np.ndarray):
+autoresearch/loop_logs/20260323T001758/iter_001/agent_stdout.log:543:+                 recent_token_window: int, token_feature_lut: np.ndarray):
+autoresearch/loop_logs/20260323T001758/iter_001/agent_stdout.log:557:+            (recent_token_window, int(token_feature_lut.shape[1])),
+autoresearch/loop_logs/20260323T001758/iter_001/agent_stdout.log:569:+        recent_features = self.token_feature_lut[input_ids].astype(dtype)
+autoresearch/loop_logs/20260323T001758/iter_001/agent_stdout.log:635:-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit",
+autoresearch/loop_logs/20260323T001758/iter_001/agent_stdout.log:636:+        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,recent_token_bias,recent_token_feature_scale",
+autoresearch/loop_logs/20260323T001758/iter_001/agent_stdout.log:644:-                 token_feature_lut: np.ndarray):
+autoresearch/loop_logs/20260323T001758/iter_001/agent_stdout.log:645:+                 recent_token_window: int, token_feature_lut: np.ndarray):
+autoresearch/loop_logs/20260323T001758/iter_001/agent_stdout.log:662:             (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+autoresearch/loop_logs/20260323T001758/iter_001/agent_stdout.log:667:+            (recent_token_window, int(token_feature_lut.shape[1])),
+autoresearch/loop_logs/20260323T001758/iter_001/agent_stdout.log:674:             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+autoresearch/loop_logs/20260323T001758/iter_001/agent_stdout.log:675:         ) @ self.output_token_feature_lut.astype(dtype).T
+🌐 Searching the web...
+🌐 Searched: Bojanowski 2017 enriching word vectors with subword information acl anthology
+exec
+/bin/zsh -lc "sed -n '1390,1495p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+    if not args.tie_embeddings:
+        raise NotImplementedError("train_gpt_mlx.py only supports tied embeddings")
+    if not args.tokenizer_path.endswith(".model"):
+        raise ValueError(f"TOKENIZER_PATH must point to a SentencePiece .model file: {args.tokenizer_path}")
+    sp = spm.SentencePieceProcessor(model_file=args.tokenizer_path)
+    if int(sp.vocab_size()) != args.vocab_size:
+        raise ValueError(
+            f"VOCAB_SIZE={args.vocab_size} does not match tokenizer vocab_size={int(sp.vocab_size())}"
+        )
+    dataset_name, actual_train_files, expected_train_files = validate_dataset_tokenizer_pair(
+        args.data_path,
+        args.tokenizer_path,
+    )
+    val_tokens = load_validation_tokens(args.val_files, args.train_seq_len)
+
+    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut = build_sentencepiece_luts(
+        sp, args.vocab_size
+    )
+
+    # ==============================================================================
+exec
+/bin/zsh -lc 'echo "Editing train_gpt_mlx.py to add a bounded tokenizer-edge adapter: shared first/last-byte embeddings for SentencePiece pieces, projected into the hidden state with zero init. This keeps the current model behavior at initialization but gives it a more principled way to target quote/punctuation boundary tokens and short continuation fragments than the earlier hand-authored metadata buckets."' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+Editing train_gpt_mlx.py to add a bounded tokenizer-edge adapter: shared first/last-byte embeddings for SentencePiece pieces, projected into the hidden state with zero init. This keeps the current model behavior at initialization but gives it a more principled way to target quote/punctuation boundary tokens and short continuation fragments than the earlier hand-authored metadata buckets.
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -93,2 +93,3 @@
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    token_edge_dim: int = int(os.environ.get("TOKEN_EDGE_DIM", 12))
+ 
+@@ -138,3 +139,3 @@
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj",
+     ).split(",")
+@@ -413,3 +414,4 @@
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, first_byte_lut: np.ndarray, last_byte_lut: np.ndarray,
++                 token_edge_dim: int):
+         super().__init__()
+@@ -423,2 +425,4 @@
+             )
++        if token_edge_dim < 0:
++            raise ValueError(f"token_edge_dim must be non-negative, got {token_edge_dim}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+@@ -426,2 +430,3 @@
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.token_edge_dim = token_edge_dim
+ 
+@@ -430,2 +435,4 @@
+         self.output_token_feature_lut = mx.array(token_feature_lut[:vocab_size], dtype=COMPUTE_DTYPE)
++        self.first_byte_lut = mx.array(first_byte_lut, dtype=mx.int32)
++        self.last_byte_lut = mx.array(last_byte_lut, dtype=mx.int32)
+         self.num_encoder_layers = num_layers // 2
+@@ -456,2 +463,6 @@
+         )
++        self.first_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
++        self.last_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
++        self.token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
++        self.prev_token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+         self.blocks = [
+@@ -470,2 +481,4 @@
+         self.freeze(keys="output_token_feature_lut", recurse=False)
++        self.freeze(keys="first_byte_lut", recurse=False)
++        self.freeze(keys="last_byte_lut", recurse=False)
+ 
+@@ -495,2 +508,21 @@
+ 
++    def token_edge_features_with_prev(self, input_ids: mx.array, dtype) -> tuple[mx.array, mx.array]:
++        if self.token_edge_dim <= 0:
++            empty = mx.zeros((input_ids.shape[0], input_ids.shape[1], 0), dtype=dtype)
++            return empty, empty
++        first_ids = self.first_byte_lut[input_ids]
++        last_ids = self.last_byte_lut[input_ids]
++        token_edge_features = mx.concatenate(
++            (
++                self.first_byte_emb[first_ids].astype(dtype),
++                self.last_byte_emb[last_ids].astype(dtype),
++            ),
++            axis=-1,
++        )
++        prev_token_edge_features = mx.concatenate(
++            (mx.zeros_like(token_edge_features[:, :1, :]), token_edge_features[:, :-1, :]),
++            axis=1,
++        )
++        return token_edge_features, prev_token_edge_features
++
+     def __call__(self, input_ids: mx.array) -> mx.array:
+@@ -504,2 +536,8 @@
+         x = x + prev_token_features[:, :, 2:3] * self.prev_token_boundary_scale.astype(x.dtype)[None, None, :]
++        token_edge_features, prev_token_edge_features = self.token_edge_features_with_prev(input_ids, x.dtype)
++        if self.token_edge_dim > 0:
++            # Shared edge-byte embeddings give punctuation- and fragment-heavy pieces a cheap
++            # morphology path without introducing a large token-specific adapter table.
++            x = x + token_edge_features @ self.token_edge_out_proj.astype(x.dtype)
++            x = x + prev_token_edge_features @ self.prev_token_edge_out_proj.astype(x.dtype)
+         x0 = x
+@@ -839,3 +877,3 @@
+     sp: spm.SentencePieceProcessor, vocab_size: int
+-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
++) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+     sp_vocab_size = int(sp.vocab_size())
+@@ -846,2 +884,4 @@
+     is_byte_token_lut = np.zeros((table_size,), dtype=np.bool_)
++    first_byte_lut = np.zeros((table_size,), dtype=np.int16)
++    last_byte_lut = np.zeros((table_size,), dtype=np.int16)
+     piece_char_count_lut = np.zeros((table_size,), dtype=np.float32)
+@@ -864,4 +904,7 @@
+             piece = piece[1:]
+-        base_bytes_lut[token_id] = len(piece.encode("utf-8"))
++        piece_bytes = piece.encode("utf-8")
++        base_bytes_lut[token_id] = len(piece_bytes)
+         if piece:
++            first_byte_lut[token_id] = int(piece_bytes[0]) + 1
++            last_byte_lut[token_id] = int(piece_bytes[-1]) + 1
+             piece_char_count_lut[token_id] = float(len(piece))
+@@ -892,3 +935,3 @@
+     token_feature_lut = np.ascontiguousarray((token_features - feature_mean) / feature_std, dtype=np.float32)
+-    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut
++    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut
+ 
+@@ -1404,3 +1447,3 @@
+ 
+-    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut = build_sentencepiece_luts(
++    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut = build_sentencepiece_luts(
+         sp, args.vocab_size
+@@ -1433,2 +1476,5 @@
+         token_feature_lut=token_feature_lut,
++        first_byte_lut=first_byte_lut,
++        last_byte_lut=last_byte_lut,
++        token_edge_dim=args.token_edge_dim,
+     )
+@@ -1474,3 +1520,4 @@
+         f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+-        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks}"
++        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
++        f"token_edge_dim:{args.token_edge_dim}"
+     )
+apply_patch(auto_approved=true) exited 0 in 88ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index ae2b27cfcd35e636c90918e09be835e76e5b6b98..8646574cd294b1bc85eb88fbf8588911c7dc449d
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -91,6 +91,7 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    token_edge_dim: int = int(os.environ.get("TOKEN_EDGE_DIM", 12))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -136,7 +137,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj",
+     ).split(",")
+     if pattern
+ )
+@@ -411,7 +412,8 @@
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, first_byte_lut: np.ndarray, last_byte_lut: np.ndarray,
++                 token_edge_dim: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -421,13 +423,18 @@
+             raise ValueError(
+                 f"decoder_recurrence_tail_blocks must be positive, got {decoder_recurrence_tail_blocks}"
+             )
++        if token_edge_dim < 0:
++            raise ValueError(f"token_edge_dim must be non-negative, got {token_edge_dim}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.token_edge_dim = token_edge_dim
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+         self.output_token_feature_lut = mx.array(token_feature_lut[:vocab_size], dtype=COMPUTE_DTYPE)
++        self.first_byte_lut = mx.array(first_byte_lut, dtype=mx.int32)
++        self.last_byte_lut = mx.array(last_byte_lut, dtype=mx.int32)
+         self.num_encoder_layers = num_layers // 2
+         self.num_decoder_layers = num_layers - self.num_encoder_layers
+         if decoder_recurrence_tail_blocks > self.num_decoder_layers:
+@@ -454,6 +461,10 @@
+             (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+             dtype=mx.float32,
+         )
++        self.first_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
++        self.last_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
++        self.token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
++        self.prev_token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -468,6 +479,8 @@
+         ).astype(COMPUTE_DTYPE)
+         self.freeze(keys="token_feature_lut", recurse=False)
+         self.freeze(keys="output_token_feature_lut", recurse=False)
++        self.freeze(keys="first_byte_lut", recurse=False)
++        self.freeze(keys="last_byte_lut", recurse=False)
+ 
+     def softcap(self, logits: mx.array) -> mx.array:
+         c = self.logit_softcap
+@@ -493,6 +506,25 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
++    def token_edge_features_with_prev(self, input_ids: mx.array, dtype) -> tuple[mx.array, mx.array]:
++        if self.token_edge_dim <= 0:
++            empty = mx.zeros((input_ids.shape[0], input_ids.shape[1], 0), dtype=dtype)
++            return empty, empty
++        first_ids = self.first_byte_lut[input_ids]
++        last_ids = self.last_byte_lut[input_ids]
++        token_edge_features = mx.concatenate(
++            (
++                self.first_byte_emb[first_ids].astype(dtype),
++                self.last_byte_emb[last_ids].astype(dtype),
++            ),
++            axis=-1,
++        )
++        prev_token_edge_features = mx.concatenate(
++            (mx.zeros_like(token_edge_features[:, :1, :]), token_edge_features[:, :-1, :]),
++            axis=1,
++        )
++        return token_edge_features, prev_token_edge_features
++
+     def __call__(self, input_ids: mx.array) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+@@ -502,6 +534,12 @@
+         x = x + prev_token_features[:, :, 0:1] * self.prev_token_byte_scale.astype(x.dtype)[None, None, :]
+         x = x + prev_token_features[:, :, 1:2] * self.prev_token_space_scale.astype(x.dtype)[None, None, :]
+         x = x + prev_token_features[:, :, 2:3] * self.prev_token_boundary_scale.astype(x.dtype)[None, None, :]
++        token_edge_features, prev_token_edge_features = self.token_edge_features_with_prev(input_ids, x.dtype)
++        if self.token_edge_dim > 0:
++            # Shared edge-byte embeddings give punctuation- and fragment-heavy pieces a cheap
++            # morphology path without introducing a large token-specific adapter table.
++            x = x + token_edge_features @ self.token_edge_out_proj.astype(x.dtype)
++            x = x + prev_token_edge_features @ self.prev_token_edge_out_proj.astype(x.dtype)
+         x0 = x
+         skips: list[mx.array] = []
+ 
+@@ -837,13 +875,15 @@
+ 
+ def build_sentencepiece_luts(
+     sp: spm.SentencePieceProcessor, vocab_size: int
+-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
++) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+     sp_vocab_size = int(sp.vocab_size())
+     table_size = max(sp_vocab_size, vocab_size)
+     base_bytes_lut = np.zeros((table_size,), dtype=np.int16)
+     has_leading_space_lut = np.zeros((table_size,), dtype=np.bool_)
+     is_boundary_token_lut = np.ones((table_size,), dtype=np.bool_)
+     is_byte_token_lut = np.zeros((table_size,), dtype=np.bool_)
++    first_byte_lut = np.zeros((table_size,), dtype=np.int16)
++    last_byte_lut = np.zeros((table_size,), dtype=np.int16)
+     piece_char_count_lut = np.zeros((table_size,), dtype=np.float32)
+     piece_has_alpha_lut = np.zeros((table_size,), dtype=np.bool_)
+     piece_has_digit_lut = np.zeros((table_size,), dtype=np.bool_)
+@@ -862,8 +902,11 @@
+         if piece.startswith("▁"):
+             has_leading_space_lut[token_id] = True
+             piece = piece[1:]
+-        base_bytes_lut[token_id] = len(piece.encode("utf-8"))
++        piece_bytes = piece.encode("utf-8")
++        base_bytes_lut[token_id] = len(piece_bytes)
+         if piece:
++            first_byte_lut[token_id] = int(piece_bytes[0]) + 1
++            last_byte_lut[token_id] = int(piece_bytes[-1]) + 1
+             piece_char_count_lut[token_id] = float(len(piece))
+             piece_has_alpha_lut[token_id] = any(ch.isalpha() for ch in piece)
+             piece_has_digit_lut[token_id] = any(ch.isdigit() for ch in piece)
+@@ -890,7 +933,7 @@
+     feature_mean = token_features.mean(axis=0, keepdims=True)
+     feature_std = np.maximum(token_features.std(axis=0, keepdims=True), 1e-6)
+     token_feature_lut = np.ascontiguousarray((token_features - feature_mean) / feature_std, dtype=np.float32)
+-    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut
++    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut
+ 
+ 
+ def validate_dataset_tokenizer_pair(data_path: str, tokenizer_path: str) -> tuple[str, int, int | None]:
+@@ -1402,7 +1445,7 @@
+     )
+     val_tokens = load_validation_tokens(args.val_files, args.train_seq_len)
+ 
+-    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut = build_sentencepiece_luts(
++    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut = build_sentencepiece_luts(
+         sp, args.vocab_size
+     )
+ 
+@@ -1431,6 +1474,9 @@
+         decoder_recurrence_steps=args.decoder_recurrence_steps,
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
+         token_feature_lut=token_feature_lut,
++        first_byte_lut=first_byte_lut,
++        last_byte_lut=last_byte_lut,
++        token_edge_dim=args.token_edge_dim,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -1472,7 +1518,8 @@
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+         f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+-        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks}"
++        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
++        f"token_edge_dim:{args.token_edge_dim}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index ae2b27cfcd35e636c90918e09be835e76e5b6b98..8646574cd294b1bc85eb88fbf8588911c7dc449d
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -91,6 +91,7 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    token_edge_dim: int = int(os.environ.get("TOKEN_EDGE_DIM", 12))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -136,7 +137,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj",
+     ).split(",")
+     if pattern
+ )
+@@ -411,7 +412,8 @@
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, first_byte_lut: np.ndarray, last_byte_lut: np.ndarray,
++                 token_edge_dim: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -421,13 +423,18 @@
+             raise ValueError(
+                 f"decoder_recurrence_tail_blocks must be positive, got {decoder_recurrence_tail_blocks}"
+             )
++        if token_edge_dim < 0:
++            raise ValueError(f"token_edge_dim must be non-negative, got {token_edge_dim}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.token_edge_dim = token_edge_dim
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+         self.output_token_feature_lut = mx.array(token_feature_lut[:vocab_size], dtype=COMPUTE_DTYPE)
++        self.first_byte_lut = mx.array(first_byte_lut, dtype=mx.int32)
++        self.last_byte_lut = mx.array(last_byte_lut, dtype=mx.int32)
+         self.num_encoder_layers = num_layers // 2
+         self.num_decoder_layers = num_layers - self.num_encoder_layers
+         if decoder_recurrence_tail_blocks > self.num_decoder_layers:
+@@ -454,6 +461,10 @@
+             (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+             dtype=mx.float32,
+         )
++        self.first_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
++        self.last_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
++        self.token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
++        self.prev_token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -468,6 +479,8 @@
+         ).astype(COMPUTE_DTYPE)
+         self.freeze(keys="token_feature_lut", recurse=False)
+         self.freeze(keys="output_token_feature_lut", recurse=False)
++        self.freeze(keys="first_byte_lut", recurse=False)
++        self.freeze(keys="last_byte_lut", recurse=False)
+ 
+     def softcap(self, logits: mx.array) -> mx.array:
+         c = self.logit_softcap
+@@ -493,6 +506,25 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
++    def token_edge_features_with_prev(self, input_ids: mx.array, dtype) -> tuple[mx.array, mx.array]:
++        if self.token_edge_dim <= 0:
++            empty = mx.zeros((input_ids.shape[0], input_ids.shape[1], 0), dtype=dtype)
++            return empty, empty
++        first_ids = self.first_byte_lut[input_ids]
++        last_ids = self.last_byte_lut[input_ids]
++        token_edge_features = mx.concatenate(
++            (
++                self.first_byte_emb[first_ids].astype(dtype),
++                self.last_byte_emb[last_ids].astype(dtype),
++            ),
++            axis=-1,
++        )
++        prev_token_edge_features = mx.concatenate(
++            (mx.zeros_like(token_edge_features[:, :1, :]), token_edge_features[:, :-1, :]),
++            axis=1,
++        )
++        return token_edge_features, prev_token_edge_features
++
+     def __call__(self, input_ids: mx.array) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+@@ -502,6 +534,12 @@
+         x = x + prev_token_features[:, :, 0:1] * self.prev_token_byte_scale.astype(x.dtype)[None, None, :]
+         x = x + prev_token_features[:, :, 1:2] * self.prev_token_space_scale.astype(x.dtype)[None, None, :]
+         x = x + prev_token_features[:, :, 2:3] * self.prev_token_boundary_scale.astype(x.dtype)[None, None, :]
++        token_edge_features, prev_token_edge_features = self.token_edge_features_with_prev(input_ids, x.dtype)
++        if self.token_edge_dim > 0:
++            # Shared edge-byte embeddings give punctuation- and fragment-heavy pieces a cheap
++            # morphology path without introducing a large token-specific adapter table.
++            x = x + token_edge_features @ self.token_edge_out_proj.astype(x.dtype)
++            x = x + prev_token_edge_features @ self.prev_token_edge_out_proj.astype(x.dtype)
+         x0 = x
+         skips: list[mx.array] = []
+ 
+@@ -837,13 +875,15 @@
+ 
+ def build_sentencepiece_luts(
+     sp: spm.SentencePieceProcessor, vocab_size: int
+-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
++) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+     sp_vocab_size = int(sp.vocab_size())
+     table_size = max(sp_vocab_size, vocab_size)
+     base_bytes_lut = np.zeros((table_size,), dtype=np.int16)
+     has_leading_space_lut = np.zeros((table_size,), dtype=np.bool_)
+     is_boundary_token_lut = np.ones((table_size,), dtype=np.bool_)
+     is_byte_token_lut = np.zeros((table_size,), dtype=np.bool_)
++    first_byte_lut = np.zeros((table_size,), dtype=np.int16)
++    last_byte_lut = np.zeros((table_size,), dtype=np.int16)
+     piece_char_count_lut = np.zeros((table_size,), dtype=np.float32)
+     piece_has_alpha_lut = np.zeros((table_size,), dtype=np.bool_)
+     piece_has_digit_lut = np.zeros((table_size,), dtype=np.bool_)
+@@ -862,8 +902,11 @@
+         if piece.startswith("▁"):
+             has_leading_space_lut[token_id] = True
+             piece = piece[1:]
+-        base_bytes_lut[token_id] = len(piece.encode("utf-8"))
++        piece_bytes = piece.encode("utf-8")
++        base_bytes_lut[token_id] = len(piece_bytes)
+         if piece:
++            first_byte_lut[token_id] = int(piece_bytes[0]) + 1
++            last_byte_lut[token_id] = int(piece_bytes[-1]) + 1
+             piece_char_count_lut[token_id] = float(len(piece))
+             piece_has_alpha_lut[token_id] = any(ch.isalpha() for ch in piece)
+             piece_has_digit_lut[token_id] = any(ch.isdigit() for ch in piece)
+@@ -890,7 +933,7 @@
+     feature_mean = token_features.mean(axis=0, keepdims=True)
+     feature_std = np.maximum(token_features.std(axis=0, keepdims=True), 1e-6)
+     token_feature_lut = np.ascontiguousarray((token_features - feature_mean) / feature_std, dtype=np.float32)
+-    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut
++    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut
+ 
+ 
+ def validate_dataset_tokenizer_pair(data_path: str, tokenizer_path: str) -> tuple[str, int, int | None]:
+@@ -1402,7 +1445,7 @@
+     )
+     val_tokens = load_validation_tokens(args.val_files, args.train_seq_len)
+ 
+-    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut = build_sentencepiece_luts(
++    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut = build_sentencepiece_luts(
+         sp, args.vocab_size
+     )
+ 
+@@ -1431,6 +1474,9 @@
+         decoder_recurrence_steps=args.decoder_recurrence_steps,
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
+         token_feature_lut=token_feature_lut,
++        first_byte_lut=first_byte_lut,
++        last_byte_lut=last_byte_lut,
++        token_edge_dim=args.token_edge_dim,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -1472,7 +1518,8 @@
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+         f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+-        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks}"
++        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
++        f"token_edge_dim:{args.token_edge_dim}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+
+exec
+/bin/zsh -lc "git diff -- train_gpt_mlx.py | sed -n '1,260p'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..8646574 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -52,6 +52,15 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    diagnostic_max_batches: int = int(os.environ.get("DIAGNOSTIC_MAX_BATCHES", 16))
++    diagnostic_top_tokens: int = int(os.environ.get("DIAGNOSTIC_TOP_TOKENS", 12))
++    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
++    eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
++    eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
++    eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
++    eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
++    eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+exec
+/bin/zsh -lc 'python3 -m py_compile train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 25ms:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index ae2b27cfcd35e636c90918e09be835e76e5b6b98..8646574cd294b1bc85eb88fbf8588911c7dc449d
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -91,6 +91,7 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    token_edge_dim: int = int(os.environ.get("TOKEN_EDGE_DIM", 12))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -136,7 +137,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj",
+     ).split(",")
+     if pattern
+ )
+@@ -411,7 +412,8 @@
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, first_byte_lut: np.ndarray, last_byte_lut: np.ndarray,
++                 token_edge_dim: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -421,13 +423,18 @@
+             raise ValueError(
+                 f"decoder_recurrence_tail_blocks must be positive, got {decoder_recurrence_tail_blocks}"
+             )
++        if token_edge_dim < 0:
++            raise ValueError(f"token_edge_dim must be non-negative, got {token_edge_dim}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.token_edge_dim = token_edge_dim
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+         self.output_token_feature_lut = mx.array(token_feature_lut[:vocab_size], dtype=COMPUTE_DTYPE)
++        self.first_byte_lut = mx.array(first_byte_lut, dtype=mx.int32)
++        self.last_byte_lut = mx.array(last_byte_lut, dtype=mx.int32)
+         self.num_encoder_layers = num_layers // 2
+         self.num_decoder_layers = num_layers - self.num_encoder_layers
+         if decoder_recurrence_tail_blocks > self.num_decoder_layers:
+@@ -454,6 +461,10 @@
+             (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+             dtype=mx.float32,
+         )
++        self.first_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
++        self.last_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
++        self.token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
++        self.prev_token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -468,6 +479,8 @@
+         ).astype(COMPUTE_DTYPE)
+         self.freeze(keys="token_feature_lut", recurse=False)
+         self.freeze(keys="output_token_feature_lut", recurse=False)
++        self.freeze(keys="first_byte_lut", recurse=False)
++        self.freeze(keys="last_byte_lut", recurse=False)
+ 
+     def softcap(self, logits: mx.array) -> mx.array:
+         c = self.logit_softcap
+@@ -493,6 +506,25 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
++    def token_edge_features_with_prev(self, input_ids: mx.array, dtype) -> tuple[mx.array, mx.array]:
++        if self.token_edge_dim <= 0:
++            empty = mx.zeros((input_ids.shape[0], input_ids.shape[1], 0), dtype=dtype)
++            return empty, empty
++        first_ids = self.first_byte_lut[input_ids]
++        last_ids = self.last_byte_lut[input_ids]
++        token_edge_features = mx.concatenate(
++            (
++                self.first_byte_emb[first_ids].astype(dtype),
++                self.last_byte_emb[last_ids].astype(dtype),
++            ),
++            axis=-1,
++        )
++        prev_token_edge_features = mx.concatenate(
++            (mx.zeros_like(token_edge_features[:, :1, :]), token_edge_features[:, :-1, :]),
++            axis=1,
++        )
++        return token_edge_features, prev_token_edge_features
++
+     def __call__(self, input_ids: mx.array) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+@@ -502,6 +534,12 @@
+         x = x + prev_token_features[:, :, 0:1] * self.prev_token_byte_scale.astype(x.dtype)[None, None, :]
+         x = x + prev_token_features[:, :, 1:2] * self.prev_token_space_scale.astype(x.dtype)[None, None, :]
+         x = x + prev_token_features[:, :, 2:3] * self.prev_token_boundary_scale.astype(x.dtype)[None, None, :]
++        token_edge_features, prev_token_edge_features = self.token_edge_features_with_prev(input_ids, x.dtype)
++        if self.token_edge_dim > 0:
++            # Shared edge-byte embeddings give punctuation- and fragment-heavy pieces a cheap
++            # morphology path without introducing a large token-specific adapter table.
++            x = x + token_edge_features @ self.token_edge_out_proj.astype(x.dtype)
++            x = x + prev_token_edge_features @ self.prev_token_edge_out_proj.astype(x.dtype)
+         x0 = x
+         skips: list[mx.array] = []
+ 
+@@ -837,13 +875,15 @@
+ 
+ def build_sentencepiece_luts(
+     sp: spm.SentencePieceProcessor, vocab_size: int
+-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
++) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+     sp_vocab_size = int(sp.vocab_size())
+     table_size = max(sp_vocab_size, vocab_size)
+     base_bytes_lut = np.zeros((table_size,), dtype=np.int16)
+     has_leading_space_lut = np.zeros((table_size,), dtype=np.bool_)
+     is_boundary_token_lut = np.ones((table_size,), dtype=np.bool_)
+     is_byte_token_lut = np.zeros((table_size,), dtype=np.bool_)
++    first_byte_lut = np.zeros((table_size,), dtype=np.int16)
++    last_byte_lut = np.zeros((table_size,), dtype=np.int16)
+     piece_char_count_lut = np.zeros((table_size,), dtype=np.float32)
+     piece_has_alpha_lut = np.zeros((table_size,), dtype=np.bool_)
+     piece_has_digit_lut = np.zeros((table_size,), dtype=np.bool_)
+@@ -862,8 +902,11 @@
+         if piece.startswith("▁"):
+             has_leading_space_lut[token_id] = True
+             piece = piece[1:]
+-        base_bytes_lut[token_id] = len(piece.encode("utf-8"))
++        piece_bytes = piece.encode("utf-8")
++        base_bytes_lut[token_id] = len(piece_bytes)
+         if piece:
++            first_byte_lut[token_id] = int(piece_bytes[0]) + 1
++            last_byte_lut[token_id] = int(piece_bytes[-1]) + 1
+             piece_char_count_lut[token_id] = float(len(piece))
+             piece_has_alpha_lut[token_id] = any(ch.isalpha() for ch in piece)
+             piece_has_digit_lut[token_id] = any(ch.isdigit() for ch in piece)
+@@ -890,7 +933,7 @@
+     feature_mean = token_features.mean(axis=0, keepdims=True)
+     feature_std = np.maximum(token_features.std(axis=0, keepdims=True), 1e-6)
+     token_feature_lut = np.ascontiguousarray((token_features - feature_mean) / feature_std, dtype=np.float32)
+-    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut
++    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut
+ 
+ 
+ def validate_dataset_tokenizer_pair(data_path: str, tokenizer_path: str) -> tuple[str, int, int | None]:
+@@ -1402,7 +1445,7 @@
+     )
+     val_tokens = load_validation_tokens(args.val_files, args.train_seq_len)
+ 
+-    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut = build_sentencepiece_luts(
++    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut = build_sentencepiece_luts(
+         sp, args.vocab_size
+     )
+ 
+@@ -1431,6 +1474,9 @@
+         decoder_recurrence_steps=args.decoder_recurrence_steps,
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
+         token_feature_lut=token_feature_lut,
++        first_byte_lut=first_byte_lut,
++        last_byte_lut=last_byte_lut,
++        token_edge_dim=args.token_edge_dim,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -1472,7 +1518,8 @@
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+         f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+-        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks}"
++        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
++        f"token_edge_dim:{args.token_edge_dim}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+
+codex
+{"idea_family":"compression_tokenizer","research_summary":"Checked local loop history in `autoresearch/results.tsv`, the current diagnostics (`boundary_context` weakness; hard tokens `..`, `”`, `▁“`, `ov`), and prior-art READMEs for the naive baseline, SlidingWindowEval, and LoRA TTT. I avoided repeating the failed hand-authored `quote_frag_meta` path and instead used a more principled subword-morphology variant: tiny shared first/last-byte embeddings for SentencePiece pieces, inspired by classic subword-feature literature such as Bojanowski et al. on subword representations. This keeps the change bounded, tokenizer-derived, and aimed directly at punctuation/quote boundaries plus short continuation fragments.","research_queries":["autoresearch/results.tsv recent best and failed runs","records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md","records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","Bojanowski 2017 enriching word vectors with subword information","character-aware neural language models prefix suffix embeddings"],"description":"loop:edge_byte_adapter12","hypothesis":"Boundary-sensitive punctuation and quote pieces are often distinguished by edge bytes, while short continuation fragments like `ov` share useful prefix/suffix byte regularities with related subwords. A zero-init low-rank edge-byte adapter should let the model exploit those regularities with much less brittleness than manual quote/dot buckets, improving the diagnostics buckets that currently dominate error.","novelty_vs_prior_art":"This is not the earlier manual `quote_frag_meta` feature expansion and not the reverted trainable lexical bigram path. It adds shared learned first/last-byte embeddings plus hidden-state projections, giving a tokenizer-aware morphology signal that is more principled, more parameter-efficient, and less token-specific than bespoke punctuation flags or direct bigram tables.","files_touched":["train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index ae2b27cfcd35e636c90918e09be835e76e5b6b98..8646574cd294b1bc85eb88fbf8588911c7dc449d
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -91,6 +91,7 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    token_edge_dim: int = int(os.environ.get("TOKEN_EDGE_DIM", 12))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -136,7 +137,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj",
+     ).split(",")
+     if pattern
+ )
+@@ -411,7 +412,8 @@
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, first_byte_lut: np.ndarray, last_byte_lut: np.ndarray,
++                 token_edge_dim: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -421,13 +423,18 @@
+             raise ValueError(
+                 f"decoder_recurrence_tail_blocks must be positive, got {decoder_recurrence_tail_blocks}"
+             )
++        if token_edge_dim < 0:
++            raise ValueError(f"token_edge_dim must be non-negative, got {token_edge_dim}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.token_edge_dim = token_edge_dim
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+         self.output_token_feature_lut = mx.array(token_feature_lut[:vocab_size], dtype=COMPUTE_DTYPE)
++        self.first_byte_lut = mx.array(first_byte_lut, dtype=mx.int32)
++        self.last_byte_lut = mx.array(last_byte_lut, dtype=mx.int32)
+         self.num_encoder_layers = num_layers // 2
+         self.num_decoder_layers = num_layers - self.num_encoder_layers
+         if decoder_recurrence_tail_blocks > self.num_decoder_layers:
+@@ -454,6 +461,10 @@
+             (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+             dtype=mx.float32,
+         )
++        self.first_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
++        self.last_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
++        self.token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
++        self.prev_token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -468,6 +479,8 @@
+         ).astype(COMPUTE_DTYPE)
+         self.freeze(keys="token_feature_lut", recurse=False)
+         self.freeze(keys="output_token_feature_lut", recurse=False)
++        self.freeze(keys="first_byte_lut", recurse=False)
++        self.freeze(keys="last_byte_lut", recurse=False)
+ 
+     def softcap(self, logits: mx.array) -> mx.array:
+         c = self.logit_softcap
+@@ -493,6 +506,25 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
++    def token_edge_features_with_prev(self, input_ids: mx.array, dtype) -> tuple[mx.array, mx.array]:
++        if self.token_edge_dim <= 0:
++            empty = mx.zeros((input_ids.shape[0], input_ids.shape[1], 0), dtype=dtype)
++            return empty, empty
++        first_ids = self.first_byte_lut[input_ids]
++        last_ids = self.last_byte_lut[input_ids]
++        token_edge_features = mx.concatenate(
++            (
++                self.first_byte_emb[first_ids].astype(dtype),
++                self.last_byte_emb[last_ids].astype(dtype),
++            ),
++            axis=-1,
++        )
++        prev_token_edge_features = mx.concatenate(
++            (mx.zeros_like(token_edge_features[:, :1, :]), token_edge_features[:, :-1, :]),
++            axis=1,
++        )
++        return token_edge_features, prev_token_edge_features
++
+     def __call__(self, input_ids: mx.array) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+@@ -502,6 +534,12 @@
+         x = x + prev_token_features[:, :, 0:1] * self.prev_token_byte_scale.astype(x.dtype)[None, None, :]
+         x = x + prev_token_features[:, :, 1:2] * self.prev_token_space_scale.astype(x.dtype)[None, None, :]
+         x = x + prev_token_features[:, :, 2:3] * self.prev_token_boundary_scale.astype(x.dtype)[None, None, :]
++        token_edge_features, prev_token_edge_features = self.token_edge_features_with_prev(input_ids, x.dtype)
++        if self.token_edge_dim > 0:
++            # Shared edge-byte embeddings give punctuation- and fragment-heavy pieces a cheap
++            # morphology path without introducing a large token-specific adapter table.
++            x = x + token_edge_features @ self.token_edge_out_proj.astype(x.dtype)
++            x = x + prev_token_edge_features @ self.prev_token_edge_out_proj.astype(x.dtype)
+         x0 = x
+         skips: list[mx.array] = []
+ 
+@@ -837,13 +875,15 @@
+ 
+ def build_sentencepiece_luts(
+     sp: spm.SentencePieceProcessor, vocab_size: int
+-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
++) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+     sp_vocab_size = int(sp.vocab_size())
+     table_size = max(sp_vocab_size, vocab_size)
+     base_bytes_lut = np.zeros((table_size,), dtype=np.int16)
+     has_leading_space_lut = np.zeros((table_size,), dtype=np.bool_)
+     is_boundary_token_lut = np.ones((table_size,), dtype=np.bool_)
+     is_byte_token_lut = np.zeros((table_size,), dtype=np.bool_)
++    first_byte_lut = np.zeros((table_size,), dtype=np.int16)
++    last_byte_lut = np.zeros((table_size,), dtype=np.int16)
+     piece_char_count_lut = np.zeros((table_size,), dtype=np.float32)
+     piece_has_alpha_lut = np.zeros((table_size,), dtype=np.bool_)
+     piece_has_digit_lut = np.zeros((table_size,), dtype=np.bool_)
+@@ -862,8 +902,11 @@
+         if piece.startswith("▁"):
+             has_leading_space_lut[token_id] = True
+             piece = piece[1:]
+-        base_bytes_lut[token_id] = len(piece.encode("utf-8"))
++        piece_bytes = piece.encode("utf-8")
++        base_bytes_lut[token_id] = len(piece_bytes)
+         if piece:
++            first_byte_lut[token_id] = int(piece_bytes[0]) + 1
++            last_byte_lut[token_id] = int(piece_bytes[-1]) + 1
+             piece_char_count_lut[token_id] = float(len(piece))
+             piece_has_alpha_lut[token_id] = any(ch.isalpha() for ch in piece)
+             piece_has_digit_lut[token_id] = any(ch.isdigit() for ch in piece)
+@@ -890,7 +933,7 @@
+     feature_mean = token_features.mean(axis=0, keepdims=True)
+     feature_std = np.maximum(token_features.std(axis=0, keepdims=True), 1e-6)
+     token_feature_lut = np.ascontiguousarray((token_features - feature_mean) / feature_std, dtype=np.float32)
+-    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut
++    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut
+ 
+ 
+ def validate_dataset_tokenizer_pair(data_path: str, tokenizer_path: str) -> tuple[str, int, int | None]:
+@@ -1402,7 +1445,7 @@
+     )
+     val_tokens = load_validation_tokens(args.val_files, args.train_seq_len)
+ 
+-    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut = build_sentencepiece_luts(
++    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut = build_sentencepiece_luts(
+         sp, args.vocab_size
+     )
+ 
+@@ -1431,6 +1474,9 @@
+         decoder_recurrence_steps=args.decoder_recurrence_steps,
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
+         token_feature_lut=token_feature_lut,
++        first_byte_lut=first_byte_lut,
++        last_byte_lut=last_byte_lut,
++        token_edge_dim=args.token_edge_dim,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -1472,7 +1518,8 @@
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+         f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+-        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks}"
++        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
++        f"token_edge_dim:{args.token_edge_dim}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+
+tokens used
+80,417
+{"idea_family":"compression_tokenizer","research_summary":"Checked local loop history in `autoresearch/results.tsv`, the current diagnostics (`boundary_context` weakness; hard tokens `..`, `”`, `▁“`, `ov`), and prior-art READMEs for the naive baseline, SlidingWindowEval, and LoRA TTT. I avoided repeating the failed hand-authored `quote_frag_meta` path and instead used a more principled subword-morphology variant: tiny shared first/last-byte embeddings for SentencePiece pieces, inspired by classic subword-feature literature such as Bojanowski et al. on subword representations. This keeps the change bounded, tokenizer-derived, and aimed directly at punctuation/quote boundaries plus short continuation fragments.","research_queries":["autoresearch/results.tsv recent best and failed runs","records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md","records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","Bojanowski 2017 enriching word vectors with subword information","character-aware neural language models prefix suffix embeddings"],"description":"loop:edge_byte_adapter12","hypothesis":"Boundary-sensitive punctuation and quote pieces are often distinguished by edge bytes, while short continuation fragments like `ov` share useful prefix/suffix byte regularities with related subwords. A zero-init low-rank edge-byte adapter should let the model exploit those regularities with much less brittleness than manual quote/dot buckets, improving the diagnostics buckets that currently dominate error.","novelty_vs_prior_art":"This is not the earlier manual `quote_frag_meta` feature expansion and not the reverted trainable lexical bigram path. It adds shared learned first/last-byte embeddings plus hidden-state projections, giving a tokenizer-aware morphology signal that is more principled, more parameter-efficient, and less token-specific than bespoke punctuation flags or direct bigram tables.","files_touched":["train_gpt_mlx.py"]}

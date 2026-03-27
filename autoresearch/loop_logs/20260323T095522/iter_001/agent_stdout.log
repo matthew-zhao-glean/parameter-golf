@@ -1,0 +1,955 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d1b9f-68bb-7ca0-b7fb-3fd34ae30d93
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+One especially important current SOTA stack combines:
+
+- per-row int6 quantization with strong compression
+- larger MLP expansion enabled by compression savings
+- lightweight lexical/bigram features near the embedding layer
+- orthogonal initialization and scaled output projections
+- Muon plus weight decay chosen partly to improve quantization behavior
+- stochastic weight averaging to smooth the final quantized model
+
+Treat this as high-value inspiration, especially for compression-aware training and cheap lexical features, but do not merely clone it. Favor adjacent or more principled variants over direct imitation.
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Exploration Rule
+
+Do not get trapped in a local minimum around one idea family.
+
+- If the last two attempts were recurrence-focused, the next attempt must come from a different family.
+- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+- Incremental tweaks to an already-winning mechanism are lower priority than exploring a new mechanism with comparable upside.
+- Recurrence refinements are allowed only when fixing a concrete bug or when the controller explicitly permits that family.
+
+## Research Step
+
+Before proposing an edit, do a brief literature and prior-art pass.
+
+- Always inspect relevant local `records/` READMEs or current loop history first.
+- If web search is available, use it selectively for adjacent ideas, especially for `compression_tokenizer`, `test_time_compute`, and unusual architecture proposals.
+- Prefer a short targeted search over a broad unfocused survey.
+- In your final structured output, report what you checked and how it affected the proposed idea.
+
+## Diagnostics
+
+Use the controller-provided diagnostics summary from the current best run.
+
+- Treat the diagnostics as a failure profile, not just extra metadata.
+- Prefer ideas that target one or two concrete weak buckets rather than generic changes with no linkage to observed errors.
+- Examples of useful targets include long-context position buckets, token-class weaknesses, high-entropy tokens, repeat/copy behavior, or byte-length/tokenizer fragmentation effects.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+- Do not modify diagnostics, diagnostics logging, metric-reporting lines, or wrapper-visible output formats inside [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 1/6
+- Current best local result: val_bpb=1.87187435 description=loop:loop:prevtok_cache_eval256 artifact_bytes=7307078.
+
+Recent local results:
+- 2026-03-23T09:27:53+00:00 desc=loop:tune_warmdown_iters_1500 val_bpb=1.994625 status=keep artifact=7026016
+- 2026-03-23T10:54:38+00:00 desc=loop:loop:recent_copy_attn4r16 val_bpb=1.931056 status=keep artifact=7360956
+- 2026-03-23T12:08:42+00:00 desc=loop:tune_scalar_lr_0p049002 val_bpb=1.920865 status=keep artifact=7302529
+- 2026-03-23T13:15:22+00:00 desc=loop:loop:prevtok_cache_eval256 val_bpb=1.871874 status=keep artifact=7307078
+- 2026-03-23T14:39:20+00:00 desc=loop:tune_muon_momentum_warmup_steps_625 val_bpb=1.873141 status=keep artifact=7292407
+
+Prior loop attempts:
+- family=architecture_non_recurrent desc=loop:loop:feat_skip_router decision=revert status=keep val_bpb=1.924422 hypothesis=The current MLX model uses fixed tokenizer metadata near the embedding layer and LM head, but decoder skip routing is still driven only by hidden-state similarity. Adding a zero-init token-feature-conditioned term to the skip gate should let continuation, byte, and other fragmented tokens preserve lower-level lexical information through the encoder-decoder bridge, improving tokenizer-agnostic BPB with negligible artifact and train-cost impact. diagnostics=boundary_context:boundary_context avg_bpb=66637134.267; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_warmdown_iters_1500 decision=revert status=keep val_bpb=1.994921 hypothesis=Mutate WARMDOWN_ITERS from 1200 to 1500 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=69116448.674; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=test_time_compute desc=loop:loop:mscache_eval8x256 decision=revert status=keep val_bpb=1.931649 hypothesis=The prior unigram recent-token cache likely helps because FineWeb has both bursty very-local repeats and longer within-document lexical reuse. Mixing a short and long cache, then gating cache strength by the base model's uncertainty and the cache distribution's concentration, should keep the copy boost when repetition is real while reducing the over-copying risk of an always-on cache. diagnostics=boundary_context:boundary_context avg_bpb=66634363.419; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, .”; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_scalar_lr_0p049002 decision=revert status=keep val_bpb=1.921715 hypothesis=Mutate SCALAR_LR from 0.045796 to 0.049002 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66533565.756; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=architecture_non_recurrent desc=loop:loop:bigram_logit_rank16 decision=revert status=keep val_bpb=1.923737 hypothesis=A zero-init low-rank bigram logit head should cheaply capture next-token transition structure that the recent eval cache exposed as useful, especially around punctuation, quotes, and tokenizer-boundary continuations. Because it is trained jointly and lives inside the artifact, it may retain the local-copy benefit while avoiding the over-copying regressions seen in the stronger eval-cache variants. diagnostics=boundary_context:boundary_context avg_bpb=66596141.325; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, .”; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_muon_momentum_warmup_steps_625 decision=revert status=keep val_bpb=1.925779 hypothesis=Mutate MUON_MOMENTUM_WARMUP_STEPS from 500 to 625 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66687353.096; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=architecture_non_recurrent desc=loop:loop:recent_copy_feat4 decision=revert status=missing_diagnostics val_bpb=0.000000 hypothesis=A zero-init recent-token copy bias over the last 4 positions should internalize some of the gain from the strong eval-only recent-cache experiment while keeping train/eval behavior consistent and artifact cost negligible. Conditioning the copy strength on fixed token features should help punctuation, quotes, and continuation pieces benefit from short-range lexical reuse without needing a full cache distribution. crash_excerpt=Traceback (most recent call last): | ValueError: [reshape] Cannot reshape array of size 1024 into shape (8192,1).
+- family=optimizer_schedule desc=loop:tune_warmdown_iters_1500 decision=revert status=keep val_bpb=1.994625 hypothesis=Mutate WARMDOWN_ITERS from 1200 to 1500 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=69093173.892; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=architecture_non_recurrent desc=loop:loop:recent_copy_attn4r16 decision=revert status=keep val_bpb=1.931056 hypothesis=FineWeb has bursty local repetition that the best eval-only recent-token cache already exposed, but the current model only has fixed previous-token shifts and a bigram-style lexical bias. A tiny trained recent-copy attention path over the last 4 token embeddings should let the model internalize short-range copy/reuse behavior for punctuation, quotes, and fragmented continuation pieces without needing eval-only machinery or many extra parameters. diagnostics=boundary_context:boundary_context avg_bpb=66869339.355; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_scalar_lr_0p049002 decision=revert status=keep val_bpb=1.920865 hypothesis=Mutate SCALAR_LR from 0.045796 to 0.049002 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66503571.369; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, .”; avg_entropy=0.000
+- family=test_time_compute desc=loop:loop:prevtok_cache_eval256 decision=keep status=keep val_bpb=1.871874 hypothesis=The earlier unigram recent-cache win suggests FineWeb validation has exploitable short-range lexical reuse. Conditioning the eval-time cache on the previous token should specifically help punctuation, quotes, and continuation pieces where next-token choice is highly predecessor-dependent, while avoiding some of the over-copy behavior of a plain unigram cache. diagnostics=boundary_context:boundary_context avg_bpb=66654920.888; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_muon_momentum_warmup_steps_625 decision=keep status=keep val_bpb=1.873141 hypothesis=Mutate MUON_MOMENTUM_WARMUP_STEPS from 500 to 625 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66715487.375; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+
+Family constraint:
+No family is blocked this iteration, but prefer exploration over local hill-climbing.
+
+Current best diagnostics:
+boundary_context:boundary_context avg_bpb=66654920.888; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+
+Instructions for this iteration:
+1. Inspect the target file, current results, and local prior-art notes before deciding on a change.
+2. If search is available, do a short targeted literature search for the chosen idea family before editing.
+3. Make exactly one coherent improvement attempt in the target file.
+4. Do not run training yourself. The controller will run the experiment after you finish editing.
+5. Do not modify files outside the target file.
+6. Do not edit the autoresearch scripts or prompt files.
+7. Use the diagnostics to target a concrete weakness when possible instead of only optimizing the aggregate score.
+8. Keep the change bounded and explain why it is novel relative to existing prior art.
+9. Avoid repeating prior failed ideas unless you are explicitly fixing the failure mode and can state how.
+10. Your chosen `idea_family` must respect the family constraint.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment and fill in `research_summary` plus `research_queries`.
+
+mcp: glean_default starting
+2026-03-23T16:55:25.538063Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer resource_metadata=\"https://scio-prod-be.glean.com/.well-known/oauth-protected-resource/mcp/default\", error=\"invalid_token\", error_description=\"Authentication required\"" })
+mcp: glean_default failed: The glean_default MCP server is not logged in. Run `codex mcp login glean_default`.
+mcp startup: failed: glean_default
+exec
+/bin/zsh -lc "rg -n \"README|prior|mlx|prevtok|cache|tokenizer|compression|TTT|recur\" records autoresearch -g 'README*' -g '*.md' -g '*.txt'" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc 'git status --short' in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "pwd && rg --files records autoresearch | sed 's#"'^#/#'"'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 1ms:
+/Users/matthewzhao/workspace/parameter-golf
+/records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train.log
+/records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/submission.json
+/records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md
+/records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train_gpt.py
+/autoresearch/best_env_mlx_local-mlx.json
+/autoresearch/run_experiment.py
+/autoresearch/README.md
+/records/track_10min_16mb/2026-03-17_NaiveBaseline/train.log
+/records/track_10min_16mb/2026-03-17_NaiveBaseline/submission.json
+/records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md
+/records/track_10min_16mb/2026-03-17_NaiveBaseline/train_gpt.py
+/records/track_10min_16mb/2026-03-17_LoRA_TTT/submission.json
+/records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md
+/records/track_10min_16mb/2026-03-17_LoRA_TTT/train_gpt.py
+/records/track_10min_16mb/2026-03-17_LoRA_TTT/ablations.png
+/records/track_10min_16mb/2026-03-17_LoRA_TTT/train_v0.txt
+/records/track_10min_16mb/2026-03-17_LoRA_TTT/train_v1.txt
+/records/track_10min_16mb/2026-03-17_LoRA_TTT/train_v3.txt
+/records/track_10min_16mb/2026-03-17_LoRA_TTT/train_v2.txt
+ succeeded in 2ms:
+ M train_gpt_mlx.py
+?? .train_gpt_mlx.py.swp
+?? autoresearch/
+ succeeded in 2ms:
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:7:This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:11:Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:19:- depth recurrence
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:22:- bitnets or other compression-friendly parameterizations
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:23:- tokenizer changes if they are handled correctly
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:40:- per-row int6 quantization with strong compression
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:41:- larger MLP expansion enabled by compression savings
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:47:Treat this as high-value inspiration, especially for compression-aware training and cheap lexical features, but do not merely clone it. Favor adjacent or more principled variants over direct imitation.
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:55:- new forms of test-time compute beyond the existing LoRA TTT approach
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:56:- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:57:- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:61:For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:67:- If the last two attempts were recurrence-focused, the next attempt must come from a different family.
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:68:- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:69:- Incremental tweaks to an already-winning mechanism are lower priority than exploring a new mechanism with comparable upside.
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:74:Before proposing an edit, do a brief literature and prior-art pass.
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:76:- Always inspect relevant local `records/` READMEs or current loop history first.
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:77:- If web search is available, use it selectively for adjacent ideas, especially for `compression_tokenizer`, `test_time_compute`, and unusual architecture proposals.
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:87:- Examples of useful targets include long-context position buckets, token-class weaknesses, high-entropy tokens, repeat/copy behavior, or byte-length/tokenizer fragmentation effects.
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:91:- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+This record captures `LoRA TTT`: the naive baseline model with document-aware LoRA test-time training at evaluation.
+
+## Method
+
+**Training** is identical to the naive baseline.
+
+**Evaluation** adds per-document LoRA test-time training (TTT). For each document in the validation set:
+1. Find document boundaries using BOS tokens
+2. Split the document into overlapping chunks (chunk_size=256 within eval_seq_len=1024 context windows)
+3. For each chunk, score it (accumulate loss/bytes for BPB), *then* train rank-8 LoRA adapters on that chunk's loss (so you only train on the context -- no leakage)
+4. Reset LoRA parameters between documents (no leakake across documents)
+
+Documents are batched (batch_size=64) and sorted by length for efficiency. The LoRA adapters target `lm_head`, `c_q`, and `c_v` projections in all transformer blocks. A single Adam optimizer with `lr=0.01, betas=(0.9, 0.95)` trains all LoRA parameters with one gradient step per chunk.
+
+## Notes
+
+This is very similar to [a record I submmited to the modded nano-gpt speedrun repo](https://samacquaviva.com/projects/nanogpt/).
+The major addition is to make the test-time training ~5x faster by using LoRAs: this let's you have per-sequence adaptation (no leaking between validation sequences) while still batching.
+
+This is not a heavily optimized run: I just wanted to plant the TTT seed.
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+This record implements sliding window evaluation, showing that eval strategies alone can provide significant improvements.
+
+**Note on `train_gpt.py`:** The included script contains some unused experimental code paths (QAT, looped architectures) that are **all disabled by default** and were not active during this run. Only the sliding window evaluation code (`eval_val_sliding`, `forward_logits`, `EVAL_STRIDE`, `EVAL_BATCH_SEQS`) is used. The command below shows the exact invocation.
+
+## Key Idea: Sliding Window Evaluation
+
+The baseline evaluates by chopping the validation set into non-overlapping 1024-token chunks. The problem is that the first token in each chunk has zero context. On average, each token gets ~512 tokens of context.
+
+Sliding window evaluation uses overlapping windows with a configurable stride. With `EVAL_STRIDE=64` and `TRAIN_SEQ_LEN=1024`, each window advances by 64 tokens, but only the rightmost 64 tokens (which have 960+ tokens of context) are scored. Every token in the validation set is scored exactly once, but with near-maximum context.
+
+## Results
+
+| Metric | Naive Baseline | This Submission |
+|---|---|---|
+| Pre-quant val_bpb | 1.2172 | 1.2196 |
+| **Post-quant val_bpb** | **1.2244** | **1.1925** |
+| **Improvement** | — | **-0.0319** |
+| Training steps | 13,780 | 13,450 |
+| Eval time (8xH100) | ~16s | 70s |
+| Artifact size | 15,863,489 bytes | 15,874,829 bytes |
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+This record captures an unlimited-compute non-record submission built from the current root `train_gpt.py`.
+
+This run is not intended to satisfy the 10-minute cutoff for the main leaderboard. It uses the same 9x512 SP-1024 tied-embedding baseline layout, but extends training to a 4-hour wallclock cap on `pgut3` while evaluating against the full 50k-document validation split every 20k steps.
+
+Configuration:
+- Track: `non-record`, unlimited compute, still under the `16,000,000` byte artifact cap
+- Layout: `VOCAB_SIZE=1024 NUM_LAYERS=9 MODEL_DIM=512 NUM_HEADS=8 NUM_KV_HEADS=4 MLP_MULT=2`
+- Tied output/input embeddings: `TIE_EMBEDDINGS=1`
+- Tied embedding LR: `TIED_EMBED_LR=0.05`
+- Batching: `TRAIN_BATCH_TOKENS=524288 TRAIN_SEQ_LEN=1024`
+- Validation cadence: `VAL_LOSS_EVERY=20000` on the full `fineweb_val_*` split
+
+Command (track-relevant params):
+```bash
+OMP_NUM_THREADS=1 \
+TORCH_NCCL_ASYNC_ERROR_HANDLING=1 \
+RUN_ID=train_gpt_pgut3_quasi10b_sp1024_4h_20260318_075102 \
+DATA_PATH=/tmp/fineweb_quasi10Bfrom50B_50keval_sp1024_v0/datasets/fineweb10B_sp1024 \
+TOKENIZER_PATH=/tmp/fineweb_quasi10Bfrom50B_50keval_sp1024_v0/tokenizers/fineweb_1024_bpe.model \
+VOCAB_SIZE=1024 \
+exec
+/bin/zsh -lc 'git diff -- train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..f5e0e1a 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -52,6 +52,12 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    diagnostic_max_batches: int = int(os.environ.get("DIAGNOSTIC_MAX_BATCHES", 16))
++    diagnostic_top_tokens: int = int(os.environ.get("DIAGNOSTIC_TOP_TOKENS", 12))
++    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
++    eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
++    eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -80,6 +86,8 @@ class Hyperparameters:
+     logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+exec
+/bin/zsh -lc "sed -n '980,1260p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '340,620p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        )
+    val_batch_seqs = val_batch_tokens // args.train_seq_len
+    total_seqs = (val_tokens.size - 1) // args.train_seq_len
+    total_batches = max((total_seqs + val_batch_seqs - 1) // val_batch_seqs, 1)
+    if args.val_max_batches > 0:
+        total_batches = min(total_batches, args.val_max_batches)
+    total_loss_sum = 0.0
+    total_tokens = 0.0
+    total_bytes = 0.0
+    batch_starts = range(0, total_seqs, val_batch_seqs)
+    for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+        if batch_idx > total_batches:
+            break
+        batch_seq_end = min(batch_seq_start + val_batch_seqs, total_seqs)
+        raw_start = batch_seq_start * args.train_seq_len
+        raw_end = batch_seq_end * args.train_seq_len + 1
+        chunk = val_tokens[raw_start:raw_end]
+        x_np = chunk[:-1].reshape(-1, args.train_seq_len)
+        y_np = chunk[1:].reshape(-1, args.train_seq_len)
+        x = mx.array(x_np, dtype=mx.int32)
+ succeeded in 0ms:
+        v = self.c_v(x).reshape(bsz, seqlen, self.num_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
+
+        q = self.rope(rms_norm(q).astype(COMPUTE_DTYPE))
+        k = self.rope(rms_norm(k).astype(COMPUTE_DTYPE))
+        q = q * self.q_gain.astype(q.dtype)[None, :, None, None]
+        y = mx.fast.scaled_dot_product_attention(q, k, v, scale=self.scale, mask="causal")
+        y = y.transpose(0, 2, 1, 3).reshape(bsz, seqlen, dim)
+        return self.proj(y)
+
+
+class MLP(nn.Module):
+    # Baseline MLP uses relu^2 instead of GELU/SiLU. It is cheap and works well in this setup.
+    def __init__(self, dim: int, mlp_mult: int):
+        super().__init__()
+        hidden = dim * mlp_mult
+        self.fc = CastedLinear(dim, hidden)
+        self.proj = CastedLinear(hidden, dim)
+
+    def __call__(self, x: mx.array) -> mx.array:
+        x = nn.relu(self.fc(x))
+exec
+/bin/zsh -lc "sed -n '620,980p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+            self.buffers[k] = buf
+            g_eff = g + momentum * buf
+            g_ortho = zeropower_newtonschulz5(g_eff, self.args.muon_backend_steps)
+            scale = math.sqrt(max(1.0, float(p.shape[0]) / float(p.shape[1])))
+            out[k] = p - lr * (g_ortho * scale).astype(p.dtype)
+        return out
+
+
+class SplitOptimizers:
+    # - embeddings: Adam with the tied-embedding LR
+    # - block matrices (2D): Muon
+    # - control tensors: separate Adam with a boosted LR
+    # - remaining block scalars: Adam
+    # This preserves the high-level optimization behavior even though MLX internals differ.
+    def __init__(self, model: GPT, args: Hyperparameters):
+        self.args = args
+        params = dict(tree_flatten(model.parameters()))
+        self.embed_key = "tok_emb.weight"
+        self.matrix_keys = [
+            k
+exec
+/bin/zsh -lc 'rg -n "def eval_val|prev_token_cache|token_nlls|build_sentencepiece_luts|class GPT|class Block|diagnostics_headline|compile" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+58:    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+59:    eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
+60:    eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
+363:class Block(nn.Module):
+401:class GPT(nn.Module):
+577:    def token_nlls(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+835:def build_sentencepiece_luts(
+945:    compiled_loss_and_grad,
+953:        loss, grads = compiled_loss_and_grad(x, y)
+962:def eval_val(
+964:    compiled_token_nlls,
+1001:        batch_losses = compiled_token_nlls(x, y).astype(mx.float32)
+1004:        if args.eval_prev_token_cache_size > 0 and args.eval_prev_token_cache_mix > 0.0:
+1005:            loss_np = apply_prev_token_cache_nlls(
+1010:                args.eval_prev_token_cache_size,
+1011:                args.eval_prev_token_cache_mix,
+1012:                args.eval_prev_token_cache_min_count,
+1034:def apply_prev_token_cache_nlls(
+1143:def diagnostics_headline(diag: dict[str, object]) -> str:
+1156:    compiled_loss,
+🌐 Searching the web...
+🌐 Searched: adaptive neural cache language model entropy gated cache recent token punctuation continuation subword
+🌐 Searching the web...
+🌐 Searched: site:arxiv.org neural cache language model adaptive caching language model paper
+exec
+/bin/zsh -lc "sed -n '1,40p' autoresearch/results.tsv" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+timestamp	commit	backend	script	run_id	metric_name	val_bpb	artifact_bytes	status	description	log_path
+2026-03-20T06:50:02+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065002z	missing	0.00000000	50195	crash	baseline local mlx	autoresearch/logs/mlx_20260320t065002z.log
+2026-03-20T10:32:57+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065032z	final_int8_zlib_roundtrip_exact	8.28069876	5141583	keep	baseline local mlx	autoresearch/logs/mlx_20260320t065032z.log
+2026-03-20T19:50:51+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t193451z	final_int8_zlib_roundtrip_exact	2.17165901	7077574	keep	baseline local mlx fast	autoresearch/logs/mlx_20260320t193451z.log
+2026-03-20T21:03:20+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t205111z	missing	0.00000000	51688	crash	loop:recur6_shared_core	autoresearch/logs/mlx_20260320t205111z.log
+2026-03-20T21:18:06+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t210452z	final_int8_zlib_roundtrip_exact	2.18645483	7090798	keep	loop:skip_rms_norm	autoresearch/logs/mlx_20260320t210452z.log
+2026-03-20T21:34:12+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t211952z	final_int8_zlib_roundtrip_exact	2.16991185	7078014	keep	loop:loop:last_block_recur1	autoresearch/logs/mlx_20260320t211952z.log
+2026-03-20T22:07:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t215243z	final_int8_zlib_roundtrip_exact	2.16868237	7079932	keep	loop:loop:train_recur_scale	autoresearch/logs/mlx_20260320t215243z.log
+2026-03-20T22:22:28+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t220834z	final_int8_zlib_roundtrip_exact	2.16808440	7089741	keep	loop:loop:token_recur_gate	autoresearch/logs/mlx_20260320t220834z.log
+2026-03-20T22:37:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t222334z	final_int8_zlib_roundtrip_exact	2.16719703	7092596	keep	loop:loop:delta_recur_gate	autoresearch/logs/mlx_20260320t222334z.log
+2026-03-20T22:54:10+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t224002z	final_int8_zlib_roundtrip_exact	2.03463047	7206334	keep	loop:loop:causal_shift_mix	autoresearch/logs/mlx_20260320t224002z.log
+2026-03-20T23:09:59+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t225541z	final_int8_zlib_roundtrip_exact	1.99124863	7201940	keep	loop:loop:control_lr_boost	autoresearch/logs/mlx_20260320t225541z.log
+2026-03-20T23:26:08+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t231055z	final_int8_zlib_roundtrip_exact	1.98093028	7256851	keep	loop:loop:loop:embed_shift_lexical	autoresearch/logs/mlx_20260320t231055z.log
+2026-03-20T23:46:39+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t233132z	final_int8_zlib_roundtrip_exact	1.99274353	7258629	keep	loop:loop:eval_adaptive_recur	autoresearch/logs/mlx_20260320t233132z.log
+2026-03-21T00:07:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t234639z	final_int8_zlib_roundtrip_exact	2.02974263	6936520	keep	loop:tune_warmdown_iters_1500	autoresearch/logs/mlx_20260320t234639z.log
+2026-03-21T07:14:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t000751z	final_int8_zlib_roundtrip_exact	1.98512113	7312931	keep	loop:loop:embed_bigram_gate	autoresearch/logs/mlx_20260321t000751z.log
+2026-03-21T07:28:45+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t071438z	final_int8_zlib_roundtrip_exact	1.97881493	7254765	keep	loop:tune_scalar_lr_0p0428	autoresearch/logs/mlx_20260321t071438z.log
+2026-03-21T10:41:22+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t085610z	final_int8_zlib_roundtrip_exact	1.97398075	7251364	keep	loop:loop:decoder_tail_recur2	autoresearch/logs/mlx_20260321t085610z.log
+2026-03-21T13:07:23+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t104122z	final_int8_zlib_roundtrip_exact	1.97621268	7229225	keep	loop:tune_muon_momentum_warmup_steps_625	autoresearch/logs/mlx_20260321t104122z.log
+2026-03-21T19:22:47+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t190703z	final_int8_zlib_roundtrip_exact	1.93317974	7219766	keep	loop:loop:skip_token_gate	autoresearch/logs/mlx_20260321t190703z.log
+exec
+/bin/zsh -lc "rg -n \"prevtok_cache_eval256|bigram_logit_rank16|byte_meta_adapters|compression_tokenizer|evaluation|architecture_non_recurrent|test_time_compute\" autoresearch/loop_logs -g 'summary.json' -g 'agent_last_message.json'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+autoresearch/loop_logs/20260323T001758/iter_001/agent_last_message.json:1:{"idea_family":"architecture_non_recurrent","research_summary":"Checked `autoresearch/results.tsv` and the local record READMEs for `LoRA_TTT` and `SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit` first. That ruled out repeating eval-only document adaptation or sliding-window work and suggested focusing on a cheap artifact-baked local-copy mechanism because the best MLX result is still the eval-only recent-cache variant. I also did a short literature pass on continuous cache / pointer-style language modeling; that reinforced the idea that short-range lexical reuse is real, but instead of another eval-time cache I implemented a tiny trainable recent-token copy head inside the model artifact.","research_queries":["autoresearch/results.tsv recent best mlx experiments","records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","\"Improving Neural Language Models with a Continuous Cache\"","\"Pointer Sentinel Mixture Models\" language model"],"description":"loop:recent_copy_feat4","hypothesis":"A zero-init recent-token copy bias over the last 4 positions should internalize some of the gain from the strong eval-only recent-cache experiment while keeping train/eval behavior consistent and artifact cost negligible. Conditioning the copy strength on fixed token features should help punctuation, quotes, and continuation pieces benefit from short-range lexical reuse without needing a full cache distribution.","novelty_vs_prior_art":"This is not the existing eval-time cache, not LoRA TTT, and not the failed low-rank bigram head. It bakes a short-window lexical copy prior directly into training via feature-conditioned per-offset logits, with nearest-occurrence overwrite semantics rather than a hidden-state similarity cache or generic transition matrix.","files_touched":["train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260321T120557/iter_001/agent_last_message.json:1:{"idea_family":"architecture_non_recurrent","description":"loop:skip_token_gate","hypothesis":"The encoder-decoder skip path currently adds the same encoder state to every token in a decoder stage. Adding zero-init token-conditioned gates that look at both the current decoder state and the candidate skip state should let the model retrieve encoder memory only where it helps, improving compression without adding new matrix weights or changing initialization behavior much.","novelty_vs_prior_art":"This is not another recurrence tweak or optimizer mutation: it adds learned per-token routing on the existing U-net-style skip connections, whereas prior local work gated decoder-tail recurrence or added fixed lexical shift paths. The mechanism is selective skip retrieval rather than extra shared-depth compute.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260322T212801/iter_001/agent_last_message.json:1:{"idea_family":"architecture_non_recurrent","research_summary":"Checked local loop history in `autoresearch/results.tsv`, plus the record READMEs for `2026-03-17_LoRA_TTT` and `2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit`, and inspected `train_gpt_mlx.py` around the current tokenizer-metadata paths, skip routing, recurrence, and evaluation stack. The recent wins already use tokenizer metadata at the embedding/logit layers and a recent-token eval cache, but there was no token-class-aware routing inside the encoder-decoder skip path. I also did a short targeted literature pass on conditional computation and token routing: `Learning to Skip for Language Modeling` and `CoLT5` both reinforced the idea that token-dependent routing can help by allocating extra representational capacity to harder tokens. That pushed this iteration toward a cheap continuous router on existing skip connections rather than another eval-only cache tweak or another tokenizer-head feature change.","research_queries":["local: autoresearch/results.tsv recent MLX loop rows and best result","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","local: train_gpt_mlx.py skip gating, token_feature_lut, eval_val, recurrence","web: \"Learning to Skip for Language Modeling\" arXiv 2311.15436","web: \"CoLT5 conditional computation token routing\" arXiv 2303.09752"],"description":"loop:feat_skip_router","hypothesis":"The current MLX model uses fixed tokenizer metadata near the embedding layer and LM head, but decoder skip routing is still driven only by hidden-state similarity. Adding a zero-init token-feature-conditioned term to the skip gate should let continuation, byte, and other fragmented tokens preserve lower-level lexical information through the encoder-decoder bridge, improving tokenizer-agnostic BPB with negligible artifact and train-cost impact.","novelty_vs_prior_art":"This is not the existing metadata-outproj/logit-bilinear path, and it is not a full dynamic-skip architecture like SkipLayer or CoLT5. It is a much cheaper variant: continuous token-class-aware routing over already-present skip connections, using fixed SentencePiece features to decide where extra preserved detail is worth spending.","files_touched":["train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260322T122451/iter_001/agent_last_message.json:1:{"idea_family":"compression_tokenizer","research_summary":"Checked local prior art first: `autoresearch/results.tsv`, current `train_gpt_mlx.py`, and record READMEs for LoRA TTT, sliding-window eval, and the 16MB non-record baseline. Recent wins in this MLX branch came from fixed tokenizer metadata (`byte_meta_adapters`, `token_meta_outproj`, `meta_logit_bilinear`), but those features are still mostly structural: byte mass, boundary, continuation, and byte-token flags. I also did a short targeted literature pass on character/subword-aware language modeling. ACL papers such as Character-Word LSTM Language Models (https://aclanthology.org/E17-1040/), Reusing Weights in Subword-Aware Neural Language Models (https://aclanthology.org/N18-1128/), and Inducing Character-level Structure in Subword-based Language Models (https://aclanthology.org/2023.findings-acl.770/) all support the general idea that lightweight character-level signals can complement subword tokens. That pushed me toward a cheap tokenizer-LUT extension rather than a heavier char encoder or another eval-only trick.","research_queries":["local: inspect autoresearch/results.tsv and recent loop history for kept/reverted MLX ideas","local: read records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: read records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","local: read records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md","web: site:aclanthology.org character-aware neural language models subword features","web: site:aclanthology.org subword-aware neural language models character features"],"description":"loop:charclass_meta_lut","hypothesis":"The current tokenizer metadata captures fragmentation structure but not the lexical composition of each SentencePiece token. Adding fixed char-class features such as character count, alpha/digit/punctuation, uppercase, and non-ASCII flags should let the existing metadata adapters and bilinear logit bias better distinguish token classes that compress differently under a tokenizer-agnostic BPB metric, at negligible artifact and train-cost overhead.","novelty_vs_prior_art":"This is not another recurrence, optimizer, or eval-routing tweak, and it does not just clone the existing metadata stack. The change keeps the same lightweight fixed-feature mechanism but broadens it from boundary/byte statistics to coarse lexical piece composition, which current local attempts do not encode.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260320T153855/iter_001/agent_last_message.json:1:{"idea_family":"architecture_non_recurrent","description":"loop:causal_shift_mix","hypothesis":"Add a zero-initialized per-channel causal token-shift path inside every block so the model can cheaply interpolate each state toward the previous token before attention/MLP. This gives the small SP1024 model an explicit bigram/local-smoothing mechanism at negligible artifact cost while preserving exact baseline behavior at initialization.","novelty_vs_prior_art":"This is not the existing recurrence line, LoRA TTT, sliding-window eval, or Muon/warmdown tuning. It adds a new non-recurrent in-block causal FIR-style mixer with only dim-sized control vectors, targeting local token continuity rather than extra depth or evaluation-time adaptation.","files_touched":["train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260321T164736/iter_001/agent_last_message.json:1:{"idea_family":"evaluation","research_summary":"Checked local MLX loop history plus record READMEs, especially records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md and 2026-03-19_WarmdownQuantization/README.md. Those confirmed plain non-overlapping validation is a known weak point, but full dense sliding-window eval is already established prior art. I also did a short web check on Hugging Face's fixed-length-model perplexity guidance, which reinforces that strided/overlapping evaluation mainly fixes the low-context bias at chunk boundaries. Based on that, I avoided cloning full stride-64 sliding eval and instead implemented a cheaper prefix-rescoring variant that only re-scores each chunk's weakest low-context prefix with a shifted window.","research_queries":["local: autoresearch/results.tsv recent mlx iterations","local: records/track_10min_16mb/*/README.md for eval and context prior art","Hugging Face transformers perplexity fixed-length models stride","Hugging Face perplexity sliding window context window docs"],"description":"loop:eval_prefix_rescore256","hypothesis":"The current MLX validation path under-scores quality by evaluating each 1024-token block independently, where the first tokens in every block see very little left context. Re-scoring only the first 256 targets of each block inside a shifted full-length window should recover much of sliding-window's context benefit at far lower eval cost, improving challenge-valid val_bpb without changing training or artifact bytes.","novelty_vs_prior_art":"This is not full sliding-window evaluation and not evaluation-time training. It is a bounded boundary-correction scheme: every token is still scored exactly once, but only the chunk-prefix tokens that suffer the worst context truncation are reassigned to rescue windows. That targets the known failure mode more directly and cheaply than the existing stride-everywhere prior art.","files_touched":["train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260320T162847/iter_001/agent_last_message.json:1:{"idea_family":"test_time_compute","description":"loop:eval_adaptive_recur","hypothesis":"The learned final-block recurrence gate already identifies token states that still want refinement after the trained forward pass. Reusing that router at evaluation for one extra damped recurrence step only on high-gate tokens should add selective test-time depth without increasing train cost or artifact size, improving val_bpb if the gate is a good hardness signal.","novelty_vs_prior_art":"This is not LoRA test-time training or sliding-window scoring: it adds no adapter weights, no gradient updates, and no extra context. It repurposes the model's existing learned recurrence router as an eval-only compute allocator, which is a different test-time compute mechanism from the prior art listed.","files_touched":["train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260322T122451/iter_005/agent_last_message.json:1:{"idea_family":"test_time_compute","research_summary":"Checked local prior art first: `autoresearch/results.tsv` showed recent wins came from tokenizer metadata (`charclass_meta_lut`, `meta_logit_bilinear`) while eval-only changes like `doc_causal_eval` and `doc_slide_eval256` underperformed. Read the record READMEs for `2026-03-17_LoRA_TTT` and `2026-03-19_SlidingWindowEval`; the public test-time-compute prior art here is gradient-based LoRA adaptation plus richer-context scoring, not cache-based adaptation. I then did a short targeted literature pass on cache LMs; Grave et al.'s continuous cache model and pointer/pointer-mixture LM work support the idea that recent-context reuse can improve token prediction without backprop. That pushed this iteration toward a bounded evaluation-time recent-token cache mixture rather than another tokenizer feature or schedule tweak. No controller diagnostics were available, so I targeted a general document-local repetition weakness common in web text.","research_queries":["local: autoresearch/results.tsv recent MLX loop history","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","web: neural cache model language modeling paper","web: pointer sentinel mixture model language model paper"],"description":"loop:recent_cache_eval256","hypothesis":"FineWeb documents contain short-range entity and phrase repetition that the current MLX validator does not exploit beyond the base model forward pass. Adding a BOS-reset recent-token cache mixture at evaluation should provide cheap test-time adaptation for repeated local tokens, improving tokenizer-agnostic BPB without changing artifact bytes or train cost.","novelty_vs_prior_art":"This is not the existing LoRA TTT path and not another context-accounting tweak like sliding/doc-causal eval. It is a training-free, document-reset recency cache mixed directly into validation-time token probabilities, implemented as a lightweight unigram recent-context adapter rather than gradient updates or an architectural change.","files_touched":["train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260323T001758/iter_001/summary.json:3:  "idea_family": "architecture_non_recurrent",
+autoresearch/loop_logs/20260321T164736/iter_001/summary.json:3:  "idea_family": "evaluation",
+autoresearch/loop_logs/20260321T164736/iter_001/summary.json:4:  "research_summary": "Checked local MLX loop history plus record READMEs, especially records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md and 2026-03-19_WarmdownQuantization/README.md. Those confirmed plain non-overlapping validation is a known weak point, but full dense sliding-window eval is already established prior art. I also did a short web check on Hugging Face's fixed-length-model perplexity guidance, which reinforces that strided/overlapping evaluation mainly fixes the low-context bias at chunk boundaries. Based on that, I avoided cloning full stride-64 sliding eval and instead implemented a cheaper prefix-rescoring variant that only re-scores each chunk's weakest low-context prefix with a shifted window.",
+autoresearch/loop_logs/20260321T164736/iter_001/summary.json:13:  "novelty_vs_prior_art": "This is not full sliding-window evaluation and not evaluation-time training. It is a bounded boundary-correction scheme: every token is still scored exactly once, but only the chunk-prefix tokens that suffer the worst context truncation are reassigned to rescue windows. That targets the known failure mode more directly and cheaply than the existing stride-everywhere prior art.",
+autoresearch/loop_logs/20260322T122451/iter_001/summary.json:3:  "idea_family": "compression_tokenizer",
+autoresearch/loop_logs/20260322T122451/iter_001/summary.json:4:  "research_summary": "Checked local prior art first: `autoresearch/results.tsv`, current `train_gpt_mlx.py`, and record READMEs for LoRA TTT, sliding-window eval, and the 16MB non-record baseline. Recent wins in this MLX branch came from fixed tokenizer metadata (`byte_meta_adapters`, `token_meta_outproj`, `meta_logit_bilinear`), but those features are still mostly structural: byte mass, boundary, continuation, and byte-token flags. I also did a short targeted literature pass on character/subword-aware language modeling. ACL papers such as Character-Word LSTM Language Models (https://aclanthology.org/E17-1040/), Reusing Weights in Subword-Aware Neural Language Models (https://aclanthology.org/N18-1128/), and Inducing Character-level Structure in Subword-based Language Models (https://aclanthology.org/2023.findings-acl.770/) all support the general idea that lightweight character-level signals can complement subword tokens. That pushed me toward a cheap tokenizer-LUT extension rather than a heavier char encoder or another eval-only trick.",
+autoresearch/loop_logs/20260322T212801/iter_001/summary.json:3:  "idea_family": "architecture_non_recurrent",
+autoresearch/loop_logs/20260322T212801/iter_001/summary.json:4:  "research_summary": "Checked local loop history in `autoresearch/results.tsv`, plus the record READMEs for `2026-03-17_LoRA_TTT` and `2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit`, and inspected `train_gpt_mlx.py` around the current tokenizer-metadata paths, skip routing, recurrence, and evaluation stack. The recent wins already use tokenizer metadata at the embedding/logit layers and a recent-token eval cache, but there was no token-class-aware routing inside the encoder-decoder skip path. I also did a short targeted literature pass on conditional computation and token routing: `Learning to Skip for Language Modeling` and `CoLT5` both reinforced the idea that token-dependent routing can help by allocating extra representational capacity to harder tokens. That pushed this iteration toward a cheap continuous router on existing skip connections rather than another eval-only cache tweak or another tokenizer-head feature change.",
+autoresearch/loop_logs/20260320T153855/iter_001/summary.json:3:  "idea_family": "architecture_non_recurrent",
+autoresearch/loop_logs/20260320T153855/iter_001/summary.json:6:  "novelty_vs_prior_art": "This is not the existing recurrence line, LoRA TTT, sliding-window eval, or Muon/warmdown tuning. It adds a new non-recurrent in-block causal FIR-style mixer with only dim-sized control vectors, targeting local token continuity rather than extra depth or evaluation-time adaptation.",
+autoresearch/loop_logs/20260320T162847/iter_001/summary.json:3:  "idea_family": "test_time_compute",
+autoresearch/loop_logs/20260320T162847/iter_001/summary.json:5:  "hypothesis": "The learned final-block recurrence gate already identifies token states that still want refinement after the trained forward pass. Reusing that router at evaluation for one extra damped recurrence step only on high-gate tokens should add selective test-time depth without increasing train cost or artifact size, improving val_bpb if the gate is a good hardness signal.",
+exec
+/bin/zsh -lc "sed -n '1,220p' autoresearch/loop_logs/20260322T000308/iter_005/agent_last_message.json" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+{"idea_family":"evaluation","research_summary":"Checked local prior art first: the current loop history shows two recent evaluation attempts failed (`uncertain_eval_tail`, `eval_prefix_rescore256`), while the records README for LoRA TTT reports a meaningful gain from document-isolated evaluation and the SlidingWindowEval README attributes large gains to giving each scored token more relevant left context. I also did a short targeted web pass on packed/document-bounded attention masks and selective eval compute; the useful takeaway was not a new algorithm but support for the basic premise that context quality matters more than naive flat-stream chunking. That pushed this iteration toward a bounded, correctness-oriented eval change instead of another compression-tokenizer tweak or another speculative recurrence refinement.","research_queries":["records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","autoresearch/results.tsv recent loop rows","packed sequence transformer attention mask document boundaries training language model arxiv","sequence packing document boundary attention mask language model training arxiv","MLX scaled_dot_product_attention mask array docs"],"description":"loop:doc_causal_eval","hypothesis":"The current MLX validator scores each non-overlapping 1024-token block as a flat stream, so tokens that appear after a BOS inside the block can still attend to irrelevant tokens from the previous document. Applying a BOS-aware document-causal mask during evaluation should recover some of the doc-isolated context gain seen in prior art, improving challenge-valid val_bpb without changing train cost or artifact bytes.","novelty_vs_prior_art":"This is not full sliding-window eval and not LoRA TTT. It is a cheaper middle ground: keep the existing batched non-overlapping evaluation, but make attention respect document boundaries inside each block via a BOS-derived causal mask. That targets cross-document contamination directly rather than spending extra passes or extra trainable test-time compute.","files_touched":["train_gpt_mlx.py"]}
+exec
+/bin/zsh -lc "sed -n '1,220p' autoresearch/loop_logs/20260323T095522/iter_001/agent_last_message.json" in /Users/matthewzhao/workspace/parameter-golf exited 1 in 0ms:
+sed: autoresearch/loop_logs/20260323T095522/iter_001/agent_last_message.json: No such file or directory
+exec
+/bin/zsh -lc "rg -n \"doc_causal_eval|eval_prefix_rescore256|uncertain_eval_tail|prevtok_cache_eval256\" autoresearch/loop_logs -g 'agent_last_message.json' -g 'summary.json'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+autoresearch/loop_logs/20260321T164736/iter_001/agent_last_message.json:1:{"idea_family":"evaluation","research_summary":"Checked local MLX loop history plus record READMEs, especially records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md and 2026-03-19_WarmdownQuantization/README.md. Those confirmed plain non-overlapping validation is a known weak point, but full dense sliding-window eval is already established prior art. I also did a short web check on Hugging Face's fixed-length-model perplexity guidance, which reinforces that strided/overlapping evaluation mainly fixes the low-context bias at chunk boundaries. Based on that, I avoided cloning full stride-64 sliding eval and instead implemented a cheaper prefix-rescoring variant that only re-scores each chunk's weakest low-context prefix with a shifted window.","research_queries":["local: autoresearch/results.tsv recent mlx iterations","local: records/track_10min_16mb/*/README.md for eval and context prior art","Hugging Face transformers perplexity fixed-length models stride","Hugging Face perplexity sliding window context window docs"],"description":"loop:eval_prefix_rescore256","hypothesis":"The current MLX validation path under-scores quality by evaluating each 1024-token block independently, where the first tokens in every block see very little left context. Re-scoring only the first 256 targets of each block inside a shifted full-length window should recover much of sliding-window's context benefit at far lower eval cost, improving challenge-valid val_bpb without changing training or artifact bytes.","novelty_vs_prior_art":"This is not full sliding-window evaluation and not evaluation-time training. It is a bounded boundary-correction scheme: every token is still scored exactly once, but only the chunk-prefix tokens that suffer the worst context truncation are reassigned to rescue windows. That targets the known failure mode more directly and cheaply than the existing stride-everywhere prior art.","files_touched":["train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260321T120557/iter_005/agent_last_message.json:1:{"idea_family":"test_time_compute","research_summary":"Reviewed `train_gpt_mlx.py` and the recent local autoresearch log. The current file already has learned decoder-tail recurrence and a previously reverted eval-time adaptive recurrence that reused the learned gate. Recent wins came from skip-token gating and scalar-LR tuning; no uncertainty-driven eval routing exists yet.","research_queries":["local: inspect recent rows in autoresearch/results.tsv","local: inspect decoder recurrence, skip gating, and eval paths in train_gpt_mlx.py","local: check prior failed eval_adaptive_recur mechanism for overlap"],"description":"loop:uncertain_eval_tail","hypothesis":"Some tokens remain uncertain after the trained forward pass even when the learned recurrence gate stays conservative. Spending one extra decoder-tail pass only on low-confidence tokens during evaluation should add useful selective depth without changing train cost or artifact bytes, improving val_bpb if predictive uncertainty is a better hardness signal than the learned router alone.","novelty_vs_prior_art":"This differs from the earlier `eval_adaptive_recur` attempt by routing extra eval compute from model confidence derived from the current logits, not from the learned recurrence gate. It also adds no new trainable parameters, so it isolates a test-time-compute hypothesis instead of another training-time architectural tweak.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260321T164736/iter_001/summary.json:11:  "description": "loop:loop:eval_prefix_rescore256",
+autoresearch/loop_logs/20260321T120557/iter_005/summary.json:4:  "description": "loop:loop:uncertain_eval_tail",
+autoresearch/loop_logs/20260322T122451/iter_005/agent_last_message.json:1:{"idea_family":"test_time_compute","research_summary":"Checked local prior art first: `autoresearch/results.tsv` showed recent wins came from tokenizer metadata (`charclass_meta_lut`, `meta_logit_bilinear`) while eval-only changes like `doc_causal_eval` and `doc_slide_eval256` underperformed. Read the record READMEs for `2026-03-17_LoRA_TTT` and `2026-03-19_SlidingWindowEval`; the public test-time-compute prior art here is gradient-based LoRA adaptation plus richer-context scoring, not cache-based adaptation. I then did a short targeted literature pass on cache LMs; Grave et al.'s continuous cache model and pointer/pointer-mixture LM work support the idea that recent-context reuse can improve token prediction without backprop. That pushed this iteration toward a bounded evaluation-time recent-token cache mixture rather than another tokenizer feature or schedule tweak. No controller diagnostics were available, so I targeted a general document-local repetition weakness common in web text.","research_queries":["local: autoresearch/results.tsv recent MLX loop history","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","web: neural cache model language modeling paper","web: pointer sentinel mixture model language model paper"],"description":"loop:recent_cache_eval256","hypothesis":"FineWeb documents contain short-range entity and phrase repetition that the current MLX validator does not exploit beyond the base model forward pass. Adding a BOS-reset recent-token cache mixture at evaluation should provide cheap test-time adaptation for repeated local tokens, improving tokenizer-agnostic BPB without changing artifact bytes or train cost.","novelty_vs_prior_art":"This is not the existing LoRA TTT path and not another context-accounting tweak like sliding/doc-causal eval. It is a training-free, document-reset recency cache mixed directly into validation-time token probabilities, implemented as a lightweight unigram recent-context adapter rather than gradient updates or an architectural change.","files_touched":["train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260322T122451/iter_005/summary.json:4:  "research_summary": "Checked local prior art first: `autoresearch/results.tsv` showed recent wins came from tokenizer metadata (`charclass_meta_lut`, `meta_logit_bilinear`) while eval-only changes like `doc_causal_eval` and `doc_slide_eval256` underperformed. Read the record READMEs for `2026-03-17_LoRA_TTT` and `2026-03-19_SlidingWindowEval`; the public test-time-compute prior art here is gradient-based LoRA adaptation plus richer-context scoring, not cache-based adaptation. I then did a short targeted literature pass on cache LMs; Grave et al.'s continuous cache model and pointer/pointer-mixture LM work support the idea that recent-context reuse can improve token prediction without backprop. That pushed this iteration toward a bounded evaluation-time recent-token cache mixture rather than another tokenizer feature or schedule tweak. No controller diagnostics were available, so I targeted a general document-local repetition weakness common in web text.",
+autoresearch/loop_logs/20260322T000308/iter_005/agent_last_message.json:1:{"idea_family":"evaluation","research_summary":"Checked local prior art first: the current loop history shows two recent evaluation attempts failed (`uncertain_eval_tail`, `eval_prefix_rescore256`), while the records README for LoRA TTT reports a meaningful gain from document-isolated evaluation and the SlidingWindowEval README attributes large gains to giving each scored token more relevant left context. I also did a short targeted web pass on packed/document-bounded attention masks and selective eval compute; the useful takeaway was not a new algorithm but support for the basic premise that context quality matters more than naive flat-stream chunking. That pushed this iteration toward a bounded, correctness-oriented eval change instead of another compression-tokenizer tweak or another speculative recurrence refinement.","research_queries":["records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","autoresearch/results.tsv recent loop rows","packed sequence transformer attention mask document boundaries training language model arxiv","sequence packing document boundary attention mask language model training arxiv","MLX scaled_dot_product_attention mask array docs"],"description":"loop:doc_causal_eval","hypothesis":"The current MLX validator scores each non-overlapping 1024-token block as a flat stream, so tokens that appear after a BOS inside the block can still attend to irrelevant tokens from the previous document. Applying a BOS-aware document-causal mask during evaluation should recover some of the doc-isolated context gain seen in prior art, improving challenge-valid val_bpb without changing train cost or artifact bytes.","novelty_vs_prior_art":"This is not full sliding-window eval and not LoRA TTT. It is a cheaper middle ground: keep the existing batched non-overlapping evaluation, but make attention respect document boundaries inside each block via a BOS-derived causal mask. That targets cross-document contamination directly rather than spending extra passes or extra trainable test-time compute.","files_touched":["train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260322T000308/iter_005/summary.json:4:  "research_summary": "Checked local prior art first: the current loop history shows two recent evaluation attempts failed (`uncertain_eval_tail`, `eval_prefix_rescore256`), while the records README for LoRA TTT reports a meaningful gain from document-isolated evaluation and the SlidingWindowEval README attributes large gains to giving each scored token more relevant left context. I also did a short targeted web pass on packed/document-bounded attention masks and selective eval compute; the useful takeaway was not a new algorithm but support for the basic premise that context quality matters more than naive flat-stream chunking. That pushed this iteration toward a bounded, correctness-oriented eval change instead of another compression-tokenizer tweak or another speculative recurrence refinement.",
+autoresearch/loop_logs/20260322T000308/iter_005/summary.json:14:  "description": "loop:loop:doc_causal_eval",
+autoresearch/loop_logs/20260323T001758/iter_005/summary.json:10:  "description": "loop:loop:prevtok_cache_eval256",
+autoresearch/loop_logs/20260323T001758/iter_005/agent_last_message.json:1:{"idea_family":"test_time_compute","research_summary":"Checked local loop history in autoresearch/results.tsv, the current MLX script, and record notes in records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md and records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md. Recent local results showed a simple eval-only recent-token cache was strong, while a trained bigram head and stronger cache variants regressed. Current best diagnostics were unavailable, so I used the repeated nearby failure pattern instead: punctuation/quote/continuation tokens looked hard in recent attempts. I also did a short targeted web search around neural cache / pointer-mixture / PPM-style cache interpolation; that supported trying interpolation with a local cache, but I kept the implementation bounded and order-1 over recent token transitions rather than adding hidden-state memory or a full n-gram stack.","research_queries":["site:arxiv.org neural cache language model","site:arxiv.org pointer sentinel mixture model language model","PPM cache interpolation language modeling"],"description":"loop:prevtok_cache_eval256","hypothesis":"The earlier unigram recent-cache win suggests FineWeb validation has exploitable short-range lexical reuse. Conditioning the eval-time cache on the previous token should specifically help punctuation, quotes, and continuation pieces where next-token choice is highly predecessor-dependent, while avoiding some of the over-copy behavior of a plain unigram cache.","novelty_vs_prior_art":"This is not the earlier eval-only recent unigram cache and not the previously tried trained bigram logit head. It is an eval-only, previous-token-conditioned recent transition cache mixed directly into token probabilities, which is closer to a bounded order-1 PPM/pointer-style continuation cache than to the existing mechanisms.","files_touched":["train_gpt_mlx.py"]}
+🌐 Searching the web...
+🌐 Searched: site:aclanthology.org cache language model interpolation previous word subword paper
+🌐 Searching the web...
+🌐 Searched: site:aclanthology.org cache-based language model interpolation Kneser Ney recency paper
+exec
+/bin/zsh -lc "sed -n '1034,1098p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+def apply_prev_token_cache_nlls(
+    base_nlls: np.ndarray,
+    prev_ids_2d: np.ndarray,
+    tgt_ids_2d: np.ndarray,
+    vocab_size: int,
+    window: int,
+    mix: float,
+    min_count: int,
+) -> np.ndarray:
+    mixed_nlls = np.array(base_nlls, copy=True)
+    if window <= 0 or mix <= 0.0:
+        return mixed_nlls
+    mix = min(max(mix, 0.0), 0.95)
+    min_count = max(min_count, 1)
+    flat_offset = 0
+    for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
+        pair_counts = np.zeros((vocab_size, vocab_size), dtype=np.int16)
+        cond_totals = np.zeros((vocab_size,), dtype=np.int16)
+        recent_prev = np.zeros((window,), dtype=np.int16)
+        recent_tgt = np.zeros((window,), dtype=np.int16)
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -1045,2 +1045,6 @@
+         return mixed_nlls
++    # Absolute-discount backoff is a safer cache estimator than raw MLE counts:
++    # it preserves the strong exact-repeat signal of the previous-token cache
++    # while shrinking sparse transitions toward the row-local unigram history.
++    discount = 0.75
+     mix = min(max(mix, 0.0), 0.95)
+@@ -1051,2 +1055,4 @@
+         cond_totals = np.zeros((vocab_size,), dtype=np.int16)
++        successor_counts = np.zeros((vocab_size,), dtype=np.int16)
++        unigram_counts = np.zeros((vocab_size,), dtype=np.int16)
+         recent_prev = np.zeros((window,), dtype=np.int16)
+@@ -1057,5 +1063,13 @@
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+-            cond_total = int(cond_totals[int(prev_token)])
++            prev_i = int(prev_token)
++            tgt_i = int(tgt_token)
++            cond_total = int(cond_totals[prev_i])
+             if cond_total >= min_count:
+-                cached_prob = float(pair_counts[int(prev_token), int(tgt_token)]) / float(cond_total)
++                pair_count = int(pair_counts[prev_i, tgt_i])
++                discounted_prob = max(float(pair_count) - discount, 0.0) / float(cond_total)
++                backoff_prob = 0.0
++                if hist_len > 0:
++                    backoff_weight = discount * float(successor_counts[prev_i]) / float(cond_total)
++                    backoff_prob = backoff_weight * (float(unigram_counts[tgt_i]) / float(hist_len))
++                cached_prob = discounted_prob + backoff_prob
+                 if cached_prob > 0.0:
+@@ -1067,11 +1081,15 @@
+                 pair_counts[old_prev, old_tgt] -= 1
++                if pair_counts[old_prev, old_tgt] == 0:
++                    successor_counts[old_prev] -= 1
+                 cond_totals[old_prev] -= 1
++                unigram_counts[old_tgt] -= 1
+             else:
+                 hist_len += 1
+-            prev_i = int(prev_token)
+-            tgt_i = int(tgt_token)
+             recent_prev[cursor] = prev_i
+             recent_tgt[cursor] = tgt_i
++            if pair_counts[prev_i, tgt_i] == 0:
++                successor_counts[prev_i] += 1
+             pair_counts[prev_i, tgt_i] += 1
+             cond_totals[prev_i] += 1
++            unigram_counts[tgt_i] += 1
+             cursor = (cursor + 1) % window
+apply_patch(auto_approved=true) exited 0 in 101ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index f5e0e1abbf508cd262470f6c3a1ef07c339d6399..c36a154fd7e4250eb4f489dce981f4d70754fa34
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1043,21 +1043,35 @@
+     mixed_nlls = np.array(base_nlls, copy=True)
+     if window <= 0 or mix <= 0.0:
+         return mixed_nlls
++    # Absolute-discount backoff is a safer cache estimator than raw MLE counts:
++    # it preserves the strong exact-repeat signal of the previous-token cache
++    # while shrinking sparse transitions toward the row-local unigram history.
++    discount = 0.75
+     mix = min(max(mix, 0.0), 0.95)
+     min_count = max(min_count, 1)
+     flat_offset = 0
+     for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
+         pair_counts = np.zeros((vocab_size, vocab_size), dtype=np.int16)
+         cond_totals = np.zeros((vocab_size,), dtype=np.int16)
++        successor_counts = np.zeros((vocab_size,), dtype=np.int16)
++        unigram_counts = np.zeros((vocab_size,), dtype=np.int16)
+         recent_prev = np.zeros((window,), dtype=np.int16)
+         recent_tgt = np.zeros((window,), dtype=np.int16)
+         hist_len = 0
+         cursor = 0
+         for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+-            cond_total = int(cond_totals[int(prev_token)])
++            prev_i = int(prev_token)
++            tgt_i = int(tgt_token)
++            cond_total = int(cond_totals[prev_i])
+             if cond_total >= min_count:
+-                cached_prob = float(pair_counts[int(prev_token), int(tgt_token)]) / float(cond_total)
++                pair_count = int(pair_counts[prev_i, tgt_i])
++                discounted_prob = max(float(pair_count) - discount, 0.0) / float(cond_total)
++                backoff_prob = 0.0
++                if hist_len > 0:
++                    backoff_weight = discount * float(successor_counts[prev_i]) / float(cond_total)
++                    backoff_prob = backoff_weight * (float(unigram_counts[tgt_i]) / float(hist_len))
++                cached_prob = discounted_prob + backoff_prob
+                 if cached_prob > 0.0:
+                     mixed_prob = (1.0 - mix) * base_prob + mix * cached_prob
+                     mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
+@@ -1065,15 +1079,19 @@
+                 old_prev = int(recent_prev[cursor])
+                 old_tgt = int(recent_tgt[cursor])
+                 pair_counts[old_prev, old_tgt] -= 1
++                if pair_counts[old_prev, old_tgt] == 0:
++                    successor_counts[old_prev] -= 1
+                 cond_totals[old_prev] -= 1
++                unigram_counts[old_tgt] -= 1
+             else:
+                 hist_len += 1
+-            prev_i = int(prev_token)
+-            tgt_i = int(tgt_token)
+             recent_prev[cursor] = prev_i
+             recent_tgt[cursor] = tgt_i
++            if pair_counts[prev_i, tgt_i] == 0:
++                successor_counts[prev_i] += 1
+             pair_counts[prev_i, tgt_i] += 1
+             cond_totals[prev_i] += 1
++            unigram_counts[tgt_i] += 1
+             cursor = (cursor + 1) % window
+         flat_offset += row_tgt_ids.size
+     return mixed_nlls
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index f5e0e1abbf508cd262470f6c3a1ef07c339d6399..c36a154fd7e4250eb4f489dce981f4d70754fa34
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1043,21 +1043,35 @@
+     mixed_nlls = np.array(base_nlls, copy=True)
+     if window <= 0 or mix <= 0.0:
+         return mixed_nlls
++    # Absolute-discount backoff is a safer cache estimator than raw MLE counts:
++    # it preserves the strong exact-repeat signal of the previous-token cache
++    # while shrinking sparse transitions toward the row-local unigram history.
++    discount = 0.75
+     mix = min(max(mix, 0.0), 0.95)
+     min_count = max(min_count, 1)
+     flat_offset = 0
+     for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
+         pair_counts = np.zeros((vocab_size, vocab_size), dtype=np.int16)
+         cond_totals = np.zeros((vocab_size,), dtype=np.int16)
++        successor_counts = np.zeros((vocab_size,), dtype=np.int16)
++        unigram_counts = np.zeros((vocab_size,), dtype=np.int16)
+         recent_prev = np.zeros((window,), dtype=np.int16)
+         recent_tgt = np.zeros((window,), dtype=np.int16)
+         hist_len = 0
+         cursor = 0
+         for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+-            cond_total = int(cond_totals[int(prev_token)])
++            prev_i = int(prev_token)
++            tgt_i = int(tgt_token)
++            cond_total = int(cond_totals[prev_i])
+             if cond_total >= min_count:
+-                cached_prob = float(pair_counts[int(prev_token), int(tgt_token)]) / float(cond_total)
++                pair_count = int(pair_counts[prev_i, tgt_i])
++                discounted_prob = max(float(pair_count) - discount, 0.0) / float(cond_total)
++                backoff_prob = 0.0
++                if hist_len > 0:
++                    backoff_weight = discount * float(successor_counts[prev_i]) / float(cond_total)
++                    backoff_prob = backoff_weight * (float(unigram_counts[tgt_i]) / float(hist_len))
++                cached_prob = discounted_prob + backoff_prob
+                 if cached_prob > 0.0:
+                     mixed_prob = (1.0 - mix) * base_prob + mix * cached_prob
+                     mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
+@@ -1065,15 +1079,19 @@
+                 old_prev = int(recent_prev[cursor])
+                 old_tgt = int(recent_tgt[cursor])
+                 pair_counts[old_prev, old_tgt] -= 1
++                if pair_counts[old_prev, old_tgt] == 0:
++                    successor_counts[old_prev] -= 1
+                 cond_totals[old_prev] -= 1
++                unigram_counts[old_tgt] -= 1
+             else:
+                 hist_len += 1
+-            prev_i = int(prev_token)
+-            tgt_i = int(tgt_token)
+             recent_prev[cursor] = prev_i
+             recent_tgt[cursor] = tgt_i
++            if pair_counts[prev_i, tgt_i] == 0:
++                successor_counts[prev_i] += 1
+             pair_counts[prev_i, tgt_i] += 1
+             cond_totals[prev_i] += 1
++            unigram_counts[tgt_i] += 1
+             cursor = (cursor + 1) % window
+         flat_offset += row_tgt_ids.size
+     return mixed_nlls
+
+exec
+/bin/zsh -lc "sed -n '1034,1098p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+def apply_prev_token_cache_nlls(
+    base_nlls: np.ndarray,
+    prev_ids_2d: np.ndarray,
+    tgt_ids_2d: np.ndarray,
+    vocab_size: int,
+    window: int,
+    mix: float,
+    min_count: int,
+) -> np.ndarray:
+    mixed_nlls = np.array(base_nlls, copy=True)
+    if window <= 0 or mix <= 0.0:
+        return mixed_nlls
+    # Absolute-discount backoff is a safer cache estimator than raw MLE counts:
+    # it preserves the strong exact-repeat signal of the previous-token cache
+    # while shrinking sparse transitions toward the row-local unigram history.
+    discount = 0.75
+    mix = min(max(mix, 0.0), 0.95)
+    min_count = max(min_count, 1)
+    flat_offset = 0
+    for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
+exec
+/bin/zsh -lc "git diff --unified=40 -- train_gpt_mlx.py | sed -n '1034,1098p'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
++    prev_ids = np.concatenate(prev_parts, axis=0)
++    tgt_ids = np.concatenate(tgt_parts, axis=0)
++    positions = np.concatenate(pos_parts, axis=0)
++    byte_counts = np.concatenate(byte_parts, axis=0)
++    seen8 = np.concatenate(seen8_parts, axis=0)
++    seen32 = np.concatenate(seen32_parts, axis=0)
++    prev_eq = np.concatenate(prev_eq_parts, axis=0)
++    freq_counts = np.bincount(tgt_ids, minlength=args.vocab_size)
++    token_freq = freq_counts[tgt_ids]
++    position_ids = np.minimum((positions * 8) // max(args.train_seq_len, 1), 7).astype(np.int32, copy=False)
++    freq_ids, freq_labels = quantile_bucket_ids(token_freq.astype(np.float32, copy=False), 5)
++    feature_rows = token_feature_lut[tgt_ids]
++    byte_len_ids = np.clip(np.rint(np.expm1(feature_rows[:, 0])).astype(np.int32), 0, 4)
++    leading_space_ids, leading_space_labels = boolean_bucket_ids(feature_rows[:, 1] > 0, "no_leading_space", "leading_space")
++    boundary_ids, boundary_labels = boolean_bucket_ids(feature_rows[:, 2] > 0, "continuation_context", "boundary_context")
++    byte_token_ids, byte_token_labels = boolean_bucket_ids(feature_rows[:, 4] > 0, "non_byte_token", "byte_token")
++    alpha_ids, alpha_labels = boolean_bucket_ids(feature_rows[:, 6] > 0, "no_alpha", "has_alpha")
++    digit_ids, digit_labels = boolean_bucket_ids(feature_rows[:, 7] > 0, "no_digit", "has_digit")
++    punct_ids, punct_labels = boolean_bucket_ids(feature_rows[:, 8] > 0, "no_punct", "has_punct")
++    seen8_ids, seen8_labels = boolean_bucket_ids(seen8, "novel_last8", "seen_last8")
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index f5e0e1abbf508cd262470f6c3a1ef07c339d6399..c36a154fd7e4250eb4f489dce981f4d70754fa34
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1043,21 +1043,35 @@
+     mixed_nlls = np.array(base_nlls, copy=True)
+     if window <= 0 or mix <= 0.0:
+         return mixed_nlls
++    # Absolute-discount backoff is a safer cache estimator than raw MLE counts:
++    # it preserves the strong exact-repeat signal of the previous-token cache
++    # while shrinking sparse transitions toward the row-local unigram history.
++    discount = 0.75
+     mix = min(max(mix, 0.0), 0.95)
+     min_count = max(min_count, 1)
+     flat_offset = 0
+     for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
+         pair_counts = np.zeros((vocab_size, vocab_size), dtype=np.int16)
+         cond_totals = np.zeros((vocab_size,), dtype=np.int16)
++        successor_counts = np.zeros((vocab_size,), dtype=np.int16)
++        unigram_counts = np.zeros((vocab_size,), dtype=np.int16)
+         recent_prev = np.zeros((window,), dtype=np.int16)
+         recent_tgt = np.zeros((window,), dtype=np.int16)
+         hist_len = 0
+         cursor = 0
+         for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+-            cond_total = int(cond_totals[int(prev_token)])
++            prev_i = int(prev_token)
++            tgt_i = int(tgt_token)
++            cond_total = int(cond_totals[prev_i])
+             if cond_total >= min_count:
+-                cached_prob = float(pair_counts[int(prev_token), int(tgt_token)]) / float(cond_total)
++                pair_count = int(pair_counts[prev_i, tgt_i])
++                discounted_prob = max(float(pair_count) - discount, 0.0) / float(cond_total)
++                backoff_prob = 0.0
++                if hist_len > 0:
++                    backoff_weight = discount * float(successor_counts[prev_i]) / float(cond_total)
++                    backoff_prob = backoff_weight * (float(unigram_counts[tgt_i]) / float(hist_len))
++                cached_prob = discounted_prob + backoff_prob
+                 if cached_prob > 0.0:
+                     mixed_prob = (1.0 - mix) * base_prob + mix * cached_prob
+                     mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
+@@ -1065,15 +1079,19 @@
+                 old_prev = int(recent_prev[cursor])
+                 old_tgt = int(recent_tgt[cursor])
+                 pair_counts[old_prev, old_tgt] -= 1
++                if pair_counts[old_prev, old_tgt] == 0:
++                    successor_counts[old_prev] -= 1
+                 cond_totals[old_prev] -= 1
++                unigram_counts[old_tgt] -= 1
+             else:
+                 hist_len += 1
+-            prev_i = int(prev_token)
+-            tgt_i = int(tgt_token)
+             recent_prev[cursor] = prev_i
+             recent_tgt[cursor] = tgt_i
++            if pair_counts[prev_i, tgt_i] == 0:
++                successor_counts[prev_i] += 1
+             pair_counts[prev_i, tgt_i] += 1
+             cond_totals[prev_i] += 1
++            unigram_counts[tgt_i] += 1
+             cursor = (cursor + 1) % window
+         flat_offset += row_tgt_ids.size
+     return mixed_nlls
+
+exec
+/bin/zsh -lc 'python3 -m py_compile train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 36ms:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index f5e0e1abbf508cd262470f6c3a1ef07c339d6399..c36a154fd7e4250eb4f489dce981f4d70754fa34
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1043,21 +1043,35 @@
+     mixed_nlls = np.array(base_nlls, copy=True)
+     if window <= 0 or mix <= 0.0:
+         return mixed_nlls
++    # Absolute-discount backoff is a safer cache estimator than raw MLE counts:
++    # it preserves the strong exact-repeat signal of the previous-token cache
++    # while shrinking sparse transitions toward the row-local unigram history.
++    discount = 0.75
+     mix = min(max(mix, 0.0), 0.95)
+     min_count = max(min_count, 1)
+     flat_offset = 0
+     for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
+         pair_counts = np.zeros((vocab_size, vocab_size), dtype=np.int16)
+         cond_totals = np.zeros((vocab_size,), dtype=np.int16)
++        successor_counts = np.zeros((vocab_size,), dtype=np.int16)
++        unigram_counts = np.zeros((vocab_size,), dtype=np.int16)
+         recent_prev = np.zeros((window,), dtype=np.int16)
+         recent_tgt = np.zeros((window,), dtype=np.int16)
+         hist_len = 0
+         cursor = 0
+         for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+-            cond_total = int(cond_totals[int(prev_token)])
++            prev_i = int(prev_token)
++            tgt_i = int(tgt_token)
++            cond_total = int(cond_totals[prev_i])
+             if cond_total >= min_count:
+-                cached_prob = float(pair_counts[int(prev_token), int(tgt_token)]) / float(cond_total)
++                pair_count = int(pair_counts[prev_i, tgt_i])
++                discounted_prob = max(float(pair_count) - discount, 0.0) / float(cond_total)
++                backoff_prob = 0.0
++                if hist_len > 0:
++                    backoff_weight = discount * float(successor_counts[prev_i]) / float(cond_total)
++                    backoff_prob = backoff_weight * (float(unigram_counts[tgt_i]) / float(hist_len))
++                cached_prob = discounted_prob + backoff_prob
+                 if cached_prob > 0.0:
+                     mixed_prob = (1.0 - mix) * base_prob + mix * cached_prob
+                     mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
+@@ -1065,15 +1079,19 @@
+                 old_prev = int(recent_prev[cursor])
+                 old_tgt = int(recent_tgt[cursor])
+                 pair_counts[old_prev, old_tgt] -= 1
++                if pair_counts[old_prev, old_tgt] == 0:
++                    successor_counts[old_prev] -= 1
+                 cond_totals[old_prev] -= 1
++                unigram_counts[old_tgt] -= 1
+             else:
+                 hist_len += 1
+-            prev_i = int(prev_token)
+-            tgt_i = int(tgt_token)
+             recent_prev[cursor] = prev_i
+             recent_tgt[cursor] = tgt_i
++            if pair_counts[prev_i, tgt_i] == 0:
++                successor_counts[prev_i] += 1
+             pair_counts[prev_i, tgt_i] += 1
+             cond_totals[prev_i] += 1
++            unigram_counts[tgt_i] += 1
+             cursor = (cursor + 1) % window
+         flat_offset += row_tgt_ids.size
+     return mixed_nlls
+
+codex
+{"idea_family":"evaluation","research_summary":"Checked `autoresearch/results.tsv`, the current `train_gpt_mlx.py` eval path, and local record READMEs for `LoRA_TTT`, `SlidingWindowEval`, and the 16MB non-record baseline before editing. That ruled out redoing document-isolated or full sliding-window evaluation and highlighted that the current best MLX win is still the eval-only previous-token cache. The diagnostics point at boundary-sensitive hard tokens such as `..`, `”`, `▁“`, and `ov`, which are exactly the kinds of sparse local transitions that a raw MLE cache can overfit. I also did a short targeted literature pass on neural caches and classic count smoothing; the useful takeaway was to keep the cache idea but replace unsmoothed conditional counts with a discounted backoff estimate rather than making the cache larger or more aggressive.","research_queries":["local: autoresearch/results.tsv recent MLX best rows and eval-only attempts","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","local: records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md","local: train_gpt_mlx.py eval_val and apply_prev_token_cache_nlls","web: neural cache language model interpolation paper","web: n-gram cache smoothing absolute discount Kneser Ney language model"],"description":"loop:cache_absdisc_backoff","hypothesis":"The current eval-time previous-token cache uses raw conditional frequencies, which likely helps exact repeats but can over-copy on sparse punctuation and continuation transitions. Replacing that with an absolute-discount backoff estimate should preserve the strong local-copy signal while shrinking unreliable counts toward the row-local unigram history, improving challenge-valid BPB on the hard boundary-sensitive buckets.","novelty_vs_prior_art":"This is not another larger or multi-scale cache, not LoRA TTT, and not the previously tried trained bigram/logit mechanisms. It keeps the successful previous-token cache structure but changes the estimator itself to a discounted backoff cache, which is a more principled smoothing variant than the repo's existing raw-count interpolation.","files_touched":["train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index f5e0e1abbf508cd262470f6c3a1ef07c339d6399..c36a154fd7e4250eb4f489dce981f4d70754fa34
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1043,21 +1043,35 @@
+     mixed_nlls = np.array(base_nlls, copy=True)
+     if window <= 0 or mix <= 0.0:
+         return mixed_nlls
++    # Absolute-discount backoff is a safer cache estimator than raw MLE counts:
++    # it preserves the strong exact-repeat signal of the previous-token cache
++    # while shrinking sparse transitions toward the row-local unigram history.
++    discount = 0.75
+     mix = min(max(mix, 0.0), 0.95)
+     min_count = max(min_count, 1)
+     flat_offset = 0
+     for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
+         pair_counts = np.zeros((vocab_size, vocab_size), dtype=np.int16)
+         cond_totals = np.zeros((vocab_size,), dtype=np.int16)
++        successor_counts = np.zeros((vocab_size,), dtype=np.int16)
++        unigram_counts = np.zeros((vocab_size,), dtype=np.int16)
+         recent_prev = np.zeros((window,), dtype=np.int16)
+         recent_tgt = np.zeros((window,), dtype=np.int16)
+         hist_len = 0
+         cursor = 0
+         for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+-            cond_total = int(cond_totals[int(prev_token)])
++            prev_i = int(prev_token)
++            tgt_i = int(tgt_token)
++            cond_total = int(cond_totals[prev_i])
+             if cond_total >= min_count:
+-                cached_prob = float(pair_counts[int(prev_token), int(tgt_token)]) / float(cond_total)
++                pair_count = int(pair_counts[prev_i, tgt_i])
++                discounted_prob = max(float(pair_count) - discount, 0.0) / float(cond_total)
++                backoff_prob = 0.0
++                if hist_len > 0:
++                    backoff_weight = discount * float(successor_counts[prev_i]) / float(cond_total)
++                    backoff_prob = backoff_weight * (float(unigram_counts[tgt_i]) / float(hist_len))
++                cached_prob = discounted_prob + backoff_prob
+                 if cached_prob > 0.0:
+                     mixed_prob = (1.0 - mix) * base_prob + mix * cached_prob
+                     mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
+@@ -1065,15 +1079,19 @@
+                 old_prev = int(recent_prev[cursor])
+                 old_tgt = int(recent_tgt[cursor])
+                 pair_counts[old_prev, old_tgt] -= 1
++                if pair_counts[old_prev, old_tgt] == 0:
++                    successor_counts[old_prev] -= 1
+                 cond_totals[old_prev] -= 1
++                unigram_counts[old_tgt] -= 1
+             else:
+                 hist_len += 1
+-            prev_i = int(prev_token)
+-            tgt_i = int(tgt_token)
+             recent_prev[cursor] = prev_i
+             recent_tgt[cursor] = tgt_i
++            if pair_counts[prev_i, tgt_i] == 0:
++                successor_counts[prev_i] += 1
+             pair_counts[prev_i, tgt_i] += 1
+             cond_totals[prev_i] += 1
++            unigram_counts[tgt_i] += 1
+             cursor = (cursor + 1) % window
+         flat_offset += row_tgt_ids.size
+     return mixed_nlls
+
+tokens used
+80,921
+{"idea_family":"evaluation","research_summary":"Checked `autoresearch/results.tsv`, the current `train_gpt_mlx.py` eval path, and local record READMEs for `LoRA_TTT`, `SlidingWindowEval`, and the 16MB non-record baseline before editing. That ruled out redoing document-isolated or full sliding-window evaluation and highlighted that the current best MLX win is still the eval-only previous-token cache. The diagnostics point at boundary-sensitive hard tokens such as `..`, `”`, `▁“`, and `ov`, which are exactly the kinds of sparse local transitions that a raw MLE cache can overfit. I also did a short targeted literature pass on neural caches and classic count smoothing; the useful takeaway was to keep the cache idea but replace unsmoothed conditional counts with a discounted backoff estimate rather than making the cache larger or more aggressive.","research_queries":["local: autoresearch/results.tsv recent MLX best rows and eval-only attempts","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","local: records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md","local: train_gpt_mlx.py eval_val and apply_prev_token_cache_nlls","web: neural cache language model interpolation paper","web: n-gram cache smoothing absolute discount Kneser Ney language model"],"description":"loop:cache_absdisc_backoff","hypothesis":"The current eval-time previous-token cache uses raw conditional frequencies, which likely helps exact repeats but can over-copy on sparse punctuation and continuation transitions. Replacing that with an absolute-discount backoff estimate should preserve the strong local-copy signal while shrinking unreliable counts toward the row-local unigram history, improving challenge-valid BPB on the hard boundary-sensitive buckets.","novelty_vs_prior_art":"This is not another larger or multi-scale cache, not LoRA TTT, and not the previously tried trained bigram/logit mechanisms. It keeps the successful previous-token cache structure but changes the estimator itself to a discounted backoff cache, which is a more principled smoothing variant than the repo's existing raw-count interpolation.","files_touched":["train_gpt_mlx.py"]}

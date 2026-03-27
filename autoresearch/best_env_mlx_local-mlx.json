@@ -1,0 +1,11 @@
+{
+  "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+  "ENABLE_OUTPUT_TOKEN_FEATURES": "0",
+  "GRAD_CLIP_NORM": "1",
+  "MUON_MOMENTUM_WARMUP_STEPS": "781",
+  "QK_GAIN_INIT": "1.5",
+  "SCALAR_LR": "0.052432",
+  "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+  "TRAIN_FILES": "/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000000.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000001.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000002.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000003.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000006.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000007.bin",
+  "VOCAB_SIZE": "1024"
+}

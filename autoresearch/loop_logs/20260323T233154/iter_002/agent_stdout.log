@@ -1,0 +1,1307 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d1e8e-4262-75e3-bddf-2fc0792f458c
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+One especially important current SOTA stack combines:
+
+- per-row int6 quantization with strong compression
+- larger MLP expansion enabled by compression savings
+- lightweight lexical/bigram features near the embedding layer
+- orthogonal initialization and scaled output projections
+- Muon plus weight decay chosen partly to improve quantization behavior
+- stochastic weight averaging to smooth the final quantized model
+
+Treat this as high-value inspiration, especially for compression-aware training and cheap lexical features, but do not merely clone it. Favor adjacent or more principled variants over direct imitation.
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Exploration Rule
+
+Do not get trapped in a local minimum around one idea family.
+
+- If the last two attempts were recurrence-focused, the next attempt must come from a different family.
+- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+- Incremental tweaks to an already-winning mechanism are lower priority than exploring a new mechanism with comparable upside.
+- Recurrence refinements are allowed only when fixing a concrete bug or when the controller explicitly permits that family.
+
+## Research Step
+
+Before proposing an edit, do a brief literature and prior-art pass.
+
+- Always inspect relevant local `records/` READMEs or current loop history first.
+- If web search is available, use it selectively for adjacent ideas, especially for `compression_tokenizer`, `test_time_compute`, and unusual architecture proposals.
+- Prefer a short targeted search over a broad unfocused survey.
+- In your final structured output, report what you checked and how it affected the proposed idea.
+
+## Diagnostics
+
+Use the controller-provided diagnostics summary from the current best run.
+
+- Treat the diagnostics as a failure profile, not just extra metadata.
+- Prefer ideas that target one or two concrete weak buckets rather than generic changes with no linkage to observed errors.
+- Examples of useful targets include long-context position buckets, token-class weaknesses, high-entropy tokens, repeat/copy behavior, or byte-length/tokenizer fragmentation effects.
+- When concrete hard examples are available, use them to reason about the exact local contexts and token transitions the model is still missing.
+
+## Ablation Compatibility
+
+When you add a substantial new mechanism, prefer to make it ablation-friendly.
+
+- If practical, put the mechanism behind a small env-controlled gate or toggle so the controller can test it in isolation later.
+- Prefer zero-init residual paths, scalar gates, or simple `ENABLE_*` switches over hard-wiring a feature that cannot be disabled.
+- Do not spend many lines on toggle plumbing for a tiny tweak, but major additions should usually be easy to disable.
+- When proposing a mechanism, consider whether it is likely to interact nonlinearly with the current stack and make it removable if so.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+- Do not modify diagnostics, hard-example extraction, feature-toggle plumbing, early-pruning logic, diagnostics logging, metric-reporting lines, or wrapper-visible output formats inside [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 2/8
+- Current best local result: val_bpb=1.84435139 description=loop:tune_scalar_lr_0p052432 artifact_bytes=7287746.
+
+Recent local results:
+- 2026-03-24T04:41:28+00:00 desc=loop:tune_qk_gain_init_1p75 val_bpb=1.844965 status=keep artifact=7297689
+- 2026-03-24T05:01:14+00:00 desc=loop:loop:edge_nextbyte_transition val_bpb=1.845488 status=keep artifact=7298789
+- 2026-03-24T05:40:38+00:00 desc=loop:tune_logit_softcap_24 val_bpb=1.848910 status=keep artifact=7309425
+- 2026-03-24T06:00:12+00:00 desc=loop:loop:edge_pair_compose val_bpb=1.847217 status=keep artifact=7299988
+- 2026-03-24T06:22:28+00:00 desc=loop:tune_muon_backend_steps_8 val_bpb=1.847202 status=keep artifact=7338337
+
+Prior loop attempts:
+- family=optimizer_schedule desc=loop:tune_qk_gain_init_1p75 decision=revert status=keep val_bpb=1.846530 hypothesis=Mutate QK_GAIN_INIT from 1.5 to 1.75 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66791574.750; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=test_time_compute desc=loop:loop:surprisal_cache_selective decision=revert status=keep val_bpb=1.844519 hypothesis=The current continuous cache spends equal budget on many easy recent states, which likely pushes out the rarer punctuation/fragment contexts highlighted by diagnostics. Preserving a small exact recency tail while reusing the remaining cache slots for earlier high-surprisal states should improve retrieval of hard boundary tokens without fully giving up the short-range reuse that already works. diagnostics=boundary_context:boundary_context avg_bpb=66618148.575; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_logit_softcap_24 decision=revert status=keep val_bpb=1.848097 hypothesis=Mutate LOGIT_SOFTCAP from 30.0 to 24 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66830915.257; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=compression_tokenizer desc=loop:loop:edge_byte_adapter12 decision=keep status=keep val_bpb=1.845364 hypothesis=Boundary-sensitive punctuation and quote pieces are often distinguished by edge bytes, while short continuation fragments like `ov` share useful prefix/suffix byte regularities with related subwords. A zero-init low-rank edge-byte adapter should let the model exploit those regularities with much less brittleness than manual quote/dot buckets, improving the diagnostics buckets that currently dominate error. diagnostics=boundary_context:boundary_context avg_bpb=66634011.329; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_muon_backend_steps_8 decision=revert status=keep val_bpb=1.846808 hypothesis=Mutate MUON_BACKEND_STEPS from 5 to 8 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66822209.580; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=architecture_non_recurrent desc=loop:loop:edge_logit_bilinear decision=revert status=keep val_bpb=1.844809 hypothesis=The current byte-edge path only nudges hidden states, so hard boundary fragments may lose that signal by the tied output projection. A tiny zero-init bilinear that maps current+previous edge features directly into edge-aware logit bias should target punctuation and continuation fragments more precisely, improving the boundary-context bucket with minimal parameter and compression cost. diagnostics=boundary_context:boundary_context avg_bpb=66613514.407; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, .”; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_qk_gain_init_1p75 decision=keep status=keep val_bpb=1.844965 hypothesis=Mutate QK_GAIN_INIT from 1.5 to 1.75 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66732945.483; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=compression_tokenizer desc=loop:loop:edge_nextbyte_transition decision=keep status=keep val_bpb=1.845488 hypothesis=The remaining hard cases look like cross-token boundary transitions: punctuation followed by quotes, repeated dots, and short continuation fragments. A tiny zero-init bias from the current token's last-byte embedding into candidate tokens' first-byte embeddings should model exactly those transitions more directly than the existing independent edge adapters, improving the `boundary_context` bucket with minimal parameter and artifact cost. diagnostics=boundary_context:boundary_context avg_bpb=66733390.891; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_logit_softcap_24 decision=revert status=keep val_bpb=1.848910 hypothesis=Mutate LOGIT_SOFTCAP from 30.0 to 24 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=67027183.298; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=compression_tokenizer desc=loop:loop:edge_pair_compose decision=revert status=keep val_bpb=1.847217 hypothesis=The current boundary path only sees one byte on each side, which is too coarse for the dominant hard cases in diagnostics (`..`, `”`, `▁“`, `ov`). Composing first+second and penultimate+last byte embeddings should let the tiny edge adapter distinguish short punctuation and continuation fragments much more precisely, improving the `boundary_context` bucket with only a small parameter increase. diagnostics=boundary_context:boundary_context avg_bpb=66842633.570; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_muon_backend_steps_8 decision=revert status=keep val_bpb=1.847202 hypothesis=Mutate MUON_BACKEND_STEPS from 5 to 8 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66914479.175; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=test_time_compute desc=loop:loop:edgeclass_prev_cache decision=revert status=protected_region_modified val_bpb=0.000000 hypothesis=The current exact previous-token cache is too sparse for the boundary-sensitive rare pieces dominating diagnostics (`..`, `”`, `▁“`, `ov`). An additional conservative eval-time cache keyed by compact previous-token edge classes should share evidence across punctuation, quote, non-ASCII, and continuation fragments, improving boundary-context BPB without changing training cost or artifact size.
+
+Family constraint:
+No family is blocked this iteration, but prefer exploration over local hill-climbing.
+
+Current best diagnostics:
+boundary_context:boundary_context avg_bpb=66604401.027; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+
+Current active feature stack:
+- decoder_recurrence: on (1) :: Shared decoder-tail recurrence
+- shift_mix: on (1) :: Causal hidden-state shift mixing
+- embed_shift: on (1) :: Previous-embedding lexical shortcut
+- skip_gates: on (1) :: Token-conditioned encoder/decoder skip routing
+- token_features: on (1) :: Input-side tokenizer metadata features
+- output_token_features: on (1) :: Output-side token metadata projection
+- logit_token_features: on (1) :: Metadata-conditioned logit biases
+- context_token_logits: on (1) :: Context-conditioned token logit adapter
+- prev_token_cache: on (1) :: Eval-time symbolic previous-token cache
+- continuous_cache: on (1) :: Eval-time continuous hidden-state cache
+
+Instructions for this iteration:
+1. Inspect the target file, current results, and local prior-art notes before deciding on a change.
+2. If search is available, do a short targeted literature search for the chosen idea family before editing.
+3. Make exactly one coherent improvement attempt in the target file.
+4. Do not run training yourself. The controller will run the experiment after you finish editing.
+5. Do not modify files outside the target file.
+6. Do not edit the autoresearch scripts or prompt files.
+7. Use the diagnostics to target a concrete weakness when possible instead of only optimizing the aggregate score.
+8. Keep the change bounded and explain why it is novel relative to existing prior art.
+9. Avoid repeating prior failed ideas unless you are explicitly fixing the failure mode and can state how.
+10. Your chosen `idea_family` must respect the family constraint.
+11. If you add a substantial new mechanism, prefer to make it ablation-friendly via a small env-controlled toggle or zero-init gate when practical.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment and fill in `research_summary` plus `research_queries`.
+
+mcp: glean_default starting
+2026-03-24T06:35:33.469413Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer resource_metadata=\"https://scio-prod-be.glean.com/.well-known/oauth-protected-resource/mcp/default\", error=\"invalid_token\", error_description=\"Authentication required\"" })
+mcp: glean_default failed: The glean_default MCP server is not logged in. Run `codex mcp login glean_default`.
+mcp startup: failed: glean_default
+Plan update
+  → Inspect prior-art notes, results, and target MLX script to choose a non-redundant idea family
+  • Implement one bounded change in train_gpt_mlx.py targeting current diagnostics
+  • Verify diff scope and prepare structured JSON summary
+exec
+/bin/zsh -lc 'rg -n "README|loop:|family=|boundary_context|hard_tokens|edge_" records autoresearch train_gpt_mlx.py autoresearch/results.tsv' in /Users/matthewzhao/workspace/parameter-golfwarning: in-process app-server event stream lagged; dropped 1 events
+ succeeded in 120ms:
+autoresearch/results.tsv:5:2026-03-20T21:03:20+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t205111z	missing	0.00000000	51688	crash	loop:recur6_shared_core	autoresearch/logs/mlx_20260320t205111z.log
+autoresearch/results.tsv:6:2026-03-20T21:18:06+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t210452z	final_int8_zlib_roundtrip_exact	2.18645483	7090798	keep	loop:skip_rms_norm	autoresearch/logs/mlx_20260320t210452z.log
+autoresearch/results.tsv:7:2026-03-20T21:34:12+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t211952z	final_int8_zlib_roundtrip_exact	2.16991185	7078014	keep	loop:loop:last_block_recur1	autoresearch/logs/mlx_20260320t211952z.log
+autoresearch/results.tsv:8:2026-03-20T22:07:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t215243z	final_int8_zlib_roundtrip_exact	2.16868237	7079932	keep	loop:loop:train_recur_scale	autoresearch/logs/mlx_20260320t215243z.log
+autoresearch/results.tsv:9:2026-03-20T22:22:28+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t220834z	final_int8_zlib_roundtrip_exact	2.16808440	7089741	keep	loop:loop:token_recur_gate	autoresearch/logs/mlx_20260320t220834z.log
+autoresearch/results.tsv:10:2026-03-20T22:37:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t222334z	final_int8_zlib_roundtrip_exact	2.16719703	7092596	keep	loop:loop:delta_recur_gate	autoresearch/logs/mlx_20260320t222334z.log
+autoresearch/results.tsv:11:2026-03-20T22:54:10+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t224002z	final_int8_zlib_roundtrip_exact	2.03463047	7206334	keep	loop:loop:causal_shift_mix	autoresearch/logs/mlx_20260320t224002z.log
+autoresearch/results.tsv:12:2026-03-20T23:09:59+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t225541z	final_int8_zlib_roundtrip_exact	1.99124863	7201940	keep	loop:loop:control_lr_boost	autoresearch/logs/mlx_20260320t225541z.log
+autoresearch/results.tsv:13:2026-03-20T23:26:08+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t231055z	final_int8_zlib_roundtrip_exact	1.98093028	7256851	keep	loop:loop:loop:embed_shift_lexical	autoresearch/logs/mlx_20260320t231055z.log
+autoresearch/results.tsv:14:2026-03-20T23:46:39+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t233132z	final_int8_zlib_roundtrip_exact	1.99274353	7258629	keep	loop:loop:eval_adaptive_recur	autoresearch/logs/mlx_20260320t233132z.log
+autoresearch/results.tsv:15:2026-03-21T00:07:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t234639z	final_int8_zlib_roundtrip_exact	2.02974263	6936520	keep	loop:tune_warmdown_iters_1500	autoresearch/logs/mlx_20260320t234639z.log
+autoresearch/results.tsv:16:2026-03-21T07:14:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t000751z	final_int8_zlib_roundtrip_exact	1.98512113	7312931	keep	loop:loop:embed_bigram_gate	autoresearch/logs/mlx_20260321t000751z.log
+autoresearch/results.tsv:17:2026-03-21T07:28:45+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t071438z	final_int8_zlib_roundtrip_exact	1.97881493	7254765	keep	loop:tune_scalar_lr_0p0428	autoresearch/logs/mlx_20260321t071438z.log
+autoresearch/results.tsv:18:2026-03-21T10:41:22+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t085610z	final_int8_zlib_roundtrip_exact	1.97398075	7251364	keep	loop:loop:decoder_tail_recur2	autoresearch/logs/mlx_20260321t085610z.log
+autoresearch/results.tsv:19:2026-03-21T13:07:23+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t104122z	final_int8_zlib_roundtrip_exact	1.97621268	7229225	keep	loop:tune_muon_momentum_warmup_steps_625	autoresearch/logs/mlx_20260321t104122z.log
+autoresearch/results.tsv:20:2026-03-21T19:22:47+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t190703z	final_int8_zlib_roundtrip_exact	1.93317974	7219766	keep	loop:loop:skip_token_gate	autoresearch/logs/mlx_20260321t190703z.log
+autoresearch/results.tsv:21:2026-03-21T19:38:36+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t192247z	final_int8_zlib_roundtrip_exact	1.99241919	6934252	keep	loop:tune_warmdown_iters_1500	autoresearch/logs/mlx_20260321t192247z.log
+autoresearch/results.tsv:22:2026-03-21T19:56:13+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t193939z	final_int8_zlib_roundtrip_exact	1.94673410	7300538	keep	loop:loop:token_resid_gate	autoresearch/logs/mlx_20260321t193939z.log
+autoresearch/results.tsv:23:2026-03-21T20:12:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t195614z	final_int8_zlib_roundtrip_exact	1.93286368	7225779	keep	loop:tune_scalar_lr_0p045796	autoresearch/logs/mlx_20260321t195614z.log
+autoresearch/results.tsv:24:2026-03-21T21:46:43+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t201347z	final_int8_zlib_roundtrip_exact	1.97291830	7229342	keep	loop:loop:uncertain_eval_tail	autoresearch/logs/mlx_20260321t201347z.log
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '430,860p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '1,260p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '860,1260p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 82ms:
+This record implements sliding window evaluation, showing that eval strategies alone can provide significant improvements.
+
+**Note on `train_gpt.py`:** The included script contains some unused experimental code paths (QAT, looped architectures) that are **all disabled by default** and were not active during this run. Only the sliding window evaluation code (`eval_val_sliding`, `forward_logits`, `EVAL_STRIDE`, `EVAL_BATCH_SEQS`) is used. The command below shows the exact invocation.
+
+## Key Idea: Sliding Window Evaluation
+
+The baseline evaluates by chopping the validation set into non-overlapping 1024-token chunks. The problem is that the first token in each chunk has zero context. On average, each token gets ~512 tokens of context.
+
+Sliding window evaluation uses overlapping windows with a configurable stride. With `EVAL_STRIDE=64` and `TRAIN_SEQ_LEN=1024`, each window advances by 64 tokens, but only the rightmost 64 tokens (which have 960+ tokens of context) are scored. Every token in the validation set is scored exactly once, but with near-maximum context.
+
+## Results
+
+| Metric | Naive Baseline | This Submission |
+|---|---|---|
+| Pre-quant val_bpb | 1.2172 | 1.2196 |
+| **Post-quant val_bpb** | **1.2244** | **1.1925** |
+| **Improvement** | — | **-0.0319** |
+| Training steps | 13,780 | 13,450 |
+| Eval time (8xH100) | ~16s | 70s |
+| Artifact size | 15,863,489 bytes | 15,874,829 bytes |
+ succeeded in 42ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import heapq
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+ succeeded in 88ms:
+This record captures `LoRA TTT`: the naive baseline model with document-aware LoRA test-time training at evaluation.
+
+## Method
+
+**Training** is identical to the naive baseline.
+
+**Evaluation** adds per-document LoRA test-time training (TTT). For each document in the validation set:
+1. Find document boundaries using BOS tokens
+2. Split the document into overlapping chunks (chunk_size=256 within eval_seq_len=1024 context windows)
+3. For each chunk, score it (accumulate loss/bytes for BPB), *then* train rank-8 LoRA adapters on that chunk's loss (so you only train on the context -- no leakage)
+4. Reset LoRA parameters between documents (no leakake across documents)
+
+Documents are batched (batch_size=64) and sorted by length for efficiency. The LoRA adapters target `lm_head`, `c_q`, and `c_v` projections in all transformer blocks. A single Adam optimizer with `lr=0.01, betas=(0.9, 0.95)` trains all LoRA parameters with one gradient step per chunk.
+
+## Notes
+
+This is very similar to [a record I submmited to the modded nano-gpt speedrun repo](https://samacquaviva.com/projects/nanogpt/).
+The major addition is to make the test-time training ~5x faster by using LoRAs: this let's you have per-sequence adaptation (no leaking between validation sequences) while still batching.
+
+This is not a heavily optimized run: I just wanted to plant the TTT seed.
+ succeeded in 60ms:
+
+class GPT(nn.Module):
+    # - token embedding + RMSNorm
+    # - encoder half accumulates skip tensors
+    # - decoder half consumes reversed skips with learned skip_weights
+    # - optional learned token-conditioned recurrence on a short shared decoder tail for extra depth per parameter
+    # - fixed tokenizer-byte metadata with zero-init residual adapters near the embedding layer
+    # - tied embeddings for the LM head (the baseline default setup)
+    def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                 logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                 qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+                 token_feature_lut: np.ndarray, first_byte_lut: np.ndarray, last_byte_lut: np.ndarray,
+                 token_edge_dim: int):
+        super().__init__()
+        if logit_softcap <= 0.0:
+            raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+        if decoder_recurrence_steps < 0:
+            raise ValueError(f"decoder_recurrence_steps must be non-negative, got {decoder_recurrence_steps}")
+        if decoder_recurrence_tail_blocks <= 0:
+            raise ValueError(
+ succeeded in 46ms:
+        scale = np.maximum(clip_abs / 127.0, 1.0 / 127.0).astype(np.float32, copy=False)
+        q = np.clip(np.round(clipped / scale[:, None]), -127, 127).astype(np.int8, copy=False)
+        return np.ascontiguousarray(q), np.ascontiguousarray(scale.astype(INT8_PER_ROW_SCALE_DTYPE, copy=False))
+
+    # Vectors / scalars use a simpler per-tensor scale.
+    clip_abs = float(np.quantile(np.abs(f32).reshape(-1), INT8_CLIP_Q)) if f32.size else 0.0
+    scale = np.array(clip_abs / 127.0 if clip_abs > 0.0 else 1.0, dtype=np.float32)
+    q = np.clip(np.round(np.clip(f32, -clip_abs, clip_abs) / scale), -127, 127).astype(np.int8, copy=False)
+    return np.ascontiguousarray(q), scale
+
+
+def quantize_state_dict_int8(flat_state: dict[str, mx.array]) -> tuple[dict[str, object], dict[str, int]]:
+    quantized: dict[str, np.ndarray] = {}
+    scales: dict[str, np.ndarray] = {}
+    dtypes: dict[str, str] = {}
+    passthrough: dict[str, np.ndarray] = {}
+    passthrough_orig_dtypes: dict[str, str] = {}
+    qmeta: dict[str, dict[str, object]] = {}
+    stats = dict.fromkeys(
+        ("param_count", "num_tensors", "num_float_tensors", "num_nonfloat_tensors", "baseline_tensor_bytes", "int8_payload_bytes"),
+exec
+/bin/zsh -lc "sed -n '1260,1510p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 14ms:
+                continue
+            base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+            mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cache_mass
+            mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
+        flat_offset += row_tgt_ids.size
+    return mixed_nlls
+
+
+def bucket_summary(
+    labels: list[str],
+    bucket_ids: np.ndarray,
+    losses: np.ndarray,
+    byte_counts: np.ndarray,
+) -> list[dict[str, float | int | str]]:
+    rows: list[dict[str, float | int | str]] = []
+    for bucket_id, label in enumerate(labels):
+        mask = bucket_ids == bucket_id
+        count = int(mask.sum())
+        if count == 0:
+            rows.append({"label": label, "count": 0, "avg_loss": 0.0, "avg_bpb": 0.0, "bytes_sum": 0.0})
+🌐 Searching the web...
+🌐 Searched: site:aclanthology.org neural cache language model Grave 2017 PDF
+exec
+/bin/zsh -lc "rg -n \"class_backoff|trigram_backoff|cache_featmix|ctx_cont_cache_backoff|prevtok_\" train_gpt_mlx.py autoresearch/loop_logs -g '"'!*.log'"'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+autoresearch/loop_logs/20260323T095522/iter_005/agent_last_message.json:1:{"idea_family":"evaluation","research_summary":"Checked local prior art first: `autoresearch/results.tsv` shows the current best MLX path comes from the eval-only previous-token cache, while nearby variants that changed context order (`prevtok_trigram_backoff`) or smoothing (`cache_absdisc_backoff`) did not improve. I also read the record READMEs for sliding-window eval, LoRA TTT, and the strong sliding-window+Muon stack to avoid duplicating known wins. The diagnostics headline is boundary-sensitive and the hardest tokens are punctuation/quote/continuation pieces (`..`, `”`, `▁“`, `ov`), so I targeted sparse cache behavior specifically there. For external prior art, I did a short targeted search around cache-based LM adaptation and adaptive cache mixing; classic cache/trigger work and later neural/adaptive semiparametric cache papers reinforce the idea that recent-history memory helps bursty tokens, but they generally gate by context/state rather than by tokenizer-fragmentation features. That pushed this iteration toward a bounded, tokenizer-feature-aware interpolation on the existing prev-token cache instead of a larger cache redesign.","research_queries":["local: autoresearch/results.tsv recent MLX rows and prior loop attempts","local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","Grave improving neural language models with a continuous cache arxiv","adaptive semiparametric language models cache interpolation acl","cache language model interpolation adaptive mixture language modeling"],"description":"loop:cache_featmix_gate","hypothesis":"The current prev-token cache likely helps exactly the boundary-sensitive tokens called out by diagnostics, but a uniform interpolation weight is too blunt. Increasing cache trust and relaxing the count threshold only for punctuation, boundary, and continuation tokens should preserve gains on bursty local reuse while reducing over-copy on ordinary alphabetic tokens.","novelty_vs_prior_art":"This is not another broader cache, trigram cache, or discounting scheme. It keeps the existing lightweight previous-token cache but makes interpolation feature-aware using tokenizer-derived target-token cues, which is a narrower and more diagnostic-driven variant than the prior local cache experiments and different from the external cache literature I checked.","files_touched":["train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:146:- Current best local result: val_bpb=1.87187435 description=loop:loop:prevtok_cache_eval256 artifact_bytes=7307078.
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:152:- 2026-03-23T13:15:22+00:00 desc=loop:loop:prevtok_cache_eval256 val_bpb=1.871874 status=keep artifact=7307078
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md:166:- family=test_time_compute desc=loop:loop:prevtok_cache_eval256 decision=keep status=keep val_bpb=1.871874 hypothesis=The earlier unigram recent-cache win suggests FineWeb validation has exploitable short-range lexical reuse. Conditioning the eval-time cache on the previous token should specifically help punctuation, quotes, and continuation pieces where next-token choice is highly predecessor-dependent, while avoiding some of the over-copy behavior of a plain unigram cache. diagnostics=boundary_context:boundary_context avg_bpb=66654920.888; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+autoresearch/loop_logs/20260323T095522/iter_005/prompt.md:152:- 2026-03-23T17:50:29+00:00 desc=loop:loop:prevtok_trigram_backoff val_bpb=1.870202 status=keep artifact=7294663
+autoresearch/loop_logs/20260323T095522/iter_005/prompt.md:162:- family=test_time_compute desc=loop:loop:prevtok_cache_eval256 decision=keep status=keep val_bpb=1.871874 hypothesis=The earlier unigram recent-cache win suggests FineWeb validation has exploitable short-range lexical reuse. Conditioning the eval-time cache on the previous token should specifically help punctuation, quotes, and continuation pieces where next-token choice is highly predecessor-dependent, while avoiding some of the over-copy behavior of a plain unigram cache. diagnostics=boundary_context:boundary_context avg_bpb=66654920.888; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+autoresearch/loop_logs/20260323T095522/iter_005/prompt.md:166:- family=test_time_compute desc=loop:loop:prevtok_trigram_backoff decision=revert status=keep val_bpb=1.870202 hypothesis=The current best MLX run shows strong benefit from a previous-token cache, which suggests FineWeb validation has exploitable short-range lexical reuse. Extending that cache to a recent two-token context with conservative backoff should better target boundary-sensitive punctuation, quote closures, and continuation pieces like "ov" while avoiding the brittle sparse-count behavior that hurt the absolute-discount attempt. diagnostics=boundary_context:boundary_context avg_bpb=66662323.322; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+autoresearch/loop_logs/20260323T095522/iter_005/summary.json:4:  "research_summary": "Checked local prior art first: `autoresearch/results.tsv` shows the current best MLX path comes from the eval-only previous-token cache, while nearby variants that changed context order (`prevtok_trigram_backoff`) or smoothing (`cache_absdisc_backoff`) did not improve. I also read the record READMEs for sliding-window eval, LoRA TTT, and the strong sliding-window+Muon stack to avoid duplicating known wins. The diagnostics headline is boundary-sensitive and the hardest tokens are punctuation/quote/continuation pieces (`..`, `\u201d`, `\u2581\u201c`, `ov`), so I targeted sparse cache behavior specifically there. For external prior art, I did a short targeted search around cache-based LM adaptation and adaptive cache mixing; classic cache/trigger work and later neural/adaptive semiparametric cache papers reinforce the idea that recent-history memory helps bursty tokens, but they generally gate by context/state rather than by tokenizer-fragmentation features. That pushed this iteration toward a bounded, tokenizer-feature-aware interpolation on the existing prev-token cache instead of a larger cache redesign.",
+autoresearch/loop_logs/20260323T095522/iter_005/summary.json:14:  "description": "loop:loop:cache_featmix_gate",
+autoresearch/loop_logs/20260323T095522/iter_003/agent_last_message.json:1:{"idea_family":"test_time_compute","research_summary":"Inspected local loop history in autoresearch/results.tsv, the current MLX eval-cache code in train_gpt_mlx.py, and record READMEs for SlidingWindowEval, LoRA_TTT, and the stronger sliding-window stack. Those confirmed that eval-only context exploitation is already a real win here, but our local best is still only a 1-token conditional cache and the absolute-discount variant regressed. I then did a short targeted literature pass on neural/cache LM interpolation and n-gram backoff. That pushed this iteration toward a bounded higher-order local cache: add a recent 2-token-context cache that backs off to the existing previous-token cache instead of replacing it, with conservative evidence-weighted mixing to avoid the sparse over-copy failure mode.","research_queries":["neural cache language models local context backoff n-gram next token paper","kNN language model cache interpolation recent context previous tokens paper","language model adaptive cache longer context conditional cache","Grave et al improving neural language models with a continuous cache arxiv","Adaptive Semiparametric Language Models arxiv","Infini-gram scaling unbounded n-gram language models 2024"],"description":"loop:prevtok_trigram_backoff","hypothesis":"The current best MLX run shows strong benefit from a previous-token cache, which suggests FineWeb validation has exploitable short-range lexical reuse. Extending that cache to a recent two-token context with conservative backoff should better target boundary-sensitive punctuation, quote closures, and continuation pieces like \"ov\" while avoiding the brittle sparse-count behavior that hurt the absolute-discount attempt.","novelty_vs_prior_art":"This is not sliding-window eval, LoRA TTT, or the existing 1-token cache. It is also not a generic neural cache clone: the change is a tiny discrete higher-order local cache over recent targets, interpolated with the existing prev-token cache via count-based backoff, so it sharpens local conditional structure without adding hidden-state retrieval, training-time changes, or large artifact cost.","files_touched":["train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260323T095522/iter_003/prompt.md:146:- Current best local result: val_bpb=1.87187435 description=loop:loop:prevtok_cache_eval256 artifact_bytes=7307078.
+autoresearch/loop_logs/20260323T095522/iter_003/prompt.md:150:- 2026-03-23T13:15:22+00:00 desc=loop:loop:prevtok_cache_eval256 val_bpb=1.871874 status=keep artifact=7307078
+autoresearch/loop_logs/20260323T095522/iter_003/prompt.md:164:- family=test_time_compute desc=loop:loop:prevtok_cache_eval256 decision=keep status=keep val_bpb=1.871874 hypothesis=The earlier unigram recent-cache win suggests FineWeb validation has exploitable short-range lexical reuse. Conditioning the eval-time cache on the previous token should specifically help punctuation, quotes, and continuation pieces where next-token choice is highly predecessor-dependent, while avoiding some of the over-copy behavior of a plain unigram cache. diagnostics=boundary_context:boundary_context avg_bpb=66654920.888; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+autoresearch/loop_logs/20260323T095522/iter_003/summary.json:13:  "description": "loop:loop:prevtok_trigram_backoff",
+autoresearch/loop_logs/20260323T183437/iter_001/prompt.md:157:- family=test_time_compute desc=loop:loop:prevtok_class_backoff decision=revert status=keep val_bpb=1.886405 hypothesis=The current previous-token cache is strong when the exact predecessor repeats, but boundary-sensitive punctuation and continuation contexts are often too sparse for raw per-token counts. Backing the cache off through a tiny tokenizer-derived class of the previous token should let rare quote/punctuation/continuation contexts borrow local evidence without reverting to the over-aggressive exact-count behavior that hurt other cache variants. diagnostics=boundary_context:boundary_context avg_bpb=66592888.224; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+autoresearch/loop_logs/20260323T183437/iter_001/prompt.md:159:- family=test_time_compute desc=loop:loop:ctx_cont_cache_backoff decision=keep status=keep val_bpb=1.844691 hypothesis=The current best run already shows that FineWeb validation contains exploitable short-range lexical reuse, especially around punctuation and quote fragments. A recent hidden-state cache should recover similar-context reuse even when the exact previous token is too sparse, while a concentration-gated low mix should avoid the over-copy failure mode that hurt earlier symbolic backoffs. diagnostics=boundary_context:boundary_context avg_bpb=66651596.177; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, .”; avg_entropy=0.000
+autoresearch/loop_logs/20260323T150711/iter_001/prompt.md:150:- 2026-03-23T20:16:12+00:00 desc=loop:loop:ctx_cont_cache_backoff val_bpb=1.844691 status=keep artifact=7285256
+autoresearch/loop_logs/20260323T150711/iter_001/prompt.md:158:- family=test_time_compute desc=loop:loop:prevtok_trigram_backoff decision=revert status=keep val_bpb=1.870202 hypothesis=The current best MLX run shows strong benefit from a previous-token cache, which suggests FineWeb validation has exploitable short-range lexical reuse. Extending that cache to a recent two-token context with conservative backoff should better target boundary-sensitive punctuation, quote closures, and continuation pieces like "ov" while avoiding the brittle sparse-count behavior that hurt the absolute-discount attempt. diagnostics=boundary_context:boundary_context avg_bpb=66662323.322; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+autoresearch/loop_logs/20260323T150711/iter_001/prompt.md:160:- family=evaluation desc=loop:loop:cache_featmix_gate decision=revert status=keep val_bpb=1.864283 hypothesis=The current prev-token cache likely helps exactly the boundary-sensitive tokens called out by diagnostics, but a uniform interpolation weight is too blunt. Increasing cache trust and relaxing the count threshold only for punctuation, boundary, and continuation tokens should preserve gains on bursty local reuse while reducing over-copy on ordinary alphabetic tokens. diagnostics=boundary_context:boundary_context avg_bpb=66524860.898; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, .”; avg_entropy=0.000
+autoresearch/loop_logs/20260323T150711/iter_001/prompt.md:162:- family=test_time_compute desc=loop:loop:prevtok_class_backoff decision=revert status=keep val_bpb=1.886405 hypothesis=The current previous-token cache is strong when the exact predecessor repeats, but boundary-sensitive punctuation and continuation contexts are often too sparse for raw per-token counts. Backing the cache off through a tiny tokenizer-derived class of the previous token should let rare quote/punctuation/continuation contexts borrow local evidence without reverting to the over-aggressive exact-count behavior that hurt other cache variants. diagnostics=boundary_context:boundary_context avg_bpb=66592888.224; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+exec
+/bin/zsh -lc 'rg -n "bos|BOS|eos|document|boundary" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+164:        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj,next_token_edge_transition",
+482:        self.token_boundary_scale = mx.zeros((dim,), dtype=mx.float32)
+485:        self.prev_token_boundary_scale = mx.zeros((dim,), dtype=mx.float32)
+560:        # Model the next-token boundary as an asymmetric last-byte -> first-byte transition.
+562:        # quote/punctuation and short-fragment boundary failures seen in diagnostics.
+574:            x = x + token_features[:, :, 2:3] * self.token_boundary_scale.astype(x.dtype)[None, None, :]
+577:            x = x + prev_token_features[:, :, 2:3] * self.prev_token_boundary_scale.astype(x.dtype)[None, None, :]
+954:    is_boundary_token_lut = np.ones((table_size,), dtype=np.bool_)
+967:        is_boundary_token_lut[token_id] = False
+987:    is_continuation_token_lut = ~has_leading_space_lut & ~is_boundary_token_lut
+992:            is_boundary_token_lut.astype(np.float32),
+1007:    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut
+1086:    is_boundary_token_lut: np.ndarray,
+1160:            has_leading_space_lut[tgt_ids] & ~is_boundary_token_lut[prev_ids]
+1380:    is_boundary_token_lut: np.ndarray,
+1420:            has_leading_space_lut[tgt_ids] & ~is_boundary_token_lut[prev_ids]
+1459:    boundary_ids, boundary_labels = boolean_bucket_ids(feature_rows[:, 2] > 0, "continuation_context", "boundary_context")
+1472:        "boundary_context": bucket_summary(boundary_labels, boundary_ids, losses, byte_counts),
+1567:    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut = build_sentencepiece_luts(
+1746:                is_boundary_token_lut,
+exec
+/bin/zsh -lc "sed -n '1510,1870p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+# TRAINING
+# -----------------------------
+
+def clip_grad_tree(grads_tree: dict, max_norm: float) -> dict:
+    if max_norm <= 0:
+        return grads_tree
+    flat = dict(tree_flatten(grads_tree))
+    total_sq = 0.0
+    for grad in flat.values():
+        total_sq += float(np.sum(np.square(_np_float32(grad)), dtype=np.float64))
+    if total_sq <= 0.0:
+        return grads_tree
+    total_norm = math.sqrt(total_sq)
+    if total_norm <= max_norm:
+        return grads_tree
+    scale = max_norm / (total_norm + 1e-12)
+    return tree_unflatten([(k, g * scale) for k, g in flat.items()])
+
+
+def main() -> None:
+🌐 Searching the web...
+🌐 Searched: site:arxiv.org "Improving Neural Language Models with a Continuous Cache"
+🌐 Searching the web...
+🌐 Searched: "Improving Neural Language Models with a Continuous Cache" arxiv
+exec
+/bin/zsh -lc 'git status --short' in /Users/matthewzhao/workspace/parameter-golf succeeded in 249ms:
+ M train_gpt_mlx.py
+?? autoresearch/
+exec
+/bin/zsh -lc 'git diff -- train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..65451c1 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -7,6 +7,7 @@ Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `t
+ from __future__ import annotations
+ 
+ import glob
++import heapq
+ import json
+ import math
+ import os
+@@ -52,6 +53,17 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    diagnostic_max_batches: int = int(os.environ.get("DIAGNOSTIC_MAX_BATCHES", 16))
++    diagnostic_top_tokens: int = int(os.environ.get("DIAGNOSTIC_TOP_TOKENS", 12))
++    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+Plan update
+I reviewed the current cache-heavy MLX stack and recent failed boundary-feature variants. The change I’m implementing is a bounded eval-only continuous-cache refinement: reweight retrieved neighbors by shared predecessor token classes so punctuation/quote/continuation contexts can borrow from similar histories without repeating the failed symbolic class backoff path.
+  ✓ Inspect prior-art notes, results, and target MLX script to choose a non-redundant idea family
+  → Implement one bounded change in train_gpt_mlx.py targeting current diagnostics
+  • Verify diff scope and prepare structured JSON summary
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -64,4 +64,6 @@
+     eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
++    eval_continuous_cache_class_bonus: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_CLASS_BONUS", 0.6))
+     enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
+     enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
++    enable_continuous_cache_class_gate: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE_CLASS_GATE", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+@@ -1086,2 +1088,3 @@
+     is_boundary_token_lut: np.ndarray,
++    token_feature_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+@@ -1106,2 +1109,8 @@
+     total_bytes = 0.0
++    prev_cache_class_lut = (
++        (token_feature_lut[:, 3] > 0).astype(np.int16)
++        | ((token_feature_lut[:, 8] > 0).astype(np.int16) << 1)
++        | ((token_feature_lut[:, 10] > 0).astype(np.int16) << 2)
++        | (has_leading_space_lut.astype(np.int16) << 3)
++    )
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+@@ -1149,2 +1158,3 @@
+                 y_np,
++                prev_cache_class_lut[x_np],
+                 args.eval_continuous_cache_size,
+@@ -1152,2 +1162,3 @@
+                 args.eval_continuous_cache_temp,
++                args.eval_continuous_cache_class_bonus if args.enable_continuous_cache_class_gate else 0.0,
+             )
+@@ -1225,2 +1236,3 @@
+     tgt_ids_2d: np.ndarray,
++    prev_class_ids_2d: np.ndarray,
+     window: int,
+@@ -1228,2 +1240,3 @@
+     temperature: float,
++    class_bonus: float,
+ ) -> np.ndarray:
+@@ -1234,4 +1247,5 @@
+     temperature = max(temperature, 1e-3)
++    class_bonus = min(max(class_bonus, 0.0), 1.0)
+     flat_offset = 0
+-    for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
++    for row_hidden, row_tgt_ids, row_prev_class_ids in zip(hidden_states, tgt_ids_2d, prev_class_ids_2d, strict=False):
+         normed_hidden = row_hidden / np.maximum(
+@@ -1248,2 +1262,7 @@
+             weights = np.exp(sims).astype(np.float32, copy=False)
++            current_class = int(row_prev_class_ids[pos])
++            if class_bonus > 0.0 and current_class:
++                shared_class = (row_prev_class_ids[start:pos] & current_class) != 0
++                if np.any(shared_class):
++                    weights = weights * (1.0 + class_bonus * shared_class.astype(np.float32, copy=False))
+             weight_total = float(weights.sum(dtype=np.float64))
+@@ -1746,2 +1765,3 @@
+                 is_boundary_token_lut,
++                token_feature_lut,
+                 log_fn=log,
+@@ -1835,2 +1855,3 @@
+         is_boundary_token_lut,
++        token_feature_lut,
+         log_fn=log,
+apply_patch(auto_approved=true) exited 0 in 105ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..5d329129e43b9ed296acc23f0df0a4648ad71879
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -62,8 +62,10 @@
+     eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+     eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+     eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
++    eval_continuous_cache_class_bonus: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_CLASS_BONUS", 0.6))
+     enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
+     enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
++    enable_continuous_cache_class_gate: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE_CLASS_GATE", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -1084,6 +1086,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    token_feature_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1104,6 +1107,12 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    prev_cache_class_lut = (
++        (token_feature_lut[:, 3] > 0).astype(np.int16)
++        | ((token_feature_lut[:, 8] > 0).astype(np.int16) << 1)
++        | ((token_feature_lut[:, 10] > 0).astype(np.int16) << 2)
++        | (has_leading_space_lut.astype(np.int16) << 3)
++    )
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -1147,9 +1156,11 @@
+                 loss_np,
+                 np.array(batch_hidden, dtype=np.float32, copy=False),
+                 y_np,
++                prev_cache_class_lut[x_np],
+                 args.eval_continuous_cache_size,
+                 args.eval_continuous_cache_mix,
+                 args.eval_continuous_cache_temp,
++                args.eval_continuous_cache_class_bonus if args.enable_continuous_cache_class_gate else 0.0,
+             )
+         chunk_token_count = float(loss_np.size)
+         total_loss_sum += float(loss_np.astype(np.float64).sum())
+@@ -1223,17 +1234,20 @@
+     base_nlls: np.ndarray,
+     hidden_states: np.ndarray,
+     tgt_ids_2d: np.ndarray,
++    prev_class_ids_2d: np.ndarray,
+     window: int,
+     mix: float,
+     temperature: float,
++    class_bonus: float,
+ ) -> np.ndarray:
+     mixed_nlls = np.array(base_nlls, copy=True)
+     if window <= 0 or mix <= 0.0:
+         return mixed_nlls
+     mix = min(max(mix, 0.0), 0.5)
+     temperature = max(temperature, 1e-3)
++    class_bonus = min(max(class_bonus, 0.0), 1.0)
+     flat_offset = 0
+-    for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
++    for row_hidden, row_tgt_ids, row_prev_class_ids in zip(hidden_states, tgt_ids_2d, prev_class_ids_2d, strict=False):
+         normed_hidden = row_hidden / np.maximum(
+             np.linalg.norm(row_hidden, axis=-1, keepdims=True),
+             1e-6,
+@@ -1246,6 +1260,11 @@
+             sims = np.clip(sims * temperature, -60.0, 60.0)
+             sims = sims - float(np.max(sims))
+             weights = np.exp(sims).astype(np.float32, copy=False)
++            current_class = int(row_prev_class_ids[pos])
++            if class_bonus > 0.0 and current_class:
++                shared_class = (row_prev_class_ids[start:pos] & current_class) != 0
++                if np.any(shared_class):
++                    weights = weights * (1.0 + class_bonus * shared_class.astype(np.float32, copy=False))
+             weight_total = float(weights.sum(dtype=np.float64))
+             if weight_total <= 0.0:
+                 continue
+@@ -1744,6 +1763,7 @@
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                token_feature_lut,
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1833,6 +1853,7 @@
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        token_feature_lut,
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..5d329129e43b9ed296acc23f0df0a4648ad71879
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -62,8 +62,10 @@
+     eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+     eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+     eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
++    eval_continuous_cache_class_bonus: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_CLASS_BONUS", 0.6))
+     enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
+     enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
++    enable_continuous_cache_class_gate: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE_CLASS_GATE", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -1084,6 +1086,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    token_feature_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1104,6 +1107,12 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    prev_cache_class_lut = (
++        (token_feature_lut[:, 3] > 0).astype(np.int16)
++        | ((token_feature_lut[:, 8] > 0).astype(np.int16) << 1)
++        | ((token_feature_lut[:, 10] > 0).astype(np.int16) << 2)
++        | (has_leading_space_lut.astype(np.int16) << 3)
++    )
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -1147,9 +1156,11 @@
+                 loss_np,
+                 np.array(batch_hidden, dtype=np.float32, copy=False),
+                 y_np,
++                prev_cache_class_lut[x_np],
+                 args.eval_continuous_cache_size,
+                 args.eval_continuous_cache_mix,
+                 args.eval_continuous_cache_temp,
++                args.eval_continuous_cache_class_bonus if args.enable_continuous_cache_class_gate else 0.0,
+             )
+         chunk_token_count = float(loss_np.size)
+         total_loss_sum += float(loss_np.astype(np.float64).sum())
+@@ -1223,17 +1234,20 @@
+     base_nlls: np.ndarray,
+     hidden_states: np.ndarray,
+     tgt_ids_2d: np.ndarray,
++    prev_class_ids_2d: np.ndarray,
+     window: int,
+     mix: float,
+     temperature: float,
++    class_bonus: float,
+ ) -> np.ndarray:
+     mixed_nlls = np.array(base_nlls, copy=True)
+     if window <= 0 or mix <= 0.0:
+         return mixed_nlls
+     mix = min(max(mix, 0.0), 0.5)
+     temperature = max(temperature, 1e-3)
++    class_bonus = min(max(class_bonus, 0.0), 1.0)
+     flat_offset = 0
+-    for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
++    for row_hidden, row_tgt_ids, row_prev_class_ids in zip(hidden_states, tgt_ids_2d, prev_class_ids_2d, strict=False):
+         normed_hidden = row_hidden / np.maximum(
+             np.linalg.norm(row_hidden, axis=-1, keepdims=True),
+             1e-6,
+@@ -1246,6 +1260,11 @@
+             sims = np.clip(sims * temperature, -60.0, 60.0)
+             sims = sims - float(np.max(sims))
+             weights = np.exp(sims).astype(np.float32, copy=False)
++            current_class = int(row_prev_class_ids[pos])
++            if class_bonus > 0.0 and current_class:
++                shared_class = (row_prev_class_ids[start:pos] & current_class) != 0
++                if np.any(shared_class):
++                    weights = weights * (1.0 + class_bonus * shared_class.astype(np.float32, copy=False))
+             weight_total = float(weights.sum(dtype=np.float64))
+             if weight_total <= 0.0:
+                 continue
+@@ -1744,6 +1763,7 @@
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                token_feature_lut,
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1833,6 +1853,7 @@
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        token_feature_lut,
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+exec
+/bin/zsh -lc 'python3 -m py_compile train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 24ms:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..5d329129e43b9ed296acc23f0df0a4648ad71879
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -62,8 +62,10 @@
+     eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+     eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+     eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
++    eval_continuous_cache_class_bonus: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_CLASS_BONUS", 0.6))
+     enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
+     enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
++    enable_continuous_cache_class_gate: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE_CLASS_GATE", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -1084,6 +1086,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    token_feature_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1104,6 +1107,12 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    prev_cache_class_lut = (
++        (token_feature_lut[:, 3] > 0).astype(np.int16)
++        | ((token_feature_lut[:, 8] > 0).astype(np.int16) << 1)
++        | ((token_feature_lut[:, 10] > 0).astype(np.int16) << 2)
++        | (has_leading_space_lut.astype(np.int16) << 3)
++    )
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -1147,9 +1156,11 @@
+                 loss_np,
+                 np.array(batch_hidden, dtype=np.float32, copy=False),
+                 y_np,
++                prev_cache_class_lut[x_np],
+                 args.eval_continuous_cache_size,
+                 args.eval_continuous_cache_mix,
+                 args.eval_continuous_cache_temp,
++                args.eval_continuous_cache_class_bonus if args.enable_continuous_cache_class_gate else 0.0,
+             )
+         chunk_token_count = float(loss_np.size)
+         total_loss_sum += float(loss_np.astype(np.float64).sum())
+@@ -1223,17 +1234,20 @@
+     base_nlls: np.ndarray,
+     hidden_states: np.ndarray,
+     tgt_ids_2d: np.ndarray,
++    prev_class_ids_2d: np.ndarray,
+     window: int,
+     mix: float,
+     temperature: float,
++    class_bonus: float,
+ ) -> np.ndarray:
+     mixed_nlls = np.array(base_nlls, copy=True)
+     if window <= 0 or mix <= 0.0:
+         return mixed_nlls
+     mix = min(max(mix, 0.0), 0.5)
+     temperature = max(temperature, 1e-3)
++    class_bonus = min(max(class_bonus, 0.0), 1.0)
+     flat_offset = 0
+-    for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
++    for row_hidden, row_tgt_ids, row_prev_class_ids in zip(hidden_states, tgt_ids_2d, prev_class_ids_2d, strict=False):
+         normed_hidden = row_hidden / np.maximum(
+             np.linalg.norm(row_hidden, axis=-1, keepdims=True),
+             1e-6,
+@@ -1246,6 +1260,11 @@
+             sims = np.clip(sims * temperature, -60.0, 60.0)
+             sims = sims - float(np.max(sims))
+             weights = np.exp(sims).astype(np.float32, copy=False)
++            current_class = int(row_prev_class_ids[pos])
++            if class_bonus > 0.0 and current_class:
++                shared_class = (row_prev_class_ids[start:pos] & current_class) != 0
++                if np.any(shared_class):
++                    weights = weights * (1.0 + class_bonus * shared_class.astype(np.float32, copy=False))
+             weight_total = float(weights.sum(dtype=np.float64))
+             if weight_total <= 0.0:
+                 continue
+@@ -1744,6 +1763,7 @@
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                token_feature_lut,
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1833,6 +1853,7 @@
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        token_feature_lut,
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+exec
+/bin/zsh -lc "git diff --stat -- train_gpt_mlx.py && git diff -- train_gpt_mlx.py | sed -n '1,220p'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 29ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..5d32912 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -7,6 +7,7 @@ Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `t
+ from __future__ import annotations
+ 
+ import glob
++import heapq
+ import json
+ import math
+ import os
+@@ -52,6 +53,19 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    diagnostic_max_batches: int = int(os.environ.get("DIAGNOSTIC_MAX_BATCHES", 16))
++    diagnostic_top_tokens: int = int(os.environ.get("DIAGNOSTIC_TOP_TOKENS", 12))
++    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..5d329129e43b9ed296acc23f0df0a4648ad71879
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -62,8 +62,10 @@
+     eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+     eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+     eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
++    eval_continuous_cache_class_bonus: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_CLASS_BONUS", 0.6))
+     enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
+     enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
++    enable_continuous_cache_class_gate: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE_CLASS_GATE", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -1084,6 +1086,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    token_feature_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1104,6 +1107,12 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    prev_cache_class_lut = (
++        (token_feature_lut[:, 3] > 0).astype(np.int16)
++        | ((token_feature_lut[:, 8] > 0).astype(np.int16) << 1)
++        | ((token_feature_lut[:, 10] > 0).astype(np.int16) << 2)
++        | (has_leading_space_lut.astype(np.int16) << 3)
++    )
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -1147,9 +1156,11 @@
+                 loss_np,
+                 np.array(batch_hidden, dtype=np.float32, copy=False),
+                 y_np,
++                prev_cache_class_lut[x_np],
+                 args.eval_continuous_cache_size,
+                 args.eval_continuous_cache_mix,
+                 args.eval_continuous_cache_temp,
++                args.eval_continuous_cache_class_bonus if args.enable_continuous_cache_class_gate else 0.0,
+             )
+         chunk_token_count = float(loss_np.size)
+         total_loss_sum += float(loss_np.astype(np.float64).sum())
+@@ -1223,17 +1234,20 @@
+     base_nlls: np.ndarray,
+     hidden_states: np.ndarray,
+     tgt_ids_2d: np.ndarray,
++    prev_class_ids_2d: np.ndarray,
+     window: int,
+     mix: float,
+     temperature: float,
++    class_bonus: float,
+ ) -> np.ndarray:
+     mixed_nlls = np.array(base_nlls, copy=True)
+     if window <= 0 or mix <= 0.0:
+         return mixed_nlls
+     mix = min(max(mix, 0.0), 0.5)
+     temperature = max(temperature, 1e-3)
++    class_bonus = min(max(class_bonus, 0.0), 1.0)
+     flat_offset = 0
+-    for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
++    for row_hidden, row_tgt_ids, row_prev_class_ids in zip(hidden_states, tgt_ids_2d, prev_class_ids_2d, strict=False):
+         normed_hidden = row_hidden / np.maximum(
+             np.linalg.norm(row_hidden, axis=-1, keepdims=True),
+             1e-6,
+@@ -1246,6 +1260,11 @@
+             sims = np.clip(sims * temperature, -60.0, 60.0)
+             sims = sims - float(np.max(sims))
+             weights = np.exp(sims).astype(np.float32, copy=False)
++            current_class = int(row_prev_class_ids[pos])
++            if class_bonus > 0.0 and current_class:
++                shared_class = (row_prev_class_ids[start:pos] & current_class) != 0
++                if np.any(shared_class):
++                    weights = weights * (1.0 + class_bonus * shared_class.astype(np.float32, copy=False))
+             weight_total = float(weights.sum(dtype=np.float64))
+             if weight_total <= 0.0:
+                 continue
+@@ -1744,6 +1763,7 @@
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                token_feature_lut,
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1833,6 +1853,7 @@
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        token_feature_lut,
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+exec
+/bin/zsh -lc 'rg -n "class_bonus|class_gate|prev_cache_class_lut|shared_class|token_feature_lut," train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 41ms:
+65:    eval_continuous_cache_class_bonus: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_CLASS_BONUS", 0.6))
+68:    enable_continuous_cache_class_gate: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE_CLASS_GATE", "1")))
+462:        self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+1009:    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut
+1110:    prev_cache_class_lut = (
+1159:                prev_cache_class_lut[x_np],
+1163:                args.eval_continuous_cache_class_bonus if args.enable_continuous_cache_class_gate else 0.0,
+1241:    class_bonus: float,
+1248:    class_bonus = min(max(class_bonus, 0.0), 1.0)
+1264:            if class_bonus > 0.0 and current_class:
+1265:                shared_class = (row_prev_class_ids[start:pos] & current_class) != 0
+1266:                if np.any(shared_class):
+1267:                    weights = weights * (1.0 + class_bonus * shared_class.astype(np.float32, copy=False))
+1586:    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut = build_sentencepiece_luts(
+1614:        token_feature_lut=token_feature_lut,
+1766:                token_feature_lut,
+1856:        token_feature_lut,
+1870:        token_feature_lut,
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..5d329129e43b9ed296acc23f0df0a4648ad71879
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -62,8 +62,10 @@
+     eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+     eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+     eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
++    eval_continuous_cache_class_bonus: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_CLASS_BONUS", 0.6))
+     enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
+     enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
++    enable_continuous_cache_class_gate: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE_CLASS_GATE", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -1084,6 +1086,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    token_feature_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1104,6 +1107,12 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    prev_cache_class_lut = (
++        (token_feature_lut[:, 3] > 0).astype(np.int16)
++        | ((token_feature_lut[:, 8] > 0).astype(np.int16) << 1)
++        | ((token_feature_lut[:, 10] > 0).astype(np.int16) << 2)
++        | (has_leading_space_lut.astype(np.int16) << 3)
++    )
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -1147,9 +1156,11 @@
+                 loss_np,
+                 np.array(batch_hidden, dtype=np.float32, copy=False),
+                 y_np,
++                prev_cache_class_lut[x_np],
+                 args.eval_continuous_cache_size,
+                 args.eval_continuous_cache_mix,
+                 args.eval_continuous_cache_temp,
++                args.eval_continuous_cache_class_bonus if args.enable_continuous_cache_class_gate else 0.0,
+             )
+         chunk_token_count = float(loss_np.size)
+         total_loss_sum += float(loss_np.astype(np.float64).sum())
+@@ -1223,17 +1234,20 @@
+     base_nlls: np.ndarray,
+     hidden_states: np.ndarray,
+     tgt_ids_2d: np.ndarray,
++    prev_class_ids_2d: np.ndarray,
+     window: int,
+     mix: float,
+     temperature: float,
++    class_bonus: float,
+ ) -> np.ndarray:
+     mixed_nlls = np.array(base_nlls, copy=True)
+     if window <= 0 or mix <= 0.0:
+         return mixed_nlls
+     mix = min(max(mix, 0.0), 0.5)
+     temperature = max(temperature, 1e-3)
++    class_bonus = min(max(class_bonus, 0.0), 1.0)
+     flat_offset = 0
+-    for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
++    for row_hidden, row_tgt_ids, row_prev_class_ids in zip(hidden_states, tgt_ids_2d, prev_class_ids_2d, strict=False):
+         normed_hidden = row_hidden / np.maximum(
+             np.linalg.norm(row_hidden, axis=-1, keepdims=True),
+             1e-6,
+@@ -1246,6 +1260,11 @@
+             sims = np.clip(sims * temperature, -60.0, 60.0)
+             sims = sims - float(np.max(sims))
+             weights = np.exp(sims).astype(np.float32, copy=False)
++            current_class = int(row_prev_class_ids[pos])
++            if class_bonus > 0.0 and current_class:
++                shared_class = (row_prev_class_ids[start:pos] & current_class) != 0
++                if np.any(shared_class):
++                    weights = weights * (1.0 + class_bonus * shared_class.astype(np.float32, copy=False))
+             weight_total = float(weights.sum(dtype=np.float64))
+             if weight_total <= 0.0:
+                 continue
+@@ -1744,6 +1763,7 @@
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                token_feature_lut,
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1833,6 +1853,7 @@
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        token_feature_lut,
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+Plan update
+  ✓ Inspect prior-art notes, results, and target MLX script to choose a non-redundant idea family
+  ✓ Implement one bounded change in train_gpt_mlx.py targeting current diagnostics
+  → Verify diff scope and prepare structured JSON summary
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..5d329129e43b9ed296acc23f0df0a4648ad71879
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -62,8 +62,10 @@
+     eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+     eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+     eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
++    eval_continuous_cache_class_bonus: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_CLASS_BONUS", 0.6))
+     enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
+     enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
++    enable_continuous_cache_class_gate: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE_CLASS_GATE", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -1084,6 +1086,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    token_feature_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1104,6 +1107,12 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    prev_cache_class_lut = (
++        (token_feature_lut[:, 3] > 0).astype(np.int16)
++        | ((token_feature_lut[:, 8] > 0).astype(np.int16) << 1)
++        | ((token_feature_lut[:, 10] > 0).astype(np.int16) << 2)
++        | (has_leading_space_lut.astype(np.int16) << 3)
++    )
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -1147,9 +1156,11 @@
+                 loss_np,
+                 np.array(batch_hidden, dtype=np.float32, copy=False),
+                 y_np,
++                prev_cache_class_lut[x_np],
+                 args.eval_continuous_cache_size,
+                 args.eval_continuous_cache_mix,
+                 args.eval_continuous_cache_temp,
++                args.eval_continuous_cache_class_bonus if args.enable_continuous_cache_class_gate else 0.0,
+             )
+         chunk_token_count = float(loss_np.size)
+         total_loss_sum += float(loss_np.astype(np.float64).sum())
+@@ -1223,17 +1234,20 @@
+     base_nlls: np.ndarray,
+     hidden_states: np.ndarray,
+     tgt_ids_2d: np.ndarray,
++    prev_class_ids_2d: np.ndarray,
+     window: int,
+     mix: float,
+     temperature: float,
++    class_bonus: float,
+ ) -> np.ndarray:
+     mixed_nlls = np.array(base_nlls, copy=True)
+     if window <= 0 or mix <= 0.0:
+         return mixed_nlls
+     mix = min(max(mix, 0.0), 0.5)
+     temperature = max(temperature, 1e-3)
++    class_bonus = min(max(class_bonus, 0.0), 1.0)
+     flat_offset = 0
+-    for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
++    for row_hidden, row_tgt_ids, row_prev_class_ids in zip(hidden_states, tgt_ids_2d, prev_class_ids_2d, strict=False):
+         normed_hidden = row_hidden / np.maximum(
+             np.linalg.norm(row_hidden, axis=-1, keepdims=True),
+             1e-6,
+@@ -1246,6 +1260,11 @@
+             sims = np.clip(sims * temperature, -60.0, 60.0)
+             sims = sims - float(np.max(sims))
+             weights = np.exp(sims).astype(np.float32, copy=False)
++            current_class = int(row_prev_class_ids[pos])
++            if class_bonus > 0.0 and current_class:
++                shared_class = (row_prev_class_ids[start:pos] & current_class) != 0
++                if np.any(shared_class):
++                    weights = weights * (1.0 + class_bonus * shared_class.astype(np.float32, copy=False))
+             weight_total = float(weights.sum(dtype=np.float64))
+             if weight_total <= 0.0:
+                 continue
+@@ -1744,6 +1763,7 @@
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                token_feature_lut,
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1833,6 +1853,7 @@
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        token_feature_lut,
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+codex
+{"idea_family":"test_time_compute","research_summary":"Checked local loop history in `autoresearch/results.tsv`, plus the LoRA TTT and SlidingWindowEval record READMEs, before editing. The local pattern is that eval-only caches are the strongest current lever, while exact symbolic backoffs (`prevtok_class_backoff`, `prevtok_trigram_backoff`) regressed and recent train-time edge-feature tweaks were mostly flat or worse. I also did a short targeted external pass around continuous-cache/dynamic-evaluation literature; classic continuous-cache work supports retrieval from similar hidden states, which pushed this iteration toward a narrower refinement of the existing continuous cache rather than another broader symbolic cache. Concretely, I added an eval-only predecessor-class gate that reweights continuous-cache neighbors when they share punctuation/continuation/non-ASCII/leading-space traits with the current predecessor token, targeting the boundary-sensitive failures in diagnostics without changing training or artifact accounting.","research_queries":["local: autoresearch/results.tsv current best and recent cache/edge attempts","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","local: train_gpt_mlx.py eval_val apply_continuous_cache_nlls current cache path","web: \"Improving Neural Language Models with a Continuous Cache\" arxiv","web: \"Dynamic Evaluation of Neural Sequence Models\" arxiv","web: \"Adaptive Semiparametric Language Models\" arxiv"],"description":"loop:cont_cache_classgate","hypothesis":"The current continuous cache already helps when exact previous-token counts are too sparse, but it treats all retrieved neighbors with the same context-blind weighting. Reweighting hidden-state neighbors by shared predecessor boundary traits should make the cache more selective for quote/punctuation/continuation contexts like `..`, `”`, `▁“`, and `ov`, improving the dominant boundary-sensitive errors without introducing a larger symbolic cache.","novelty_vs_prior_art":"This is not the existing exact prev-token cache, not the failed symbolic previous-token class backoff, and not another train-time byte-edge adapter. It keeps the hidden-state cache but adds a lightweight context-class compatibility gate over retrieved neighbors, so class information shapes retrieval only as a conservative similarity prior instead of replacing probabilities with a brittle count backoff.","files_touched":["train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..5d329129e43b9ed296acc23f0df0a4648ad71879
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -62,8 +62,10 @@
+     eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+     eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+     eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
++    eval_continuous_cache_class_bonus: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_CLASS_BONUS", 0.6))
+     enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
+     enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
++    enable_continuous_cache_class_gate: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE_CLASS_GATE", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -1084,6 +1086,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    token_feature_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1104,6 +1107,12 @@
+     total_loss_sum = 0.0
+     total_tokens = 0.0
+     total_bytes = 0.0
++    prev_cache_class_lut = (
++        (token_feature_lut[:, 3] > 0).astype(np.int16)
++        | ((token_feature_lut[:, 8] > 0).astype(np.int16) << 1)
++        | ((token_feature_lut[:, 10] > 0).astype(np.int16) << 2)
++        | (has_leading_space_lut.astype(np.int16) << 3)
++    )
+     batch_starts = range(0, total_seqs, val_batch_seqs)
+     for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+         if batch_idx > total_batches:
+@@ -1147,9 +1156,11 @@
+                 loss_np,
+                 np.array(batch_hidden, dtype=np.float32, copy=False),
+                 y_np,
++                prev_cache_class_lut[x_np],
+                 args.eval_continuous_cache_size,
+                 args.eval_continuous_cache_mix,
+                 args.eval_continuous_cache_temp,
++                args.eval_continuous_cache_class_bonus if args.enable_continuous_cache_class_gate else 0.0,
+             )
+         chunk_token_count = float(loss_np.size)
+         total_loss_sum += float(loss_np.astype(np.float64).sum())
+@@ -1223,17 +1234,20 @@
+     base_nlls: np.ndarray,
+     hidden_states: np.ndarray,
+     tgt_ids_2d: np.ndarray,
++    prev_class_ids_2d: np.ndarray,
+     window: int,
+     mix: float,
+     temperature: float,
++    class_bonus: float,
+ ) -> np.ndarray:
+     mixed_nlls = np.array(base_nlls, copy=True)
+     if window <= 0 or mix <= 0.0:
+         return mixed_nlls
+     mix = min(max(mix, 0.0), 0.5)
+     temperature = max(temperature, 1e-3)
++    class_bonus = min(max(class_bonus, 0.0), 1.0)
+     flat_offset = 0
+-    for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
++    for row_hidden, row_tgt_ids, row_prev_class_ids in zip(hidden_states, tgt_ids_2d, prev_class_ids_2d, strict=False):
+         normed_hidden = row_hidden / np.maximum(
+             np.linalg.norm(row_hidden, axis=-1, keepdims=True),
+             1e-6,
+@@ -1246,6 +1260,11 @@
+             sims = np.clip(sims * temperature, -60.0, 60.0)
+             sims = sims - float(np.max(sims))
+             weights = np.exp(sims).astype(np.float32, copy=False)
++            current_class = int(row_prev_class_ids[pos])
++            if class_bonus > 0.0 and current_class:
++                shared_class = (row_prev_class_ids[start:pos] & current_class) != 0
++                if np.any(shared_class):
++                    weights = weights * (1.0 + class_bonus * shared_class.astype(np.float32, copy=False))
+             weight_total = float(weights.sum(dtype=np.float64))
+             if weight_total <= 0.0:
+                 continue
+@@ -1744,6 +1763,7 @@
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                token_feature_lut,
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1833,6 +1853,7 @@
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        token_feature_lut,
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+tokens used
+106,337
+{"idea_family":"test_time_compute","research_summary":"Checked local loop history in `autoresearch/results.tsv`, plus the LoRA TTT and SlidingWindowEval record READMEs, before editing. The local pattern is that eval-only caches are the strongest current lever, while exact symbolic backoffs (`prevtok_class_backoff`, `prevtok_trigram_backoff`) regressed and recent train-time edge-feature tweaks were mostly flat or worse. I also did a short targeted external pass around continuous-cache/dynamic-evaluation literature; classic continuous-cache work supports retrieval from similar hidden states, which pushed this iteration toward a narrower refinement of the existing continuous cache rather than another broader symbolic cache. Concretely, I added an eval-only predecessor-class gate that reweights continuous-cache neighbors when they share punctuation/continuation/non-ASCII/leading-space traits with the current predecessor token, targeting the boundary-sensitive failures in diagnostics without changing training or artifact accounting.","research_queries":["local: autoresearch/results.tsv current best and recent cache/edge attempts","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","local: train_gpt_mlx.py eval_val apply_continuous_cache_nlls current cache path","web: \"Improving Neural Language Models with a Continuous Cache\" arxiv","web: \"Dynamic Evaluation of Neural Sequence Models\" arxiv","web: \"Adaptive Semiparametric Language Models\" arxiv"],"description":"loop:cont_cache_classgate","hypothesis":"The current continuous cache already helps when exact previous-token counts are too sparse, but it treats all retrieved neighbors with the same context-blind weighting. Reweighting hidden-state neighbors by shared predecessor boundary traits should make the cache more selective for quote/punctuation/continuation contexts like `..`, `”`, `▁“`, and `ov`, improving the dominant boundary-sensitive errors without introducing a larger symbolic cache.","novelty_vs_prior_art":"This is not the existing exact prev-token cache, not the failed symbolic previous-token class backoff, and not another train-time byte-edge adapter. It keeps the hidden-state cache but adds a lightweight context-class compatibility gate over retrieved neighbors, so class information shapes retrieval only as a conservative similarity prior instead of replacing probabilities with a brittle count backoff.","files_touched":["train_gpt_mlx.py"]}

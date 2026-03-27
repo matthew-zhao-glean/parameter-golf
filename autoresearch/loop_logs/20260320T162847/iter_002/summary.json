@@ -1,0 +1,23 @@
+{
+  "iteration": 2,
+  "idea_family": "optimizer_schedule",
+  "description": "loop:tune_warmdown_iters_1500",
+  "hypothesis": "Mutate WARMDOWN_ITERS from 1200 to 1500 to improve local proxy optimization dynamics without changing the architecture.",
+  "novelty_vs_prior_art": "Controller-driven env-only hyperparameter mutation rather than a code edit.",
+  "files_touched": [],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "WARMDOWN_ITERS": "1500"
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 2.02974263,
+    "artifact_bytes": 6936520,
+    "log_path": "autoresearch/logs/mlx_20260320t234639z.log"
+  },
+  "artifact_limit_bytes": 16000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}

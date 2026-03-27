@@ -1,0 +1,42 @@
+{
+  "iteration": 1,
+  "idea_family": "compression_tokenizer",
+  "research_summary": "Checked local prior art first: `autoresearch/results.tsv`, current `train_gpt_mlx.py`, and record READMEs for LoRA TTT, sliding-window eval, and the 16MB non-record baseline. Recent wins in this MLX branch came from fixed tokenizer metadata (`byte_meta_adapters`, `token_meta_outproj`, `meta_logit_bilinear`), but those features are still mostly structural: byte mass, boundary, continuation, and byte-token flags. I also did a short targeted literature pass on character/subword-aware language modeling. ACL papers such as Character-Word LSTM Language Models (https://aclanthology.org/E17-1040/), Reusing Weights in Subword-Aware Neural Language Models (https://aclanthology.org/N18-1128/), and Inducing Character-level Structure in Subword-based Language Models (https://aclanthology.org/2023.findings-acl.770/) all support the general idea that lightweight character-level signals can complement subword tokens. That pushed me toward a cheap tokenizer-LUT extension rather than a heavier char encoder or another eval-only trick.",
+  "research_queries": [
+    "local: inspect autoresearch/results.tsv and recent loop history for kept/reverted MLX ideas",
+    "local: read records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "local: read records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md",
+    "local: read records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md",
+    "web: site:aclanthology.org character-aware neural language models subword features",
+    "web: site:aclanthology.org subword-aware neural language models character features"
+  ],
+  "description": "loop:loop:charclass_meta_lut",
+  "hypothesis": "The current tokenizer metadata captures fragmentation structure but not the lexical composition of each SentencePiece token. Adding fixed char-class features such as character count, alpha/digit/punctuation, uppercase, and non-ASCII flags should let the existing metadata adapters and bilinear logit bias better distinguish token classes that compress differently under a tokenizer-agnostic BPB metric, at negligible artifact and train-cost overhead.",
+  "novelty_vs_prior_art": "This is not another recurrence, optimizer, or eval-routing tweak, and it does not just clone the existing metadata stack. The change keeps the same lightweight fixed-feature mechanism but broadens it from boundary/byte statistics to coarse lexical piece composition, which current local attempts do not encode.",
+  "files_touched": [
+    "/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"
+  ],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "SCALAR_LR": "0.045796"
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.92381104,
+    "artifact_bytes": 7288934,
+    "log_path": "autoresearch/logs/mlx_20260322t192720z.log"
+  },
+  "diagnostics_headline": "No diagnostics available.",
+  "score": {
+    "composite": 1.91881104,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.0,
+    "family_bonus": 0.005
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 12000000,
+  "within_artifact_budget": true,
+  "decision": "keep"
+}

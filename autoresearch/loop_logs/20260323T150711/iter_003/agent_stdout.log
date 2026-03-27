@@ -1,0 +1,1060 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d1ce5-6510-75a1-8312-01fe1c215475
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+One especially important current SOTA stack combines:
+
+- per-row int6 quantization with strong compression
+- larger MLP expansion enabled by compression savings
+- lightweight lexical/bigram features near the embedding layer
+- orthogonal initialization and scaled output projections
+- Muon plus weight decay chosen partly to improve quantization behavior
+- stochastic weight averaging to smooth the final quantized model
+
+Treat this as high-value inspiration, especially for compression-aware training and cheap lexical features, but do not merely clone it. Favor adjacent or more principled variants over direct imitation.
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Exploration Rule
+
+Do not get trapped in a local minimum around one idea family.
+
+- If the last two attempts were recurrence-focused, the next attempt must come from a different family.
+- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+- Incremental tweaks to an already-winning mechanism are lower priority than exploring a new mechanism with comparable upside.
+- Recurrence refinements are allowed only when fixing a concrete bug or when the controller explicitly permits that family.
+
+## Research Step
+
+Before proposing an edit, do a brief literature and prior-art pass.
+
+- Always inspect relevant local `records/` READMEs or current loop history first.
+- If web search is available, use it selectively for adjacent ideas, especially for `compression_tokenizer`, `test_time_compute`, and unusual architecture proposals.
+- Prefer a short targeted search over a broad unfocused survey.
+- In your final structured output, report what you checked and how it affected the proposed idea.
+
+## Diagnostics
+
+Use the controller-provided diagnostics summary from the current best run.
+
+- Treat the diagnostics as a failure profile, not just extra metadata.
+- Prefer ideas that target one or two concrete weak buckets rather than generic changes with no linkage to observed errors.
+- Examples of useful targets include long-context position buckets, token-class weaknesses, high-entropy tokens, repeat/copy behavior, or byte-length/tokenizer fragmentation effects.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+- Do not modify diagnostics, diagnostics logging, metric-reporting lines, or wrapper-visible output formats inside [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 3/6
+- Current best local result: val_bpb=1.84435139 description=loop:tune_scalar_lr_0p052432 artifact_bytes=7287746.
+
+Recent local results:
+- 2026-03-23T20:33:18+00:00 desc=loop:tune_scalar_lr_0p052432 val_bpb=1.844351 status=keep artifact=7287746
+- 2026-03-23T20:53:32+00:00 desc=loop:ctx_bigram_gate16 val_bpb=1.845360 status=keep artifact=7290335
+- 2026-03-23T21:10:23+00:00 desc=loop:tune_muon_momentum_warmup_steps_976 val_bpb=1.845265 status=keep artifact=7279043
+- 2026-03-23T22:28:51+00:00 desc=loop:loop:quote_frag_meta val_bpb=1.849683 status=keep artifact=7309027
+- 2026-03-23T22:51:25+00:00 desc=loop:tune_qk_gain_init_1p75 val_bpb=1.846530 status=keep artifact=7291241
+
+Prior loop attempts:
+- family=test_time_compute desc=loop:loop:prevtok_trigram_backoff decision=revert status=keep val_bpb=1.870202 hypothesis=The current best MLX run shows strong benefit from a previous-token cache, which suggests FineWeb validation has exploitable short-range lexical reuse. Extending that cache to a recent two-token context with conservative backoff should better target boundary-sensitive punctuation, quote closures, and continuation pieces like "ov" while avoiding the brittle sparse-count behavior that hurt the absolute-discount attempt. diagnostics=boundary_context:boundary_context avg_bpb=66662323.322; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_scalar_lr_0p049002 decision=keep status=keep val_bpb=1.870234 hypothesis=Mutate SCALAR_LR from 0.045796 to 0.049002 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66559310.312; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=evaluation desc=loop:loop:cache_featmix_gate decision=revert status=keep val_bpb=1.864283 hypothesis=The current prev-token cache likely helps exactly the boundary-sensitive tokens called out by diagnostics, but a uniform interpolation weight is too blunt. Increasing cache trust and relaxing the count threshold only for punctuation, boundary, and continuation tokens should preserve gains on bursty local reuse while reducing over-copy on ordinary alphabetic tokens. diagnostics=boundary_context:boundary_context avg_bpb=66524860.898; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, .”; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_muon_momentum_warmup_steps_781 decision=keep status=keep val_bpb=1.869581 hypothesis=Mutate MUON_MOMENTUM_WARMUP_STEPS from 625 to 781 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66548702.623; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=test_time_compute desc=loop:loop:prevtok_class_backoff decision=revert status=keep val_bpb=1.886405 hypothesis=The current previous-token cache is strong when the exact predecessor repeats, but boundary-sensitive punctuation and continuation contexts are often too sparse for raw per-token counts. Backing the cache off through a tiny tokenizer-derived class of the previous token should let rare quote/punctuation/continuation contexts borrow local evidence without reverting to the over-aggressive exact-count behavior that hurt other cache variants. diagnostics=boundary_context:boundary_context avg_bpb=66592888.224; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_warmdown_iters_1500 decision=revert status=keep val_bpb=1.924498 hypothesis=Mutate WARMDOWN_ITERS from 1200 to 1500 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=69111012.893; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=test_time_compute desc=loop:loop:ctx_cont_cache_backoff decision=keep status=keep val_bpb=1.844691 hypothesis=The current best run already shows that FineWeb validation contains exploitable short-range lexical reuse, especially around punctuation and quote fragments. A recent hidden-state cache should recover similar-context reuse even when the exact previous token is too sparse, while a concentration-gated low mix should avoid the over-copy failure mode that hurt earlier symbolic backoffs. diagnostics=boundary_context:boundary_context avg_bpb=66651596.177; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, .”; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_scalar_lr_0p052432 decision=keep status=keep val_bpb=1.844351 hypothesis=Mutate SCALAR_LR from 0.049002 to 0.052432 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66604401.027; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=architecture_non_recurrent desc=loop:ctx_bigram_gate16 decision=revert status=keep val_bpb=1.845360 hypothesis=A learned low-rank next-token lexical adapter keyed by the current context token should recover some of the same short-range reuse that made eval caches effective, but in a trainable form that survives quantization and does not depend on evaluation-only machinery. Gating that adapter with tokenizer-derived context features should focus capacity on the boundary/continuation buckets called out by diagnostics, reducing the over-global behavior that likely hurt earlier ungated lexical bigram attempts. diagnostics=boundary_context:boundary_context avg_bpb=66665849.323; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_muon_momentum_warmup_steps_976 decision=revert status=keep val_bpb=1.845265 hypothesis=Mutate MUON_MOMENTUM_WARMUP_STEPS from 781 to 976 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66661548.854; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=compression_tokenizer desc=loop:loop:quote_frag_meta decision=revert status=keep val_bpb=1.849683 hypothesis=The current tokenizer metadata is still too coarse for the hardest boundary-sensitive pieces. Adding fixed features for quote-like tokens, dot/repeated-punctuation pieces, all-punctuation tokens, and short lowercase continuation fragments should let the existing metadata adapters and bilinear logit path target tokens like `..`, `”`, `▁“`, and `ov` more directly, improving BPB with negligible train-time and artifact overhead. diagnostics=boundary_context:boundary_context avg_bpb=66992101.525; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_qk_gain_init_1p75 decision=revert status=keep val_bpb=1.846530 hypothesis=Mutate QK_GAIN_INIT from 1.5 to 1.75 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66791574.750; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+
+Family constraint:
+No family is blocked this iteration, but prefer exploration over local hill-climbing.
+
+Current best diagnostics:
+boundary_context:boundary_context avg_bpb=66604401.027; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+
+Instructions for this iteration:
+1. Inspect the target file, current results, and local prior-art notes before deciding on a change.
+2. If search is available, do a short targeted literature search for the chosen idea family before editing.
+3. Make exactly one coherent improvement attempt in the target file.
+4. Do not run training yourself. The controller will run the experiment after you finish editing.
+5. Do not modify files outside the target file.
+6. Do not edit the autoresearch scripts or prompt files.
+7. Use the diagnostics to target a concrete weakness when possible instead of only optimizing the aggregate score.
+8. Keep the change bounded and explain why it is novel relative to existing prior art.
+9. Avoid repeating prior failed ideas unless you are explicitly fixing the failure mode and can state how.
+10. Your chosen `idea_family` must respect the family constraint.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment and fill in `research_summary` plus `research_queries`.
+
+2026-03-23T22:51:29.623020Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer resource_metadata=\"https://scio-prod-be.glean.com/.well-known/oauth-protected-resource/mcp/default\", error=\"invalid_token\", error_description=\"Authentication required\"" })
+mcp: glean_default starting
+mcp: glean_default failed: The glean_default MCP server is not logged in. Run `codex mcp login glean_default`.
+mcp startup: failed: glean_default
+exec
+/bin/zsh -lc "pwd && rg --files records autoresearch | sed -n '1,200p'" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '1,260p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '1,120p' autoresearch/results.tsv" in /Users/matthewzhao/workspace/parameter-golf succeeded in 85ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+
+ succeeded in 81ms:
+timestamp	commit	backend	script	run_id	metric_name	val_bpb	artifact_bytes	status	description	log_path
+2026-03-20T06:50:02+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065002z	missing	0.00000000	50195	crash	baseline local mlx	autoresearch/logs/mlx_20260320t065002z.log
+2026-03-20T10:32:57+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065032z	final_int8_zlib_roundtrip_exact	8.28069876	5141583	keep	baseline local mlx	autoresearch/logs/mlx_20260320t065032z.log
+2026-03-20T19:50:51+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t193451z	final_int8_zlib_roundtrip_exact	2.17165901	7077574	keep	baseline local mlx fast	autoresearch/logs/mlx_20260320t193451z.log
+2026-03-20T21:03:20+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t205111z	missing	0.00000000	51688	crash	loop:recur6_shared_core	autoresearch/logs/mlx_20260320t205111z.log
+2026-03-20T21:18:06+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t210452z	final_int8_zlib_roundtrip_exact	2.18645483	7090798	keep	loop:skip_rms_norm	autoresearch/logs/mlx_20260320t210452z.log
+2026-03-20T21:34:12+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t211952z	final_int8_zlib_roundtrip_exact	2.16991185	7078014	keep	loop:loop:last_block_recur1	autoresearch/logs/mlx_20260320t211952z.log
+2026-03-20T22:07:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t215243z	final_int8_zlib_roundtrip_exact	2.16868237	7079932	keep	loop:loop:train_recur_scale	autoresearch/logs/mlx_20260320t215243z.log
+2026-03-20T22:22:28+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t220834z	final_int8_zlib_roundtrip_exact	2.16808440	7089741	keep	loop:loop:token_recur_gate	autoresearch/logs/mlx_20260320t220834z.log
+2026-03-20T22:37:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t222334z	final_int8_zlib_roundtrip_exact	2.16719703	7092596	keep	loop:loop:delta_recur_gate	autoresearch/logs/mlx_20260320t222334z.log
+2026-03-20T22:54:10+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t224002z	final_int8_zlib_roundtrip_exact	2.03463047	7206334	keep	loop:loop:causal_shift_mix	autoresearch/logs/mlx_20260320t224002z.log
+2026-03-20T23:09:59+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t225541z	final_int8_zlib_roundtrip_exact	1.99124863	7201940	keep	loop:loop:control_lr_boost	autoresearch/logs/mlx_20260320t225541z.log
+2026-03-20T23:26:08+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t231055z	final_int8_zlib_roundtrip_exact	1.98093028	7256851	keep	loop:loop:loop:embed_shift_lexical	autoresearch/logs/mlx_20260320t231055z.log
+2026-03-20T23:46:39+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t233132z	final_int8_zlib_roundtrip_exact	1.99274353	7258629	keep	loop:loop:eval_adaptive_recur	autoresearch/logs/mlx_20260320t233132z.log
+2026-03-21T00:07:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t234639z	final_int8_zlib_roundtrip_exact	2.02974263	6936520	keep	loop:tune_warmdown_iters_1500	autoresearch/logs/mlx_20260320t234639z.log
+2026-03-21T07:14:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t000751z	final_int8_zlib_roundtrip_exact	1.98512113	7312931	keep	loop:loop:embed_bigram_gate	autoresearch/logs/mlx_20260321t000751z.log
+2026-03-21T07:28:45+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t071438z	final_int8_zlib_roundtrip_exact	1.97881493	7254765	keep	loop:tune_scalar_lr_0p0428	autoresearch/logs/mlx_20260321t071438z.log
+2026-03-21T10:41:22+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t085610z	final_int8_zlib_roundtrip_exact	1.97398075	7251364	keep	loop:loop:decoder_tail_recur2	autoresearch/logs/mlx_20260321t085610z.log
+2026-03-21T13:07:23+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t104122z	final_int8_zlib_roundtrip_exact	1.97621268	7229225	keep	loop:tune_muon_momentum_warmup_steps_625	autoresearch/logs/mlx_20260321t104122z.log
+2026-03-21T19:22:47+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t190703z	final_int8_zlib_roundtrip_exact	1.93317974	7219766	keep	loop:loop:skip_token_gate	autoresearch/logs/mlx_20260321t190703z.log
+ succeeded in 483ms:
+/Users/matthewzhao/workspace/parameter-golf
+autoresearch/program_mlx.md
+autoresearch/results.tsv
+autoresearch/README.md
+autoresearch/agent_output.schema.json
+autoresearch/run_loop.py
+autoresearch/run_experiment.py
+autoresearch/best_env_mlx_local-mlx.json
+autoresearch/program_cuda.md
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train.log
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/submission.json
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train_gpt.py
+autoresearch/loop_logs/20260320T153855/iter_001/agent_stdout.log
+autoresearch/loop_logs/20260320T153855/iter_001/agent_last_message.json
+autoresearch/loop_logs/20260320T153855/iter_001/experiment_stdout.log
+autoresearch/loop_logs/20260320T153855/iter_001/prompt.md
+autoresearch/loop_logs/20260320T153855/iter_001/summary.json
+autoresearch/loop_logs/20260320T134833/iter_002/agent_stdout.log
+autoresearch/loop_logs/20260320T134833/iter_002/prompt.md
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '1,260p' records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 1ms:
+# Sliding Window + FP16 Embed + 10L + Muon WD + Overtone Init
+
+**Mean val_bpb: 1.1748** (3 seeds, p<0.001)
+
+## Key Techniques
+
+1. **Sliding window evaluation** (stride=64, seq_len=1024): Every token scored with 960+ context instead of 0-1023 average. Compiled `forward_logits` method for efficient batch inference.
+
+2. **FP16 tied embedding export**: Keep `tok_emb.weight` in fp16 — int8 errors compound through both input and output paths.
+
+3. **10 transformer layers** (up from 9): Muon weight decay compresses enough to fit the extra layer.
+
+4. **Decoupled weight decay for Muon optimizer** (0.02): Improves generalization and quantization robustness.
+
+5. **Overtone spectral embedding init**: SVD power-law spectrum shaping (`S_k ~ k^{-0.5}`).
+
+6. **Phase-transition residual mixing**: Sigmoid-scheduled `resid_mix` initialization.
+
+## Results
+
+ succeeded in 1ms:
+This record captures `LoRA TTT`: the naive baseline model with document-aware LoRA test-time training at evaluation.
+
+## Method
+
+**Training** is identical to the naive baseline.
+
+**Evaluation** adds per-document LoRA test-time training (TTT). For each document in the validation set:
+1. Find document boundaries using BOS tokens
+2. Split the document into overlapping chunks (chunk_size=256 within eval_seq_len=1024 context windows)
+3. For each chunk, score it (accumulate loss/bytes for BPB), *then* train rank-8 LoRA adapters on that chunk's loss (so you only train on the context -- no leakage)
+4. Reset LoRA parameters between documents (no leakake across documents)
+
+Documents are batched (batch_size=64) and sorted by length for efficiency. The LoRA adapters target `lm_head`, `c_q`, and `c_v` projections in all transformer blocks. A single Adam optimizer with `lr=0.01, betas=(0.9, 0.95)` trains all LoRA parameters with one gradient step per chunk.
+
+## Notes
+
+This is very similar to [a record I submmited to the modded nano-gpt speedrun repo](https://samacquaviva.com/projects/nanogpt/).
+The major addition is to make the test-time training ~5x faster by using LoRAs: this let's you have per-sequence adaptation (no leaking between validation sequences) while still batching.
+
+This is not a heavily optimized run: I just wanted to plant the TTT seed.
+exec
+/bin/zsh -lc 'rg -n "eval_prev_token_cache|eval_continuous_cache|token_feature|meta|quote|frag|boundary|prev|cache|backoff|class_backoff|bigram|router|copy|logit" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 28ms:
+58:    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+59:    eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
+60:    eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
+61:    eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+62:    eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+63:    eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
+71:    # Force MLX to materialize the graph after every sub-batch, preventing lazy
+88:    logit_chunk_tokens: int = int(os.environ.get("LOGIT_CHUNK_TOKENS", 0))
+89:    logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+139:        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit",
+219:    return tokens.astype(np.int32, copy=False)
+390:        # Zero-init causal token mixing gives each block a cheap learned bigram path
+394:        # A separate zero-init lexical shortcut lets blocks pull in the previous token's
+409:    # - fixed tokenizer-byte metadata with zero-init residual adapters near the embedding layer
+412:                 logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+414:                 token_feature_lut: np.ndarray):
+416:        if logit_softcap <= 0.0:
+417:            raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+424:        self.logit_chunk_tokens = logit_chunk_tokens
+425:        self.logit_softcap = logit_softcap
+exec
+/bin/zsh -lc "sed -n '840,1155p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    sp_vocab_size = int(sp.vocab_size())
+    table_size = max(sp_vocab_size, vocab_size)
+    base_bytes_lut = np.zeros((table_size,), dtype=np.int16)
+    has_leading_space_lut = np.zeros((table_size,), dtype=np.bool_)
+    is_boundary_token_lut = np.ones((table_size,), dtype=np.bool_)
+    is_byte_token_lut = np.zeros((table_size,), dtype=np.bool_)
+    piece_char_count_lut = np.zeros((table_size,), dtype=np.float32)
+    piece_has_alpha_lut = np.zeros((table_size,), dtype=np.bool_)
+    piece_has_digit_lut = np.zeros((table_size,), dtype=np.bool_)
+    piece_has_punct_lut = np.zeros((table_size,), dtype=np.bool_)
+    piece_has_upper_lut = np.zeros((table_size,), dtype=np.bool_)
+    piece_has_non_ascii_lut = np.zeros((table_size,), dtype=np.bool_)
+    for token_id in range(sp_vocab_size):
+        if sp.is_control(token_id) or sp.is_unknown(token_id) or sp.is_unused(token_id):
+            continue
+        is_boundary_token_lut[token_id] = False
+        if sp.is_byte(token_id):
+            base_bytes_lut[token_id] = 1
+            is_byte_token_lut[token_id] = True
+exec
+/bin/zsh -lc "sed -n '1210,1335p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        f"{row['category']}:{row['label']} avg_bpb={float(row['avg_bpb']):.3f}"
+        for row in hardest[:5]
+    )
+    top_tokens = diag.get("top_hard_tokens", [])
+    token_text = ", ".join(str(row["piece"]) for row in top_tokens[:4]) if top_tokens else ""
+    return f"{hardest_text}; hard_tokens={token_text}" if token_text else hardest_text
+
+
+def eval_diagnostics(
+    args: Hyperparameters,
+    compiled_loss,
+    sp: spm.SentencePieceProcessor,
+    val_tokens: np.ndarray,
+    base_bytes_lut: np.ndarray,
+    has_leading_space_lut: np.ndarray,
+    is_boundary_token_lut: np.ndarray,
+    token_feature_lut: np.ndarray,
+    log_fn: Callable[[str], None] | None = None,
+) -> dict[str, object]:
+    val_batch_tokens = args.val_batch_size // args.grad_accum_steps
+exec
+/bin/zsh -lc "sed -n '360,620p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+
+    def __call__(self, x: mx.array) -> mx.array:
+        x = nn.relu(self.fc(x))
+        return self.proj(x * x)
+
+
+class Block(nn.Module):
+    def __init__(
+        self,
+        dim: int,
+        num_heads: int,
+        num_kv_heads: int,
+        mlp_mult: int,
+        rope_base: float,
+        qk_gain_init: float,
+    ):
+        super().__init__()
+        self.attn_norm = RMSNormNoWeight()
+        self.mlp_norm = RMSNormNoWeight()
+        self.attn = CausalSelfAttention(dim, num_heads, num_kv_heads, rope_base, qk_gain_init)
+exec
+/bin/zsh -lc "sed -n '1,220p' autoresearch/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+# Autoresearch Wrapper
+
+This directory adds a small autoresearch-style harness around the existing Parameter Golf entrypoints:
+
+- [`train_gpt.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt.py) for CUDA / PyTorch
+- [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py) for Apple Silicon / MLX
+
+## Challenge Objective
+
+The target is the actual Parameter Golf objective: train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set with a tokenizer-agnostic bits-per-byte metric.
+
+This is closer to an L(N) optimization problem than a standard speedrun. Good agent prompts should explicitly steer toward parameter-efficient modeling, compression-aware design, and reproducible challenge-valid improvements.
+
+## Current Frontier
+
+At the time of writing, public submissions have already explored:
+
+- Muon WD + 10 layer with spectral embedding init and residual mixing
+- sliding-window evaluation
+- LoRA test-time training
+🌐 Searching the web...
+🌐 Searched: neural cache language model adaptive interpolation entropy paper
+🌐 Searching the web...
+🌐 Searched: https://aclanthology.org/2023.findings-emnlp.321/
+exec
+/bin/zsh -lc "sed -n '1530,1675p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+                "VAL_BATCH_SIZE must provide at least one sequence; "
+                f"got VAL_BATCH_SIZE={args.val_batch_size}, GRAD_ACCUM_STEPS={args.grad_accum_steps}, "
+                f"TRAIN_SEQ_LEN={args.train_seq_len}"
+            )
+        warm_val_seqs = min(val_batch_tokens // args.train_seq_len, (val_tokens.size - 1) // args.train_seq_len)
+        warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+        x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+        y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+        warm_val_loss = compiled_loss(x_val, y_val)
+        warm_val_nlls = compiled_token_nlls(x_val, y_val)
+        if args.eval_continuous_cache_size > 0 and args.eval_continuous_cache_mix > 0.0:
+            warm_val_hidden = compiled_hidden(x_val)
+            mx.eval(warm_val_loss, warm_val_nlls, warm_val_hidden)
+        else:
+            mx.eval(warm_val_loss, warm_val_nlls)
+        mx.synchronize()
+
+        train_loader = TokenLoader(args.train_files, log_fn=log, dataset_name=dataset_name)
+
+    train_time_ms = 0.0
+🌐 Searching the web...
+🌐 Searched: neural cache language models selective cache high surprisal paper
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -1114,2 +1114,3 @@
+     for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
++        row_base_nlls = base_nlls[flat_offset:flat_offset + row_tgt_ids.size]
+         normed_hidden = row_hidden / np.maximum(
+@@ -1118,2 +1119,3 @@
+         )
++        recent_keep = min(max(window // 8, 8), window)
+         for pos, tgt_token in enumerate(row_tgt_ids):
+@@ -1122,3 +1124,18 @@
+                 continue
+-            sims = normed_hidden[start:pos] @ normed_hidden[pos]
++            recent_start = max(start, pos - recent_keep)
++            candidate_indices = np.arange(recent_start, pos, dtype=np.int32)
++            if recent_start > start:
++                older_scores = row_base_nlls[start:recent_start]
++                salient_keep = min(window - candidate_indices.size, older_scores.size)
++                if salient_keep > 0:
++                    if older_scores.size > salient_keep:
++                        salient_rel = np.argpartition(older_scores, -salient_keep)[-salient_keep:]
++                        salient_rel.sort()
++                    else:
++                        salient_rel = np.arange(older_scores.size, dtype=np.int32)
++                    candidate_indices = np.concatenate(
++                        (start + salient_rel.astype(np.int32, copy=False), candidate_indices),
++                        axis=0,
++                    )
++            sims = normed_hidden[candidate_indices] @ normed_hidden[pos]
+             sims = np.clip(sims * temperature, -60.0, 60.0)
+@@ -1129,9 +1146,10 @@
+                 continue
+-            cache_mass = float(weights[row_tgt_ids[start:pos] == tgt_token].sum(dtype=np.float64)) / weight_total
++            cache_mass = float(weights[row_tgt_ids[candidate_indices] == tgt_token].sum(dtype=np.float64)) / weight_total
+             if cache_mass <= 0.0:
+                 continue
+-            # Only trust the cache when one or a few neighbors dominate; this makes the
+-            # continuous backoff conservative and keeps it from washing out base logits.
++            # Keep a short exact recency tail, but spend the remaining cache budget on
++            # earlier high-surprisal states so rare punctuation/fragment contexts are
++            # still retrievable after a few ordinary tokens have passed.
+             concentration = float(np.max(weights)) / weight_total
+-            local_mix = mix * min(max(concentration * math.sqrt(pos - start), 0.0), 1.0)
++            local_mix = mix * min(max(concentration * math.sqrt(candidate_indices.size), 0.0), 1.0)
+             if local_mix <= 0.0:
+apply_patch(auto_approved=true) exited 0 in 135ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index ae2b27cfcd35e636c90918e09be835e76e5b6b98..8a5846217aebe36e0b85fa444cbdd36382c9212d
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1112,28 +1112,46 @@
+     temperature = max(temperature, 1e-3)
+     flat_offset = 0
+     for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
++        row_base_nlls = base_nlls[flat_offset:flat_offset + row_tgt_ids.size]
+         normed_hidden = row_hidden / np.maximum(
+             np.linalg.norm(row_hidden, axis=-1, keepdims=True),
+             1e-6,
+         )
++        recent_keep = min(max(window // 8, 8), window)
+         for pos, tgt_token in enumerate(row_tgt_ids):
+             start = max(0, pos - window)
+             if start >= pos:
+                 continue
+-            sims = normed_hidden[start:pos] @ normed_hidden[pos]
++            recent_start = max(start, pos - recent_keep)
++            candidate_indices = np.arange(recent_start, pos, dtype=np.int32)
++            if recent_start > start:
++                older_scores = row_base_nlls[start:recent_start]
++                salient_keep = min(window - candidate_indices.size, older_scores.size)
++                if salient_keep > 0:
++                    if older_scores.size > salient_keep:
++                        salient_rel = np.argpartition(older_scores, -salient_keep)[-salient_keep:]
++                        salient_rel.sort()
++                    else:
++                        salient_rel = np.arange(older_scores.size, dtype=np.int32)
++                    candidate_indices = np.concatenate(
++                        (start + salient_rel.astype(np.int32, copy=False), candidate_indices),
++                        axis=0,
++                    )
++            sims = normed_hidden[candidate_indices] @ normed_hidden[pos]
+             sims = np.clip(sims * temperature, -60.0, 60.0)
+             sims = sims - float(np.max(sims))
+             weights = np.exp(sims).astype(np.float32, copy=False)
+             weight_total = float(weights.sum(dtype=np.float64))
+             if weight_total <= 0.0:
+                 continue
+-            cache_mass = float(weights[row_tgt_ids[start:pos] == tgt_token].sum(dtype=np.float64)) / weight_total
++            cache_mass = float(weights[row_tgt_ids[candidate_indices] == tgt_token].sum(dtype=np.float64)) / weight_total
+             if cache_mass <= 0.0:
+                 continue
+-            # Only trust the cache when one or a few neighbors dominate; this makes the
+-            # continuous backoff conservative and keeps it from washing out base logits.
++            # Keep a short exact recency tail, but spend the remaining cache budget on
++            # earlier high-surprisal states so rare punctuation/fragment contexts are
++            # still retrievable after a few ordinary tokens have passed.
+             concentration = float(np.max(weights)) / weight_total
+-            local_mix = mix * min(max(concentration * math.sqrt(pos - start), 0.0), 1.0)
++            local_mix = mix * min(max(concentration * math.sqrt(candidate_indices.size), 0.0), 1.0)
+             if local_mix <= 0.0:
+                 continue
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index ae2b27cfcd35e636c90918e09be835e76e5b6b98..8a5846217aebe36e0b85fa444cbdd36382c9212d
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1112,28 +1112,46 @@
+     temperature = max(temperature, 1e-3)
+     flat_offset = 0
+     for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
++        row_base_nlls = base_nlls[flat_offset:flat_offset + row_tgt_ids.size]
+         normed_hidden = row_hidden / np.maximum(
+             np.linalg.norm(row_hidden, axis=-1, keepdims=True),
+             1e-6,
+         )
++        recent_keep = min(max(window // 8, 8), window)
+         for pos, tgt_token in enumerate(row_tgt_ids):
+             start = max(0, pos - window)
+             if start >= pos:
+                 continue
+-            sims = normed_hidden[start:pos] @ normed_hidden[pos]
++            recent_start = max(start, pos - recent_keep)
++            candidate_indices = np.arange(recent_start, pos, dtype=np.int32)
++            if recent_start > start:
++                older_scores = row_base_nlls[start:recent_start]
++                salient_keep = min(window - candidate_indices.size, older_scores.size)
++                if salient_keep > 0:
++                    if older_scores.size > salient_keep:
++                        salient_rel = np.argpartition(older_scores, -salient_keep)[-salient_keep:]
++                        salient_rel.sort()
++                    else:
++                        salient_rel = np.arange(older_scores.size, dtype=np.int32)
++                    candidate_indices = np.concatenate(
++                        (start + salient_rel.astype(np.int32, copy=False), candidate_indices),
++                        axis=0,
++                    )
++            sims = normed_hidden[candidate_indices] @ normed_hidden[pos]
+             sims = np.clip(sims * temperature, -60.0, 60.0)
+             sims = sims - float(np.max(sims))
+             weights = np.exp(sims).astype(np.float32, copy=False)
+             weight_total = float(weights.sum(dtype=np.float64))
+             if weight_total <= 0.0:
+                 continue
+-            cache_mass = float(weights[row_tgt_ids[start:pos] == tgt_token].sum(dtype=np.float64)) / weight_total
++            cache_mass = float(weights[row_tgt_ids[candidate_indices] == tgt_token].sum(dtype=np.float64)) / weight_total
+             if cache_mass <= 0.0:
+                 continue
+-            # Only trust the cache when one or a few neighbors dominate; this makes the
+-            # continuous backoff conservative and keeps it from washing out base logits.
++            # Keep a short exact recency tail, but spend the remaining cache budget on
++            # earlier high-surprisal states so rare punctuation/fragment contexts are
++            # still retrievable after a few ordinary tokens have passed.
+             concentration = float(np.max(weights)) / weight_total
+-            local_mix = mix * min(max(concentration * math.sqrt(pos - start), 0.0), 1.0)
++            local_mix = mix * min(max(concentration * math.sqrt(candidate_indices.size), 0.0), 1.0)
+             if local_mix <= 0.0:
+                 continue
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+
+exec
+/bin/zsh -lc "sed -n '1098,1155p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+
+
+def apply_continuous_cache_nlls(
+    base_nlls: np.ndarray,
+    hidden_states: np.ndarray,
+    tgt_ids_2d: np.ndarray,
+    window: int,
+    mix: float,
+    temperature: float,
+) -> np.ndarray:
+    mixed_nlls = np.array(base_nlls, copy=True)
+    if window <= 0 or mix <= 0.0:
+        return mixed_nlls
+    mix = min(max(mix, 0.0), 0.5)
+    temperature = max(temperature, 1e-3)
+    flat_offset = 0
+    for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
+        row_base_nlls = base_nlls[flat_offset:flat_offset + row_tgt_ids.size]
+        normed_hidden = row_hidden / np.maximum(
+            np.linalg.norm(row_hidden, axis=-1, keepdims=True),
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index ae2b27cfcd35e636c90918e09be835e76e5b6b98..8a5846217aebe36e0b85fa444cbdd36382c9212d
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1112,28 +1112,46 @@
+     temperature = max(temperature, 1e-3)
+     flat_offset = 0
+     for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
++        row_base_nlls = base_nlls[flat_offset:flat_offset + row_tgt_ids.size]
+         normed_hidden = row_hidden / np.maximum(
+             np.linalg.norm(row_hidden, axis=-1, keepdims=True),
+             1e-6,
+         )
++        recent_keep = min(max(window // 8, 8), window)
+         for pos, tgt_token in enumerate(row_tgt_ids):
+             start = max(0, pos - window)
+             if start >= pos:
+                 continue
+-            sims = normed_hidden[start:pos] @ normed_hidden[pos]
++            recent_start = max(start, pos - recent_keep)
++            candidate_indices = np.arange(recent_start, pos, dtype=np.int32)
++            if recent_start > start:
++                older_scores = row_base_nlls[start:recent_start]
++                salient_keep = min(window - candidate_indices.size, older_scores.size)
++                if salient_keep > 0:
++                    if older_scores.size > salient_keep:
++                        salient_rel = np.argpartition(older_scores, -salient_keep)[-salient_keep:]
++                        salient_rel.sort()
++                    else:
++                        salient_rel = np.arange(older_scores.size, dtype=np.int32)
++                    candidate_indices = np.concatenate(
++                        (start + salient_rel.astype(np.int32, copy=False), candidate_indices),
++                        axis=0,
++                    )
++            sims = normed_hidden[candidate_indices] @ normed_hidden[pos]
+             sims = np.clip(sims * temperature, -60.0, 60.0)
+             sims = sims - float(np.max(sims))
+             weights = np.exp(sims).astype(np.float32, copy=False)
+             weight_total = float(weights.sum(dtype=np.float64))
+             if weight_total <= 0.0:
+                 continue
+-            cache_mass = float(weights[row_tgt_ids[start:pos] == tgt_token].sum(dtype=np.float64)) / weight_total
++            cache_mass = float(weights[row_tgt_ids[candidate_indices] == tgt_token].sum(dtype=np.float64)) / weight_total
+             if cache_mass <= 0.0:
+                 continue
+-            # Only trust the cache when one or a few neighbors dominate; this makes the
+-            # continuous backoff conservative and keeps it from washing out base logits.
++            # Keep a short exact recency tail, but spend the remaining cache budget on
++            # earlier high-surprisal states so rare punctuation/fragment contexts are
++            # still retrievable after a few ordinary tokens have passed.
+             concentration = float(np.max(weights)) / weight_total
+-            local_mix = mix * min(max(concentration * math.sqrt(pos - start), 0.0), 1.0)
++            local_mix = mix * min(max(concentration * math.sqrt(candidate_indices.size), 0.0), 1.0)
+             if local_mix <= 0.0:
+                 continue
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+
+exec
+/bin/zsh -lc "sed -n '1155,1175p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+            if local_mix <= 0.0:
+                continue
+            base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+            mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cache_mass
+            mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
+        flat_offset += row_tgt_ids.size
+    return mixed_nlls
+
+
+def bucket_summary(
+    labels: list[str],
+    bucket_ids: np.ndarray,
+    losses: np.ndarray,
+    byte_counts: np.ndarray,
+) -> list[dict[str, float | int | str]]:
+    rows: list[dict[str, float | int | str]] = []
+    for bucket_id, label in enumerate(labels):
+        mask = bucket_ids == bucket_id
+        count = int(mask.sum())
+        if count == 0:
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index ae2b27cfcd35e636c90918e09be835e76e5b6b98..8a5846217aebe36e0b85fa444cbdd36382c9212d
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1112,28 +1112,46 @@
+     temperature = max(temperature, 1e-3)
+     flat_offset = 0
+     for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
++        row_base_nlls = base_nlls[flat_offset:flat_offset + row_tgt_ids.size]
+         normed_hidden = row_hidden / np.maximum(
+             np.linalg.norm(row_hidden, axis=-1, keepdims=True),
+             1e-6,
+         )
++        recent_keep = min(max(window // 8, 8), window)
+         for pos, tgt_token in enumerate(row_tgt_ids):
+             start = max(0, pos - window)
+             if start >= pos:
+                 continue
+-            sims = normed_hidden[start:pos] @ normed_hidden[pos]
++            recent_start = max(start, pos - recent_keep)
++            candidate_indices = np.arange(recent_start, pos, dtype=np.int32)
++            if recent_start > start:
++                older_scores = row_base_nlls[start:recent_start]
++                salient_keep = min(window - candidate_indices.size, older_scores.size)
++                if salient_keep > 0:
++                    if older_scores.size > salient_keep:
++                        salient_rel = np.argpartition(older_scores, -salient_keep)[-salient_keep:]
++                        salient_rel.sort()
++                    else:
++                        salient_rel = np.arange(older_scores.size, dtype=np.int32)
++                    candidate_indices = np.concatenate(
++                        (start + salient_rel.astype(np.int32, copy=False), candidate_indices),
++                        axis=0,
++                    )
++            sims = normed_hidden[candidate_indices] @ normed_hidden[pos]
+             sims = np.clip(sims * temperature, -60.0, 60.0)
+             sims = sims - float(np.max(sims))
+             weights = np.exp(sims).astype(np.float32, copy=False)
+             weight_total = float(weights.sum(dtype=np.float64))
+             if weight_total <= 0.0:
+                 continue
+-            cache_mass = float(weights[row_tgt_ids[start:pos] == tgt_token].sum(dtype=np.float64)) / weight_total
++            cache_mass = float(weights[row_tgt_ids[candidate_indices] == tgt_token].sum(dtype=np.float64)) / weight_total
+             if cache_mass <= 0.0:
+                 continue
+-            # Only trust the cache when one or a few neighbors dominate; this makes the
+-            # continuous backoff conservative and keeps it from washing out base logits.
++            # Keep a short exact recency tail, but spend the remaining cache budget on
++            # earlier high-surprisal states so rare punctuation/fragment contexts are
++            # still retrievable after a few ordinary tokens have passed.
+             concentration = float(np.max(weights)) / weight_total
+-            local_mix = mix * min(max(concentration * math.sqrt(pos - start), 0.0), 1.0)
++            local_mix = mix * min(max(concentration * math.sqrt(candidate_indices.size), 0.0), 1.0)
+             if local_mix <= 0.0:
+                 continue
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+
+exec
+/bin/zsh -lc 'python3 -m py_compile train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 51ms:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index ae2b27cfcd35e636c90918e09be835e76e5b6b98..8a5846217aebe36e0b85fa444cbdd36382c9212d
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1112,28 +1112,46 @@
+     temperature = max(temperature, 1e-3)
+     flat_offset = 0
+     for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
++        row_base_nlls = base_nlls[flat_offset:flat_offset + row_tgt_ids.size]
+         normed_hidden = row_hidden / np.maximum(
+             np.linalg.norm(row_hidden, axis=-1, keepdims=True),
+             1e-6,
+         )
++        recent_keep = min(max(window // 8, 8), window)
+         for pos, tgt_token in enumerate(row_tgt_ids):
+             start = max(0, pos - window)
+             if start >= pos:
+                 continue
+-            sims = normed_hidden[start:pos] @ normed_hidden[pos]
++            recent_start = max(start, pos - recent_keep)
++            candidate_indices = np.arange(recent_start, pos, dtype=np.int32)
++            if recent_start > start:
++                older_scores = row_base_nlls[start:recent_start]
++                salient_keep = min(window - candidate_indices.size, older_scores.size)
++                if salient_keep > 0:
++                    if older_scores.size > salient_keep:
++                        salient_rel = np.argpartition(older_scores, -salient_keep)[-salient_keep:]
++                        salient_rel.sort()
++                    else:
++                        salient_rel = np.arange(older_scores.size, dtype=np.int32)
++                    candidate_indices = np.concatenate(
++                        (start + salient_rel.astype(np.int32, copy=False), candidate_indices),
++                        axis=0,
++                    )
++            sims = normed_hidden[candidate_indices] @ normed_hidden[pos]
+             sims = np.clip(sims * temperature, -60.0, 60.0)
+             sims = sims - float(np.max(sims))
+             weights = np.exp(sims).astype(np.float32, copy=False)
+             weight_total = float(weights.sum(dtype=np.float64))
+             if weight_total <= 0.0:
+                 continue
+-            cache_mass = float(weights[row_tgt_ids[start:pos] == tgt_token].sum(dtype=np.float64)) / weight_total
++            cache_mass = float(weights[row_tgt_ids[candidate_indices] == tgt_token].sum(dtype=np.float64)) / weight_total
+             if cache_mass <= 0.0:
+                 continue
+-            # Only trust the cache when one or a few neighbors dominate; this makes the
+-            # continuous backoff conservative and keeps it from washing out base logits.
++            # Keep a short exact recency tail, but spend the remaining cache budget on
++            # earlier high-surprisal states so rare punctuation/fragment contexts are
++            # still retrievable after a few ordinary tokens have passed.
+             concentration = float(np.max(weights)) / weight_total
+-            local_mix = mix * min(max(concentration * math.sqrt(pos - start), 0.0), 1.0)
++            local_mix = mix * min(max(concentration * math.sqrt(candidate_indices.size), 0.0), 1.0)
+             if local_mix <= 0.0:
+                 continue
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+
+exec
+/bin/zsh -lc 'git diff -- train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..8a58462 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -52,6 +52,15 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    diagnostic_max_batches: int = int(os.environ.get("DIAGNOSTIC_MAX_BATCHES", 16))
++    diagnostic_top_tokens: int = int(os.environ.get("DIAGNOSTIC_TOP_TOKENS", 12))
++    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
++    eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
++    eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
++    eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
++    eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
++    eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index ae2b27cfcd35e636c90918e09be835e76e5b6b98..8a5846217aebe36e0b85fa444cbdd36382c9212d
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1112,28 +1112,46 @@
+     temperature = max(temperature, 1e-3)
+     flat_offset = 0
+     for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
++        row_base_nlls = base_nlls[flat_offset:flat_offset + row_tgt_ids.size]
+         normed_hidden = row_hidden / np.maximum(
+             np.linalg.norm(row_hidden, axis=-1, keepdims=True),
+             1e-6,
+         )
++        recent_keep = min(max(window // 8, 8), window)
+         for pos, tgt_token in enumerate(row_tgt_ids):
+             start = max(0, pos - window)
+             if start >= pos:
+                 continue
+-            sims = normed_hidden[start:pos] @ normed_hidden[pos]
++            recent_start = max(start, pos - recent_keep)
++            candidate_indices = np.arange(recent_start, pos, dtype=np.int32)
++            if recent_start > start:
++                older_scores = row_base_nlls[start:recent_start]
++                salient_keep = min(window - candidate_indices.size, older_scores.size)
++                if salient_keep > 0:
++                    if older_scores.size > salient_keep:
++                        salient_rel = np.argpartition(older_scores, -salient_keep)[-salient_keep:]
++                        salient_rel.sort()
++                    else:
++                        salient_rel = np.arange(older_scores.size, dtype=np.int32)
++                    candidate_indices = np.concatenate(
++                        (start + salient_rel.astype(np.int32, copy=False), candidate_indices),
++                        axis=0,
++                    )
++            sims = normed_hidden[candidate_indices] @ normed_hidden[pos]
+             sims = np.clip(sims * temperature, -60.0, 60.0)
+             sims = sims - float(np.max(sims))
+             weights = np.exp(sims).astype(np.float32, copy=False)
+             weight_total = float(weights.sum(dtype=np.float64))
+             if weight_total <= 0.0:
+                 continue
+-            cache_mass = float(weights[row_tgt_ids[start:pos] == tgt_token].sum(dtype=np.float64)) / weight_total
++            cache_mass = float(weights[row_tgt_ids[candidate_indices] == tgt_token].sum(dtype=np.float64)) / weight_total
+             if cache_mass <= 0.0:
+                 continue
+-            # Only trust the cache when one or a few neighbors dominate; this makes the
+-            # continuous backoff conservative and keeps it from washing out base logits.
++            # Keep a short exact recency tail, but spend the remaining cache budget on
++            # earlier high-surprisal states so rare punctuation/fragment contexts are
++            # still retrievable after a few ordinary tokens have passed.
+             concentration = float(np.max(weights)) / weight_total
+-            local_mix = mix * min(max(concentration * math.sqrt(pos - start), 0.0), 1.0)
++            local_mix = mix * min(max(concentration * math.sqrt(candidate_indices.size), 0.0), 1.0)
+             if local_mix <= 0.0:
+                 continue
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+
+exec
+/bin/zsh -lc "nl -ba train_gpt_mlx.py | sed -n '1100,1165p'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+  1100	def apply_continuous_cache_nlls(
+  1101	    base_nlls: np.ndarray,
+  1102	    hidden_states: np.ndarray,
+  1103	    tgt_ids_2d: np.ndarray,
+  1104	    window: int,
+  1105	    mix: float,
+  1106	    temperature: float,
+  1107	) -> np.ndarray:
+  1108	    mixed_nlls = np.array(base_nlls, copy=True)
+  1109	    if window <= 0 or mix <= 0.0:
+  1110	        return mixed_nlls
+  1111	    mix = min(max(mix, 0.0), 0.5)
+  1112	    temperature = max(temperature, 1e-3)
+  1113	    flat_offset = 0
+  1114	    for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
+  1115	        row_base_nlls = base_nlls[flat_offset:flat_offset + row_tgt_ids.size]
+  1116	        normed_hidden = row_hidden / np.maximum(
+  1117	            np.linalg.norm(row_hidden, axis=-1, keepdims=True),
+  1118	            1e-6,
+  1119	        )
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index ae2b27cfcd35e636c90918e09be835e76e5b6b98..8a5846217aebe36e0b85fa444cbdd36382c9212d
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1112,28 +1112,46 @@
+     temperature = max(temperature, 1e-3)
+     flat_offset = 0
+     for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
++        row_base_nlls = base_nlls[flat_offset:flat_offset + row_tgt_ids.size]
+         normed_hidden = row_hidden / np.maximum(
+             np.linalg.norm(row_hidden, axis=-1, keepdims=True),
+             1e-6,
+         )
++        recent_keep = min(max(window // 8, 8), window)
+         for pos, tgt_token in enumerate(row_tgt_ids):
+             start = max(0, pos - window)
+             if start >= pos:
+                 continue
+-            sims = normed_hidden[start:pos] @ normed_hidden[pos]
++            recent_start = max(start, pos - recent_keep)
++            candidate_indices = np.arange(recent_start, pos, dtype=np.int32)
++            if recent_start > start:
++                older_scores = row_base_nlls[start:recent_start]
++                salient_keep = min(window - candidate_indices.size, older_scores.size)
++                if salient_keep > 0:
++                    if older_scores.size > salient_keep:
++                        salient_rel = np.argpartition(older_scores, -salient_keep)[-salient_keep:]
++                        salient_rel.sort()
++                    else:
++                        salient_rel = np.arange(older_scores.size, dtype=np.int32)
++                    candidate_indices = np.concatenate(
++                        (start + salient_rel.astype(np.int32, copy=False), candidate_indices),
++                        axis=0,
++                    )
++            sims = normed_hidden[candidate_indices] @ normed_hidden[pos]
+             sims = np.clip(sims * temperature, -60.0, 60.0)
+             sims = sims - float(np.max(sims))
+             weights = np.exp(sims).astype(np.float32, copy=False)
+             weight_total = float(weights.sum(dtype=np.float64))
+             if weight_total <= 0.0:
+                 continue
+-            cache_mass = float(weights[row_tgt_ids[start:pos] == tgt_token].sum(dtype=np.float64)) / weight_total
++            cache_mass = float(weights[row_tgt_ids[candidate_indices] == tgt_token].sum(dtype=np.float64)) / weight_total
+             if cache_mass <= 0.0:
+                 continue
+-            # Only trust the cache when one or a few neighbors dominate; this makes the
+-            # continuous backoff conservative and keeps it from washing out base logits.
++            # Keep a short exact recency tail, but spend the remaining cache budget on
++            # earlier high-surprisal states so rare punctuation/fragment contexts are
++            # still retrievable after a few ordinary tokens have passed.
+             concentration = float(np.max(weights)) / weight_total
+-            local_mix = mix * min(max(concentration * math.sqrt(pos - start), 0.0), 1.0)
++            local_mix = mix * min(max(concentration * math.sqrt(candidate_indices.size), 0.0), 1.0)
+             if local_mix <= 0.0:
+                 continue
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+
+codex
+{"idea_family":"test_time_compute","research_summary":"Checked local prior art first: `autoresearch/results.tsv` to avoid repeating failed cache variants, `records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md` for eval-time adaptation precedent, and `records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md` for frontier eval-side wins. Inspected the current MLX eval paths and diagnostics in `train_gpt_mlx.py`; the strongest remaining weakness is boundary-sensitive hard tokens (`..`, `”`, `▁“`, `ov`), while the current best already benefits from short-range caches. I also ran a short targeted web search for selective/neural cache interpolation and surprisal-based cache ideas on arXiv/ACL, but the search did not surface a directly implementable paper-specific recipe, so I chose a bounded adjacent variant: keep the continuous cache's exact recent tail, and allocate the rest of the cache budget to earlier high-surprisal states.","research_queries":["local: autoresearch/results.tsv recent MLX attempts and best row","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","local: inspect apply_continuous_cache_nlls and eval diagnostics in train_gpt_mlx.py","web: neural cache language model adaptive interpolation entropy paper","web: neural cache language models selective cache high surprisal paper","web: transformer cache selection surprisal language model paper"],"description":"loop:surprisal_cache_selective","hypothesis":"The current continuous cache spends equal budget on many easy recent states, which likely pushes out the rarer punctuation/fragment contexts highlighted by diagnostics. Preserving a small exact recency tail while reusing the remaining cache slots for earlier high-surprisal states should improve retrieval of hard boundary tokens without fully giving up the short-range reuse that already works.","novelty_vs_prior_art":"This is not the existing LoRA TTT path, not sliding-window eval, and not the prior symbolic backoff/cache-feature experiments. It changes the continuous hidden-state cache from a uniform recent window into a hybrid recent-plus-salient retrieval policy driven by observed surprisal, which is a more principled memory-allocation change than the earlier class/backoff heuristics.","files_touched":["train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index ae2b27cfcd35e636c90918e09be835e76e5b6b98..8a5846217aebe36e0b85fa444cbdd36382c9212d
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -1112,28 +1112,46 @@
+     temperature = max(temperature, 1e-3)
+     flat_offset = 0
+     for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
++        row_base_nlls = base_nlls[flat_offset:flat_offset + row_tgt_ids.size]
+         normed_hidden = row_hidden / np.maximum(
+             np.linalg.norm(row_hidden, axis=-1, keepdims=True),
+             1e-6,
+         )
++        recent_keep = min(max(window // 8, 8), window)
+         for pos, tgt_token in enumerate(row_tgt_ids):
+             start = max(0, pos - window)
+             if start >= pos:
+                 continue
+-            sims = normed_hidden[start:pos] @ normed_hidden[pos]
++            recent_start = max(start, pos - recent_keep)
++            candidate_indices = np.arange(recent_start, pos, dtype=np.int32)
++            if recent_start > start:
++                older_scores = row_base_nlls[start:recent_start]
++                salient_keep = min(window - candidate_indices.size, older_scores.size)
++                if salient_keep > 0:
++                    if older_scores.size > salient_keep:
++                        salient_rel = np.argpartition(older_scores, -salient_keep)[-salient_keep:]
++                        salient_rel.sort()
++                    else:
++                        salient_rel = np.arange(older_scores.size, dtype=np.int32)
++                    candidate_indices = np.concatenate(
++                        (start + salient_rel.astype(np.int32, copy=False), candidate_indices),
++                        axis=0,
++                    )
++            sims = normed_hidden[candidate_indices] @ normed_hidden[pos]
+             sims = np.clip(sims * temperature, -60.0, 60.0)
+             sims = sims - float(np.max(sims))
+             weights = np.exp(sims).astype(np.float32, copy=False)
+             weight_total = float(weights.sum(dtype=np.float64))
+             if weight_total <= 0.0:
+                 continue
+-            cache_mass = float(weights[row_tgt_ids[start:pos] == tgt_token].sum(dtype=np.float64)) / weight_total
++            cache_mass = float(weights[row_tgt_ids[candidate_indices] == tgt_token].sum(dtype=np.float64)) / weight_total
+             if cache_mass <= 0.0:
+                 continue
+-            # Only trust the cache when one or a few neighbors dominate; this makes the
+-            # continuous backoff conservative and keeps it from washing out base logits.
++            # Keep a short exact recency tail, but spend the remaining cache budget on
++            # earlier high-surprisal states so rare punctuation/fragment contexts are
++            # still retrievable after a few ordinary tokens have passed.
+             concentration = float(np.max(weights)) / weight_total
+-            local_mix = mix * min(max(concentration * math.sqrt(pos - start), 0.0), 1.0)
++            local_mix = mix * min(max(concentration * math.sqrt(candidate_indices.size), 0.0), 1.0)
+             if local_mix <= 0.0:
+                 continue
+             base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+
+tokens used
+75,115
+{"idea_family":"test_time_compute","research_summary":"Checked local prior art first: `autoresearch/results.tsv` to avoid repeating failed cache variants, `records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md` for eval-time adaptation precedent, and `records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md` for frontier eval-side wins. Inspected the current MLX eval paths and diagnostics in `train_gpt_mlx.py`; the strongest remaining weakness is boundary-sensitive hard tokens (`..`, `”`, `▁“`, `ov`), while the current best already benefits from short-range caches. I also ran a short targeted web search for selective/neural cache interpolation and surprisal-based cache ideas on arXiv/ACL, but the search did not surface a directly implementable paper-specific recipe, so I chose a bounded adjacent variant: keep the continuous cache's exact recent tail, and allocate the rest of the cache budget to earlier high-surprisal states.","research_queries":["local: autoresearch/results.tsv recent MLX attempts and best row","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","local: inspect apply_continuous_cache_nlls and eval diagnostics in train_gpt_mlx.py","web: neural cache language model adaptive interpolation entropy paper","web: neural cache language models selective cache high surprisal paper","web: transformer cache selection surprisal language model paper"],"description":"loop:surprisal_cache_selective","hypothesis":"The current continuous cache spends equal budget on many easy recent states, which likely pushes out the rarer punctuation/fragment contexts highlighted by diagnostics. Preserving a small exact recency tail while reusing the remaining cache slots for earlier high-surprisal states should improve retrieval of hard boundary tokens without fully giving up the short-range reuse that already works.","novelty_vs_prior_art":"This is not the existing LoRA TTT path, not sliding-window eval, and not the prior symbolic backoff/cache-feature experiments. It changes the continuous hidden-state cache from a uniform recent window into a hybrid recent-plus-salient retrieval policy driven by observed surprisal, which is a more principled memory-allocation change than the earlier class/backoff heuristics.","files_touched":["train_gpt_mlx.py"]}

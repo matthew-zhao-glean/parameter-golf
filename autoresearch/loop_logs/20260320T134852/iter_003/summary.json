@@ -1,0 +1,16 @@
+{
+  "iteration": 3,
+  "description": "loop:loop:last_block_recur1",
+  "hypothesis": "Add one zero-initialized recurrent refinement pass over the final decoder block, gated by a learned vector. This keeps the model exactly at baseline at initialization, adds negligible parameters, and tests whether a small amount of extra shared-depth compute improves local MLX quality without the instability of fully shared-core recurrence.",
+  "novelty_vs_prior_art": "This is not the existing LoRA test-time training, sliding-window eval, or the earlier full shared-core recurrence attempt. It introduces a bounded depth-recurrence mechanism only on the last decoder block, with interpolation gating so training starts from baseline behavior and can learn to use the extra pass only if it helps.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "result": {
+    "status": "keep",
+    "val_bpb": 2.16991185,
+    "artifact_bytes": 7078014,
+    "log_path": "autoresearch/logs/mlx_20260320t211952z.log"
+  },
+  "decision": "keep"
+}

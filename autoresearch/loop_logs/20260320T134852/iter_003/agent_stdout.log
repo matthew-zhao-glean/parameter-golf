@@ -1,0 +1,854 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d0d1c-dd0e-71d1-8dd2-d18de46971df
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 3/3
+- Current best local result: val_bpb=2.17165901 description=baseline local mlx fast artifact_bytes=7077574.
+
+Recent local results:
+- 2026-03-20T06:50:02+00:00 desc=baseline local mlx val_bpb=0.000000 status=crash artifact=50195
+- 2026-03-20T10:32:57+00:00 desc=baseline local mlx val_bpb=8.280699 status=keep artifact=5141583
+- 2026-03-20T19:50:51+00:00 desc=baseline local mlx fast val_bpb=2.171659 status=keep artifact=7077574
+- 2026-03-20T21:03:20+00:00 desc=loop:recur6_shared_core val_bpb=0.000000 status=crash artifact=51688
+- 2026-03-20T21:18:06+00:00 desc=loop:skip_rms_norm val_bpb=2.186455 status=keep artifact=7090798
+
+Instructions for this iteration:
+1. Inspect the target file and current results.
+2. Make exactly one coherent improvement attempt in the target file.
+3. Do not run training yourself. The controller will run the experiment after you finish editing.
+4. Do not modify files outside the target file.
+5. Do not edit the autoresearch scripts or prompt files.
+6. Keep the change bounded and explain why it is novel relative to existing prior art.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment.
+
+mcp: glean_default starting
+2026-03-20T21:18:09.049088Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer resource_metadata=\"https://scio-prod-be.glean.com/.well-known/oauth-protected-resource/mcp/default\", error=\"invalid_token\", error_description=\"Authentication required\"" })
+mcp: glean_default failed: The glean_default MCP server is not logged in. Run `codex mcp login glean_default`.
+mcp startup: failed: glean_default
+exec
+/bin/zsh -lc "sed -n '1,260p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc 'tail -n 20 autoresearch/results.tsv' in /Users/matthewzhao/workspace/parameter-golf succeeded in 1ms:
+timestamp	commit	backend	script	run_id	metric_name	val_bpb	artifact_bytes	status	description	log_path
+2026-03-20T06:50:02+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065002z	missing	0.00000000	50195	crash	baseline local mlx	autoresearch/logs/mlx_20260320t065002z.log
+2026-03-20T10:32:57+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065032z	final_int8_zlib_roundtrip_exact	8.28069876	5141583	keep	baseline local mlx	autoresearch/logs/mlx_20260320t065032z.log
+2026-03-20T19:50:51+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t193451z	final_int8_zlib_roundtrip_exact	2.17165901	7077574	keep	baseline local mlx fast	autoresearch/logs/mlx_20260320t193451z.log
+2026-03-20T21:03:20+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t205111z	missing	0.00000000	51688	crash	loop:recur6_shared_core	autoresearch/logs/mlx_20260320t205111z.log
+2026-03-20T21:18:06+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t210452z	final_int8_zlib_roundtrip_exact	2.18645483	7090798	keep	loop:skip_rms_norm	autoresearch/logs/mlx_20260320t210452z.log
+ succeeded in 2ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+
+exec
+/bin/zsh -lc "sed -n '260,760p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        self,
+        pattern: str,
+        log_fn: Callable[[str], None] | None = None,
+        dataset_name: str = "",
+    ):
+        self.stream = TokenStream(pattern, log_fn=log_fn, dataset_name=dataset_name)
+
+    def next_batch(self, batch_tokens: int, seq_len: int) -> tuple[mx.array, mx.array]:
+        usable = (batch_tokens // seq_len) * seq_len
+        if usable <= 0:
+            raise ValueError(f"token budget too small for seq_len={seq_len}")
+        chunk = self.stream.take(usable + 1)
+        x = chunk[:-1].reshape(-1, seq_len)
+        y = chunk[1:].reshape(-1, seq_len)
+        return mx.array(x, dtype=mx.int32), mx.array(y, dtype=mx.int32)
+
+
+# ==============================================================================
+# MODEL BLOCKS
+# ==============================================================================
+exec
+/bin/zsh -lc 'rg -n "skip_weight|resid_mix|attn_scale|mlp_scale|class Transformer|class Block|class CausalSelfAttention|class MLP|def loss_fn|final_int8" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+128:        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights",
+296:class CausalSelfAttention(nn.Module):
+342:class MLP(nn.Module):
+355:class Block(nn.Module):
+370:        self.attn_scale = mx.ones((dim,), dtype=mx.float32)
+371:        self.mlp_scale = mx.ones((dim,), dtype=mx.float32)
+372:        self.resid_mix = mx.array(np.stack((np.ones((dim,), dtype=np.float32), np.zeros((dim,), dtype=np.float32))))
+375:        mix = self.resid_mix.astype(x.dtype)
+378:        x = x + self.attn_scale.astype(x.dtype)[None, None, :] * attn_out
+379:        x = x + self.mlp_scale.astype(x.dtype)[None, None, :] * self.mlp(self.mlp_norm(x))
+386:    # - decoder half consumes reversed skips with learned skip_weights
+400:        self.num_skip_weights = min(self.num_encoder_layers, self.num_decoder_layers)
+401:        self.skip_weights = mx.ones((self.num_skip_weights, dim), dtype=mx.float32)
+432:                x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+503:            if k == "skip_weights" or (k.startswith("blocks.") and (p.ndim < 2 or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)))
+963:        f"skip_weights:{model.skip_weights.dtype}"
+1105:    log(f"final_int8_zlib_roundtrip val_loss:{q_val_loss:.4f} val_bpb:{q_val_bpb:.4f} eval_time:{q_eval_ms:.0f}ms")
+1106:    log(f"final_int8_zlib_roundtrip_exact val_loss:{q_val_loss:.8f} val_bpb:{q_val_bpb:.8f}")
+exec
+/bin/zsh -lc "sed -n '760,1180p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+
+
+def eval_val(
+    args: Hyperparameters,
+    compiled_loss,
+    val_tokens: np.ndarray,
+    base_bytes_lut: np.ndarray,
+    has_leading_space_lut: np.ndarray,
+    is_boundary_token_lut: np.ndarray,
+    log_fn: Callable[[str], None] | None = None,
+) -> tuple[float, float]:
+    # Validation computes two metrics:
+    # - val_loss: token cross-entropy (natural log)
+    # - val_bpb: tokenizer-agnostic compression metric used by the challenge
+    val_batch_tokens = args.val_batch_size // args.grad_accum_steps
+    if val_batch_tokens < args.train_seq_len:
+        raise ValueError(
+            "VAL_BATCH_SIZE must provide at least one sequence; "
+            f"got VAL_BATCH_SIZE={args.val_batch_size}, GRAD_ACCUM_STEPS={args.grad_accum_steps}, "
+            f"TRAIN_SEQ_LEN={args.train_seq_len}"
+exec
+/bin/zsh -lc 'rg -n "README|record" -S records . | head -n 40' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+./train_gpt.py:2:The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+./train_gpt_mlx.py:3:The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md:1:This record captures an unlimited-compute non-record submission built from the current root `train_gpt.py`.
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md:6:- Track: `non-record`, unlimited compute, still under the `16,000,000` byte artifact cap
+records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md:1:This record captures the `Simple Baseline`.
+records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md:4:- current repository `train_gpt.py` snapshot copied into the record folder
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train.log:2:The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+./records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train.log:2:The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+./records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/submission.json:7:  "track": "non-record-unlimited-compute-16mb",
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/submission.json:7:  "track": "non-record-unlimited-compute-16mb",
+./records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md:1:This record captures an unlimited-compute non-record submission built from the current root `train_gpt.py`.
+./records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md:6:- Track: `non-record`, unlimited compute, still under the `16,000,000` byte artifact cap
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/README.md:1:This record submission is called `Training Opt Seq4096 v1`.
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/README.md:20:  records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train_gpt.py
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/README.md:23:Key metrics (from the standalone record run):
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/README.md:31:- Code size for this standalone record script: `47759 bytes`
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/README.md:67:- `train_gpt.py` compiles from inside this record folder and was used for the canonical run whose output is saved as `train.log`.
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/README.md:69:- The only inputs expected at runtime are the cached dataset and tokenizer paths described in the main repo README.
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/README.md:73:- `README.md` (this file)
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/README.md:75:- `train.log` (canonical full log from the standalone record script)
+exec
+/bin/zsh -lc "sed -n '40,160p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 21ms:
+# - 8 attention heads with 4 KV heads (GQA) and 2x MLP expansion
+# - vocab size 1024, sequence length 1024, tied embeddings
+# - 524,288 train tokens per step for 20,000 iterations with a ~10 minute cap
+class Hyperparameters:
+    # Data / tokenizer.
+    data_path: str = os.environ.get("DATA_PATH", "./data/datasets/fineweb10B_sp1024")
+    tokenizer_path: str = os.environ.get("TOKENIZER_PATH", "./data/tokenizers/fineweb_1024_bpe.model")
+    run_id: str = os.environ.get("RUN_ID", str(uuid.uuid4()))
+    seed: int = int(os.environ.get("SEED", 1337))
+
+    # Training loop. These defaults now mirror train_gpt.py on a single process.
+    iterations: int = int(os.environ.get("ITERATIONS", 20_000))
+    val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+    # Validation always uses the full fineweb_val split.
+    val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
+    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
+    train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+    train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+    grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+    train_seq_len: int = int(os.environ.get("TRAIN_SEQ_LEN", os.environ.get("TRAIN_MAX_SEQ_LEN", 1024)))
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -83,2 +83,3 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
++    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+ 
+@@ -127,3 +128,3 @@
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales",
+     ).split(",")
+apply_patch(auto_approved=true) exited 0 in 112ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 23ce55b581352448bee860bb5aada627554a5639..8bd10995f94574f5cd1b6111ee348ecb98853e32
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -81,6 +81,7 @@
+     logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
++    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -125,7 +126,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales",
+     ).split(",")
+     if pattern
+ )
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 23ce55b581352448bee860bb5aada627554a5639..8bd10995f94574f5cd1b6111ee348ecb98853e32
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -81,6 +81,7 @@
+     logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
++    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -125,7 +126,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales",
+     ).split(",")
+     if pattern
+ )
+
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -387,2 +387,3 @@
+     # - decoder half consumes reversed skips with learned skip_weights
++    # - optional zero-init recurrence on the final decoder block for extra depth per parameter
+     # - tied embeddings for the LM head (the baseline default setup)
+@@ -390,3 +391,3 @@
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+-                 qk_gain_init: float):
++                 qk_gain_init: float, decoder_recurrence_steps: int):
+         super().__init__()
+@@ -394,4 +395,7 @@
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
++        if decoder_recurrence_steps < 0:
++            raise ValueError(f"decoder_recurrence_steps must be non-negative, got {decoder_recurrence_steps}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
++        self.decoder_recurrence_steps = decoder_recurrence_steps
+ 
+@@ -402,2 +406,3 @@
+         self.skip_weights = mx.ones((self.num_skip_weights, dim), dtype=mx.float32)
++        self.recur_scale = mx.zeros((dim,), dtype=mx.float32)
+         self.blocks = [
+@@ -434,2 +439,8 @@
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
++        if self.decoder_recurrence_steps:
++            recur_scale = self.recur_scale.astype(x.dtype)[None, None, :]
++            last_block = self.blocks[-1]
++            for _ in range(self.decoder_recurrence_steps):
++                refined = last_block(x, x0)
++                x = x + recur_scale * (refined - x)
+         return self.final_norm(x)
+apply_patch(auto_approved=true) exited 0 in 160ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 23ce55b581352448bee860bb5aada627554a5639..8266c0a4833bf67905ab5752c957da299d75766f
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -81,6 +81,7 @@
+     logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
++    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -125,7 +126,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales",
+     ).split(",")
+     if pattern
+ )
+@@ -384,21 +385,26 @@
+     # - token embedding + RMSNorm
+     # - encoder half accumulates skip tensors
+     # - decoder half consumes reversed skips with learned skip_weights
++    # - optional zero-init recurrence on the final decoder block for extra depth per parameter
+     # - tied embeddings for the LM head (the baseline default setup)
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+-                 qk_gain_init: float):
++                 qk_gain_init: float, decoder_recurrence_steps: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
++        if decoder_recurrence_steps < 0:
++            raise ValueError(f"decoder_recurrence_steps must be non-negative, got {decoder_recurrence_steps}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
++        self.decoder_recurrence_steps = decoder_recurrence_steps
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.num_encoder_layers = num_layers // 2
+         self.num_decoder_layers = num_layers - self.num_encoder_layers
+         self.num_skip_weights = min(self.num_encoder_layers, self.num_decoder_layers)
+         self.skip_weights = mx.ones((self.num_skip_weights, dim), dtype=mx.float32)
++        self.recur_scale = mx.zeros((dim,), dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -431,6 +437,12 @@
+             if skips:
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
++        if self.decoder_recurrence_steps:
++            recur_scale = self.recur_scale.astype(x.dtype)[None, None, :]
++            last_block = self.blocks[-1]
++            for _ in range(self.decoder_recurrence_steps):
++                refined = last_block(x, x0)
++                x = x + recur_scale * (refined - x)
+         return self.final_norm(x)
+ 
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 23ce55b581352448bee860bb5aada627554a5639..8266c0a4833bf67905ab5752c957da299d75766f
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -81,6 +81,7 @@
+     logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
++    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -125,7 +126,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales",
+     ).split(",")
+     if pattern
+ )
+@@ -384,21 +385,26 @@
+     # - token embedding + RMSNorm
+     # - encoder half accumulates skip tensors
+     # - decoder half consumes reversed skips with learned skip_weights
++    # - optional zero-init recurrence on the final decoder block for extra depth per parameter
+     # - tied embeddings for the LM head (the baseline default setup)
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+-                 qk_gain_init: float):
++                 qk_gain_init: float, decoder_recurrence_steps: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
++        if decoder_recurrence_steps < 0:
++            raise ValueError(f"decoder_recurrence_steps must be non-negative, got {decoder_recurrence_steps}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
++        self.decoder_recurrence_steps = decoder_recurrence_steps
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.num_encoder_layers = num_layers // 2
+         self.num_decoder_layers = num_layers - self.num_encoder_layers
+         self.num_skip_weights = min(self.num_encoder_layers, self.num_decoder_layers)
+         self.skip_weights = mx.ones((self.num_skip_weights, dim), dtype=mx.float32)
++        self.recur_scale = mx.zeros((dim,), dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -431,6 +437,12 @@
+             if skips:
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
++        if self.decoder_recurrence_steps:
++            recur_scale = self.recur_scale.astype(x.dtype)[None, None, :]
++            last_block = self.blocks[-1]
++            for _ in range(self.decoder_recurrence_steps):
++                refined = last_block(x, x0)
++                x = x + recur_scale * (refined - x)
+         return self.final_norm(x)
+ 
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -917,2 +917,3 @@
+         qk_gain_init=args.qk_gain_init,
++        decoder_recurrence_steps=args.decoder_recurrence_steps,
+     )
+@@ -954,3 +955,4 @@
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+-        f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings}"
++        f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
++        f"decoder_recurrence_steps:{args.decoder_recurrence_steps}"
+     )
+apply_patch(auto_approved=true) exited 0 in 126ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 23ce55b581352448bee860bb5aada627554a5639..83a6a2b7dae587c17cef0a283e60e627b72d1b29
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -81,6 +81,7 @@
+     logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
++    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -125,7 +126,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales",
+     ).split(",")
+     if pattern
+ )
+@@ -384,21 +385,26 @@
+     # - token embedding + RMSNorm
+     # - encoder half accumulates skip tensors
+     # - decoder half consumes reversed skips with learned skip_weights
++    # - optional zero-init recurrence on the final decoder block for extra depth per parameter
+     # - tied embeddings for the LM head (the baseline default setup)
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+-                 qk_gain_init: float):
++                 qk_gain_init: float, decoder_recurrence_steps: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
++        if decoder_recurrence_steps < 0:
++            raise ValueError(f"decoder_recurrence_steps must be non-negative, got {decoder_recurrence_steps}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
++        self.decoder_recurrence_steps = decoder_recurrence_steps
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.num_encoder_layers = num_layers // 2
+         self.num_decoder_layers = num_layers - self.num_encoder_layers
+         self.num_skip_weights = min(self.num_encoder_layers, self.num_decoder_layers)
+         self.skip_weights = mx.ones((self.num_skip_weights, dim), dtype=mx.float32)
++        self.recur_scale = mx.zeros((dim,), dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -431,6 +437,12 @@
+             if skips:
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
++        if self.decoder_recurrence_steps:
++            recur_scale = self.recur_scale.astype(x.dtype)[None, None, :]
++            last_block = self.blocks[-1]
++            for _ in range(self.decoder_recurrence_steps):
++                refined = last_block(x, x0)
++                x = x + recur_scale * (refined - x)
+         return self.final_norm(x)
+ 
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+@@ -903,6 +915,7 @@
+         rope_base=args.rope_base,
+         tied_embed_init_std=args.tied_embed_init_std,
+         qk_gain_init=args.qk_gain_init,
++        decoder_recurrence_steps=args.decoder_recurrence_steps,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -940,7 +953,8 @@
+     log(
+         f"model_params:{n_params} vocab_size:{args.vocab_size} layers:{args.num_layers} "
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+-        f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings}"
++        f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
++        f"decoder_recurrence_steps:{args.decoder_recurrence_steps}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 23ce55b581352448bee860bb5aada627554a5639..83a6a2b7dae587c17cef0a283e60e627b72d1b29
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -81,6 +81,7 @@
+     logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
++    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -125,7 +126,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales",
+     ).split(",")
+     if pattern
+ )
+@@ -384,21 +385,26 @@
+     # - token embedding + RMSNorm
+     # - encoder half accumulates skip tensors
+     # - decoder half consumes reversed skips with learned skip_weights
++    # - optional zero-init recurrence on the final decoder block for extra depth per parameter
+     # - tied embeddings for the LM head (the baseline default setup)
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+-                 qk_gain_init: float):
++                 qk_gain_init: float, decoder_recurrence_steps: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
++        if decoder_recurrence_steps < 0:
++            raise ValueError(f"decoder_recurrence_steps must be non-negative, got {decoder_recurrence_steps}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
++        self.decoder_recurrence_steps = decoder_recurrence_steps
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.num_encoder_layers = num_layers // 2
+         self.num_decoder_layers = num_layers - self.num_encoder_layers
+         self.num_skip_weights = min(self.num_encoder_layers, self.num_decoder_layers)
+         self.skip_weights = mx.ones((self.num_skip_weights, dim), dtype=mx.float32)
++        self.recur_scale = mx.zeros((dim,), dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -431,6 +437,12 @@
+             if skips:
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
++        if self.decoder_recurrence_steps:
++            recur_scale = self.recur_scale.astype(x.dtype)[None, None, :]
++            last_block = self.blocks[-1]
++            for _ in range(self.decoder_recurrence_steps):
++                refined = last_block(x, x0)
++                x = x + recur_scale * (refined - x)
+         return self.final_norm(x)
+ 
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+@@ -903,6 +915,7 @@
+         rope_base=args.rope_base,
+         tied_embed_init_std=args.tied_embed_init_std,
+         qk_gain_init=args.qk_gain_init,
++        decoder_recurrence_steps=args.decoder_recurrence_steps,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -940,7 +953,8 @@
+     log(
+         f"model_params:{n_params} vocab_size:{args.vocab_size} layers:{args.num_layers} "
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+-        f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings}"
++        f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
++        f"decoder_recurrence_steps:{args.decoder_recurrence_steps}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+
+exec
+/bin/zsh -lc 'python3 -m py_compile train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 17ms:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 23ce55b581352448bee860bb5aada627554a5639..83a6a2b7dae587c17cef0a283e60e627b72d1b29
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -81,6 +81,7 @@
+     logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
++    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -125,7 +126,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales",
+     ).split(",")
+     if pattern
+ )
+@@ -384,21 +385,26 @@
+     # - token embedding + RMSNorm
+     # - encoder half accumulates skip tensors
+     # - decoder half consumes reversed skips with learned skip_weights
++    # - optional zero-init recurrence on the final decoder block for extra depth per parameter
+     # - tied embeddings for the LM head (the baseline default setup)
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+-                 qk_gain_init: float):
++                 qk_gain_init: float, decoder_recurrence_steps: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
++        if decoder_recurrence_steps < 0:
++            raise ValueError(f"decoder_recurrence_steps must be non-negative, got {decoder_recurrence_steps}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
++        self.decoder_recurrence_steps = decoder_recurrence_steps
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.num_encoder_layers = num_layers // 2
+         self.num_decoder_layers = num_layers - self.num_encoder_layers
+         self.num_skip_weights = min(self.num_encoder_layers, self.num_decoder_layers)
+         self.skip_weights = mx.ones((self.num_skip_weights, dim), dtype=mx.float32)
++        self.recur_scale = mx.zeros((dim,), dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -431,6 +437,12 @@
+             if skips:
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
++        if self.decoder_recurrence_steps:
++            recur_scale = self.recur_scale.astype(x.dtype)[None, None, :]
++            last_block = self.blocks[-1]
++            for _ in range(self.decoder_recurrence_steps):
++                refined = last_block(x, x0)
++                x = x + recur_scale * (refined - x)
+         return self.final_norm(x)
+ 
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+@@ -903,6 +915,7 @@
+         rope_base=args.rope_base,
+         tied_embed_init_std=args.tied_embed_init_std,
+         qk_gain_init=args.qk_gain_init,
++        decoder_recurrence_steps=args.decoder_recurrence_steps,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -940,7 +953,8 @@
+     log(
+         f"model_params:{n_params} vocab_size:{args.vocab_size} layers:{args.num_layers} "
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+-        f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings}"
++        f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
++        f"decoder_recurrence_steps:{args.decoder_recurrence_steps}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+
+codex
+{"description":"loop:last_block_recur1","hypothesis":"Add one zero-initialized recurrent refinement pass over the final decoder block, gated by a learned vector. This keeps the model exactly at baseline at initialization, adds negligible parameters, and tests whether a small amount of extra shared-depth compute improves local MLX quality without the instability of fully shared-core recurrence.","novelty_vs_prior_art":"This is not the existing LoRA test-time training, sliding-window eval, or the earlier full shared-core recurrence attempt. It introduces a bounded depth-recurrence mechanism only on the last decoder block, with interpolation gating so training starts from baseline behavior and can learn to use the extra pass only if it helps.","files_touched":["train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 23ce55b581352448bee860bb5aada627554a5639..83a6a2b7dae587c17cef0a283e60e627b72d1b29
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -81,6 +81,7 @@
+     logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
++    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -125,7 +126,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales",
+     ).split(",")
+     if pattern
+ )
+@@ -384,21 +385,26 @@
+     # - token embedding + RMSNorm
+     # - encoder half accumulates skip tensors
+     # - decoder half consumes reversed skips with learned skip_weights
++    # - optional zero-init recurrence on the final decoder block for extra depth per parameter
+     # - tied embeddings for the LM head (the baseline default setup)
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+-                 qk_gain_init: float):
++                 qk_gain_init: float, decoder_recurrence_steps: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
++        if decoder_recurrence_steps < 0:
++            raise ValueError(f"decoder_recurrence_steps must be non-negative, got {decoder_recurrence_steps}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
++        self.decoder_recurrence_steps = decoder_recurrence_steps
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.num_encoder_layers = num_layers // 2
+         self.num_decoder_layers = num_layers - self.num_encoder_layers
+         self.num_skip_weights = min(self.num_encoder_layers, self.num_decoder_layers)
+         self.skip_weights = mx.ones((self.num_skip_weights, dim), dtype=mx.float32)
++        self.recur_scale = mx.zeros((dim,), dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -431,6 +437,12 @@
+             if skips:
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
++        if self.decoder_recurrence_steps:
++            recur_scale = self.recur_scale.astype(x.dtype)[None, None, :]
++            last_block = self.blocks[-1]
++            for _ in range(self.decoder_recurrence_steps):
++                refined = last_block(x, x0)
++                x = x + recur_scale * (refined - x)
+         return self.final_norm(x)
+ 
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+@@ -903,6 +915,7 @@
+         rope_base=args.rope_base,
+         tied_embed_init_std=args.tied_embed_init_std,
+         qk_gain_init=args.qk_gain_init,
++        decoder_recurrence_steps=args.decoder_recurrence_steps,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -940,7 +953,8 @@
+     log(
+         f"model_params:{n_params} vocab_size:{args.vocab_size} layers:{args.num_layers} "
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+-        f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings}"
++        f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
++        f"decoder_recurrence_steps:{args.decoder_recurrence_steps}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+
+tokens used
+33,702
+{"description":"loop:last_block_recur1","hypothesis":"Add one zero-initialized recurrent refinement pass over the final decoder block, gated by a learned vector. This keeps the model exactly at baseline at initialization, adds negligible parameters, and tests whether a small amount of extra shared-depth compute improves local MLX quality without the instability of fully shared-core recurrence.","novelty_vs_prior_art":"This is not the existing LoRA test-time training, sliding-window eval, or the earlier full shared-core recurrence attempt. It introduces a bounded depth-recurrence mechanism only on the last decoder block, with interpolation gating so training starts from baseline behavior and can learn to use the extra pass only if it helps.","files_touched":["train_gpt_mlx.py"]}

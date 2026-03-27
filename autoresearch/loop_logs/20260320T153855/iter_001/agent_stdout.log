@@ -1,0 +1,531 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d0d66-d41c-70b0-b7a1-38f31f160178
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Exploration Rule
+
+Do not get trapped in a local minimum around one idea family.
+
+- If the last two attempts were recurrence-focused, the next attempt must come from a different family.
+- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+- Incremental tweaks to an already-winning mechanism are lower priority than exploring a new mechanism with comparable upside.
+- Recurrence refinements are allowed only when fixing a concrete bug or when the controller explicitly permits that family.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 1/3
+- Current best local result: val_bpb=2.16719703 description=loop:loop:delta_recur_gate artifact_bytes=7092596.
+
+Recent local results:
+- 2026-03-20T21:18:06+00:00 desc=loop:skip_rms_norm val_bpb=2.186455 status=keep artifact=7090798
+- 2026-03-20T21:34:12+00:00 desc=loop:loop:last_block_recur1 val_bpb=2.169912 status=keep artifact=7078014
+- 2026-03-20T22:07:05+00:00 desc=loop:loop:train_recur_scale val_bpb=2.168682 status=keep artifact=7079932
+- 2026-03-20T22:22:28+00:00 desc=loop:loop:token_recur_gate val_bpb=2.168084 status=keep artifact=7089741
+- 2026-03-20T22:37:38+00:00 desc=loop:loop:delta_recur_gate val_bpb=2.167197 status=keep artifact=7092596
+
+Prior loop attempts:
+- family=recurrence desc=loop:recur6_shared_core decision=revert status=crash val_bpb=0.000000 hypothesis=Tie the heavy attention and MLP matrices across depth by reusing a 6-block core over 9 effective layers, while keeping per-layer residual-mix and scale tensors. This should improve quality per artifact byte by adding effective depth recurrence without collapsing all layer-specific behavior. crash_excerpt=Traceback (most recent call last): | RuntimeError: std::bad_cast
+- family=architecture_non_recurrent desc=loop:skip_rms_norm decision=revert status=keep val_bpb=2.186455 hypothesis=Normalize encoder-to-decoder skip activations with RMSNorm before applying the learned skip weights. This should make the U-Net-style skip path more stable across depth and reduce the burden on per-channel skip gates to compensate for activation scale drift, improving parameter efficiency at essentially zero artifact cost.
+- family=recurrence desc=loop:loop:last_block_recur1 decision=keep status=keep val_bpb=2.169912 hypothesis=Add one zero-initialized recurrent refinement pass over the final decoder block, gated by a learned vector. This keeps the model exactly at baseline at initialization, adds negligible parameters, and tests whether a small amount of extra shared-depth compute improves local MLX quality without the instability of fully shared-core recurrence.
+- family=recurrence desc=loop:loop:train_recur_scale decision=keep status=keep val_bpb=2.168682 hypothesis=The current MLX optimizer split leaves top-level control tensors like `recur_scale` outside every optimizer group, so the zero-init final-block recurrence cannot actually learn. Training that gate should turn the existing extra-depth path from a no-op into a real parameter-efficient recurrence signal with negligible artifact cost.
+- family=recurrence desc=loop:loop:token_recur_gate decision=keep status=keep val_bpb=2.168084 hypothesis=The current last-block recurrence uses a fixed learned vector, so every token gets the same amount of extra depth. Reusing that vector as a token-conditioned router should focus recurrence on harder states while keeping parameter cost essentially unchanged, improving quality per artifact byte.
+- family=recurrence desc=loop:loop:delta_recur_gate decision=keep status=keep val_bpb=2.167197 hypothesis=The current token-conditioned recurrence gate only looks at the pre-update hidden state, so it may spend extra depth on tokens that are salient but not actually in need of refinement. Adding a second zero-init control vector that gates on the normalized recurrent delta should focus the final shared block on tokens where the proposed update is large and coherent, improving quality per parameter with only one extra dim-sized tensor.
+
+Family constraint:
+Blocked families this iteration: recurrence.
+
+Instructions for this iteration:
+1. Inspect the target file and current results.
+2. Make exactly one coherent improvement attempt in the target file.
+3. Do not run training yourself. The controller will run the experiment after you finish editing.
+4. Do not modify files outside the target file.
+5. Do not edit the autoresearch scripts or prompt files.
+6. Keep the change bounded and explain why it is novel relative to existing prior art.
+7. Avoid repeating prior failed ideas unless you are explicitly fixing the failure mode and can state how.
+8. Your chosen `idea_family` must respect the family constraint.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment.
+
+mcp: glean_default starting
+2026-03-20T22:38:56.447363Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer resource_metadata=\"https://scio-prod-be.glean.com/.well-known/oauth-protected-resource/mcp/default\", error=\"invalid_token\", error_description=\"Authentication required\"" })
+mcp: glean_default failed: The glean_default MCP server is not logged in. Run `codex mcp login glean_default`.
+mcp startup: failed: glean_default
+exec
+/bin/zsh -lc "sed -n '1,260p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '260,620p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 1ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+
+ succeeded in 2ms:
+    def __init__(
+        self,
+        pattern: str,
+        log_fn: Callable[[str], None] | None = None,
+        dataset_name: str = "",
+    ):
+        self.stream = TokenStream(pattern, log_fn=log_fn, dataset_name=dataset_name)
+
+    def next_batch(self, batch_tokens: int, seq_len: int) -> tuple[mx.array, mx.array]:
+        usable = (batch_tokens // seq_len) * seq_len
+        if usable <= 0:
+            raise ValueError(f"token budget too small for seq_len={seq_len}")
+        chunk = self.stream.take(usable + 1)
+        x = chunk[:-1].reshape(-1, seq_len)
+        y = chunk[1:].reshape(-1, seq_len)
+        return mx.array(x, dtype=mx.int32), mx.array(y, dtype=mx.int32)
+
+
+# ==============================================================================
+# MODEL BLOCKS
+exec
+/bin/zsh -lc 'rg -n "recur|LoRA|ttt|tokenizer|sliding|window|warmup|warmdown|optimizer|schedule|eval|bpb|quant|tie|embedding|skip" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+26:import mlx.optimizers as optim
+41:# - vocab size 1024, sequence length 1024, tied embeddings
+44:    # Data / tokenizer.
+46:    tokenizer_path: str = os.environ.get("TOKENIZER_PATH", "./data/tokenizers/fineweb_1024_bpe.model")
+61:    # memory pressure without changing the effective optimizer batch.
+66:    mlx_eager_eval: bool = bool(int(os.environ.get("MLX_EAGER_EVAL", "1")))
+67:    warmup_steps: int = int(os.environ.get("WARMUP_STEPS", 20))
+68:    warmdown_iters: int = int(os.environ.get("WARMDOWN_ITERS", 1200))
+78:    tie_embeddings: bool = bool(int(os.environ.get("TIE_EMBEDDINGS", "1")))
+79:    tied_embed_init_std: float = float(os.environ.get("TIED_EMBED_INIT_STD", 0.005))
+84:    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+90:    tied_embed_lr: float = float(os.environ.get("TIED_EMBED_LR", 0.05))
+95:    muon_momentum_warmup_start: float = float(os.environ.get("MUON_MOMENTUM_WARMUP_START", 0.85))
+96:    muon_momentum_warmup_steps: int = int(os.environ.get("MUON_MOMENTUM_WARMUP_STEPS", 500))
+114:        if self.warmdown_iters <= 0:
+117:            warmdown_start = max(self.iterations - self.warmdown_iters, 0)
+118:            return max((self.iterations - step) / max(self.warmdown_iters, 1), 0.0) if warmdown_start <= step < self.iterations else 1.0
+120:        warmdown_ms = self.warmdown_iters * step_ms
+122:        return remaining_ms / max(warmdown_ms, 1e-9) if remaining_ms <= warmdown_ms else 1.0
+129:        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales",
+exec
+/bin/zsh -lc 'tail -n 12 autoresearch/results.tsv' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+timestamp	commit	backend	script	run_id	metric_name	val_bpb	artifact_bytes	status	description	log_path
+2026-03-20T06:50:02+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065002z	missing	0.00000000	50195	crash	baseline local mlx	autoresearch/logs/mlx_20260320t065002z.log
+2026-03-20T10:32:57+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065032z	final_int8_zlib_roundtrip_exact	8.28069876	5141583	keep	baseline local mlx	autoresearch/logs/mlx_20260320t065032z.log
+2026-03-20T19:50:51+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t193451z	final_int8_zlib_roundtrip_exact	2.17165901	7077574	keep	baseline local mlx fast	autoresearch/logs/mlx_20260320t193451z.log
+2026-03-20T21:03:20+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t205111z	missing	0.00000000	51688	crash	loop:recur6_shared_core	autoresearch/logs/mlx_20260320t205111z.log
+2026-03-20T21:18:06+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t210452z	final_int8_zlib_roundtrip_exact	2.18645483	7090798	keep	loop:skip_rms_norm	autoresearch/logs/mlx_20260320t210452z.log
+2026-03-20T21:34:12+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t211952z	final_int8_zlib_roundtrip_exact	2.16991185	7078014	keep	loop:loop:last_block_recur1	autoresearch/logs/mlx_20260320t211952z.log
+2026-03-20T22:07:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t215243z	final_int8_zlib_roundtrip_exact	2.16868237	7079932	keep	loop:loop:train_recur_scale	autoresearch/logs/mlx_20260320t215243z.log
+2026-03-20T22:22:28+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t220834z	final_int8_zlib_roundtrip_exact	2.16808440	7089741	keep	loop:loop:token_recur_gate	autoresearch/logs/mlx_20260320t220834z.log
+2026-03-20T22:37:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t222334z	final_int8_zlib_roundtrip_exact	2.16719703	7092596	keep	loop:loop:delta_recur_gate	autoresearch/logs/mlx_20260320t222334z.log
+exec
+/bin/zsh -lc "rg --files records README.md | sed -n '1,120p'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+README.md
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train.log
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/submission.json
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train_gpt.py
+records/track_10min_16mb/2026-03-17_NaiveBaseline/train.log
+records/track_10min_16mb/2026-03-17_NaiveBaseline/submission.json
+records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md
+records/track_10min_16mb/2026-03-17_NaiveBaseline/train_gpt.py
+records/track_10min_16mb/2026-03-17_LoRA_TTT/submission.json
+records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md
+records/track_10min_16mb/2026-03-17_LoRA_TTT/train_gpt.py
+records/track_10min_16mb/2026-03-17_LoRA_TTT/ablations.png
+records/track_10min_16mb/2026-03-17_LoRA_TTT/train_v0.txt
+records/track_10min_16mb/2026-03-17_LoRA_TTT/train_v1.txt
+records/track_10min_16mb/2026-03-17_LoRA_TTT/train_v3.txt
+records/track_10min_16mb/2026-03-17_LoRA_TTT/train_v2.txt
+records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/submission.json
+records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/train_seed42.log
+records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+This record captures `LoRA TTT`: the naive baseline model with document-aware LoRA test-time training at evaluation.
+
+## Method
+
+**Training** is identical to the naive baseline.
+
+**Evaluation** adds per-document LoRA test-time training (TTT). For each document in the validation set:
+1. Find document boundaries using BOS tokens
+2. Split the document into overlapping chunks (chunk_size=256 within eval_seq_len=1024 context windows)
+3. For each chunk, score it (accumulate loss/bytes for BPB), *then* train rank-8 LoRA adapters on that chunk's loss (so you only train on the context -- no leakage)
+4. Reset LoRA parameters between documents (no leakake across documents)
+
+Documents are batched (batch_size=64) and sorted by length for efficiency. The LoRA adapters target `lm_head`, `c_q`, and `c_v` projections in all transformer blocks. A single Adam optimizer with `lr=0.01, betas=(0.9, 0.95)` trains all LoRA parameters with one gradient step per chunk.
+
+## Notes
+
+This is very similar to [a record I submmited to the modded nano-gpt speedrun repo](https://samacquaviva.com/projects/nanogpt/).
+The major addition is to make the test-time training ~5x faster by using LoRAs: this let's you have per-sequence adaptation (no leaking between validation sequences) while still batching.
+
+This is not a heavily optimized run: I just wanted to plant the TTT seed.
+ succeeded in 0ms:
+# Sliding Window + FP16 Embed + 10L + Muon WD + Overtone Init
+
+**Mean val_bpb: 1.1748** (3 seeds, p<0.001)
+
+## Key Techniques
+
+1. **Sliding window evaluation** (stride=64, seq_len=1024): Every token scored with 960+ context instead of 0-1023 average. Compiled `forward_logits` method for efficient batch inference.
+
+2. **FP16 tied embedding export**: Keep `tok_emb.weight` in fp16 — int8 errors compound through both input and output paths.
+
+3. **10 transformer layers** (up from 9): Muon weight decay compresses enough to fit the extra layer.
+
+4. **Decoupled weight decay for Muon optimizer** (0.02): Improves generalization and quantization robustness.
+
+5. **Overtone spectral embedding init**: SVD power-law spectrum shaping (`S_k ~ k^{-0.5}`).
+
+6. **Phase-transition residual mixing**: Sigmoid-scheduled `resid_mix` initialization.
+
+## Results
+
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+# Warmdown-Quantization: Training for Compression
+
+## Score
+**val_bpb = 1.2154** (baseline: 1.2244, improvement: 0.009 BPB / 0.017 nats)
+
+## Key Insight
+
+On 8xH100, the dominant bottleneck isn't model quality — it's quantization quality. The post-training int8 quantization penalty (0.014 BPB with default settings) is larger than most hyperparameter improvements combined. We attack this bottleneck from multiple angles.
+
+## Novel Contributions
+
+### 1. Always-Decaying Learning Rate Schedule (WARMDOWN_ITERS=20000)
+
+Setting WARMDOWN_ITERS far beyond the actual training steps (~12,200) produces dramatically better post-quantization quality. The LR decays linearly from 61% of peak at step 0 to near-zero at the final step.
+
+Aggressive LR decay produces tighter weight distributions with fewer outliers. Since int8 quantization error is proportional to the weight range per row, smoother weights map to the int8 grid with much less damage.
+
+Post-quant penalty drops from 0.014 BPB (WD=1200 default) to 0.005 BPB (WD=20000). We mapped the full curve across 10 warmdown values, finding the sweet spot at WD=20000 where the entire training run is in the decay phase. WD=30000 overshoots — too little high-LR learning.
+
+### 2. FP16 Tied Embeddings
+exec
+/bin/zsh -lc 'rg -n "shift|conv|depthwise|token mix|token_mix|mixer|fir|ngram|bigram|prev token|local" records/track_10min_16mb records/track_non_record_16mb train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+train_gpt_mlx.py:763:    # The export pipeline writes the fixed first-50k-doc validation set to fineweb_val_*.
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:211:    # The export pipeline writes the fixed first-50k-doc validation set to fineweb_val_*.
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:234:    local_batch_tokens = args.val_batch_size // (world_size * grad_accum_steps)
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:235:    if local_batch_tokens < args.train_seq_len:
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:241:    local_batch_seqs = local_batch_tokens // args.train_seq_len
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:251:        for batch_seq_start in range(seq_start, seq_end, local_batch_seqs):
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:252:            batch_seq_end = min(batch_seq_start + local_batch_seqs, seq_end)
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:255:            local = val_tokens[raw_start:raw_end].to(device=device, dtype=torch.int64, non_blocking=True)
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:256:            x = local[:-1].reshape(-1, args.train_seq_len)
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:257:            y = local[1:].reshape(-1, args.train_seq_len)
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:479:    # one disjoint span per rank. The extra "+1" token lets us build (x, y) by shifting.
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:487:        local_tokens = global_tokens // (self.world_size * grad_accum_steps)
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:488:        per_rank_span = local_tokens + 1
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:491:        local = chunk[start : start + per_rank_span].to(dtype=torch.int64)
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:492:        x = local[:-1].reshape(-1, seq_len)
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:493:        y = local[1:].reshape(-1, seq_len)
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:745:    local_rank = int(os.environ.get("LOCAL_RANK", "0"))
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:754:    device = torch.device("cuda", local_rank)
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:844:    model: nn.Module = DDP(compiled_model, device_ids=[local_rank], broadcast_buffers=False) if distributed else compiled_model
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:1177:|    0   N/A  N/A          187171      C   /usr/local/bin/python                  1510MiB |
+exec
+/bin/zsh -lc "sed -n '620,1160p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+    return np.ascontiguousarray(q), scale
+
+
+def quantize_state_dict_int8(flat_state: dict[str, mx.array]) -> tuple[dict[str, object], dict[str, int]]:
+    quantized: dict[str, np.ndarray] = {}
+    scales: dict[str, np.ndarray] = {}
+    dtypes: dict[str, str] = {}
+    passthrough: dict[str, np.ndarray] = {}
+    passthrough_orig_dtypes: dict[str, str] = {}
+    qmeta: dict[str, dict[str, object]] = {}
+    stats = dict.fromkeys(
+        ("param_count", "num_tensors", "num_float_tensors", "num_nonfloat_tensors", "baseline_tensor_bytes", "int8_payload_bytes"),
+        0,
+    )
+    for name, arr in flat_state.items():
+        stats["param_count"] += int(arr.size)
+        stats["num_tensors"] += 1
+        stats["baseline_tensor_bytes"] += int(arr.nbytes)
+        if not mx.issubdtype(arr.dtype, mx.floating):
+            stats["num_nonfloat_tensors"] += 1
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -128,3 +128,3 @@
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales,shift_scale,shift_scales",
+     ).split(",")
+@@ -372,2 +372,3 @@
+         self.mlp_scale = mx.ones((dim,), dtype=mx.float32)
++        self.shift_scale = mx.zeros((dim,), dtype=mx.float32)
+         self.resid_mix = mx.array(np.stack((np.ones((dim,), dtype=np.float32), np.zeros((dim,), dtype=np.float32))))
+@@ -377,2 +378,6 @@
+         x = mix[0][None, None, :] * x + mix[1][None, None, :] * x0
++        # Zero-init causal token mixing gives each block a cheap learned bigram path
++        # without changing the baseline at initialization.
++        shifted = mx.concatenate((mx.zeros_like(x[:, :1, :]), x[:, :-1, :]), axis=1)
++        x = x + self.shift_scale.astype(x.dtype)[None, None, :] * (shifted - x)
+         attn_out = self.attn(self.attn_norm(x))
+apply_patch(auto_approved=true) exited 0 in 88ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index cafdc44adc50d9a5878abeea04461986c8257b9c..86ae9a2645a244bcd7e30bc5cdaccd7d08860455
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -126,7 +126,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales,shift_scale,shift_scales",
+     ).split(",")
+     if pattern
+ )
+@@ -370,11 +370,16 @@
+         self.mlp = MLP(dim, mlp_mult)
+         self.attn_scale = mx.ones((dim,), dtype=mx.float32)
+         self.mlp_scale = mx.ones((dim,), dtype=mx.float32)
++        self.shift_scale = mx.zeros((dim,), dtype=mx.float32)
+         self.resid_mix = mx.array(np.stack((np.ones((dim,), dtype=np.float32), np.zeros((dim,), dtype=np.float32))))
+ 
+     def __call__(self, x: mx.array, x0: mx.array) -> mx.array:
+         mix = self.resid_mix.astype(x.dtype)
+         x = mix[0][None, None, :] * x + mix[1][None, None, :] * x0
++        # Zero-init causal token mixing gives each block a cheap learned bigram path
++        # without changing the baseline at initialization.
++        shifted = mx.concatenate((mx.zeros_like(x[:, :1, :]), x[:, :-1, :]), axis=1)
++        x = x + self.shift_scale.astype(x.dtype)[None, None, :] * (shifted - x)
+         attn_out = self.attn(self.attn_norm(x))
+         x = x + self.attn_scale.astype(x.dtype)[None, None, :] * attn_out
+         x = x + self.mlp_scale.astype(x.dtype)[None, None, :] * self.mlp(self.mlp_norm(x))
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index cafdc44adc50d9a5878abeea04461986c8257b9c..86ae9a2645a244bcd7e30bc5cdaccd7d08860455
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -126,7 +126,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales,shift_scale,shift_scales",
+     ).split(",")
+     if pattern
+ )
+@@ -370,11 +370,16 @@
+         self.mlp = MLP(dim, mlp_mult)
+         self.attn_scale = mx.ones((dim,), dtype=mx.float32)
+         self.mlp_scale = mx.ones((dim,), dtype=mx.float32)
++        self.shift_scale = mx.zeros((dim,), dtype=mx.float32)
+         self.resid_mix = mx.array(np.stack((np.ones((dim,), dtype=np.float32), np.zeros((dim,), dtype=np.float32))))
+ 
+     def __call__(self, x: mx.array, x0: mx.array) -> mx.array:
+         mix = self.resid_mix.astype(x.dtype)
+         x = mix[0][None, None, :] * x + mix[1][None, None, :] * x0
++        # Zero-init causal token mixing gives each block a cheap learned bigram path
++        # without changing the baseline at initialization.
++        shifted = mx.concatenate((mx.zeros_like(x[:, :1, :]), x[:, :-1, :]), axis=1)
++        x = x + self.shift_scale.astype(x.dtype)[None, None, :] * (shifted - x)
+         attn_out = self.attn(self.attn_norm(x))
+         x = x + self.attn_scale.astype(x.dtype)[None, None, :] * attn_out
+         x = x + self.mlp_scale.astype(x.dtype)[None, None, :] * self.mlp(self.mlp_norm(x))
+
+exec
+/bin/zsh -lc 'python3 -m py_compile train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 15ms:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index cafdc44adc50d9a5878abeea04461986c8257b9c..86ae9a2645a244bcd7e30bc5cdaccd7d08860455
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -126,7 +126,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales,shift_scale,shift_scales",
+     ).split(",")
+     if pattern
+ )
+@@ -370,11 +370,16 @@
+         self.mlp = MLP(dim, mlp_mult)
+         self.attn_scale = mx.ones((dim,), dtype=mx.float32)
+         self.mlp_scale = mx.ones((dim,), dtype=mx.float32)
++        self.shift_scale = mx.zeros((dim,), dtype=mx.float32)
+         self.resid_mix = mx.array(np.stack((np.ones((dim,), dtype=np.float32), np.zeros((dim,), dtype=np.float32))))
+ 
+     def __call__(self, x: mx.array, x0: mx.array) -> mx.array:
+         mix = self.resid_mix.astype(x.dtype)
+         x = mix[0][None, None, :] * x + mix[1][None, None, :] * x0
++        # Zero-init causal token mixing gives each block a cheap learned bigram path
++        # without changing the baseline at initialization.
++        shifted = mx.concatenate((mx.zeros_like(x[:, :1, :]), x[:, :-1, :]), axis=1)
++        x = x + self.shift_scale.astype(x.dtype)[None, None, :] * (shifted - x)
+         attn_out = self.attn(self.attn_norm(x))
+         x = x + self.attn_scale.astype(x.dtype)[None, None, :] * attn_out
+         x = x + self.mlp_scale.astype(x.dtype)[None, None, :] * self.mlp(self.mlp_norm(x))
+
+codex
+{"idea_family":"architecture_non_recurrent","description":"loop:causal_shift_mix","hypothesis":"Add a zero-initialized per-channel causal token-shift path inside every block so the model can cheaply interpolate each state toward the previous token before attention/MLP. This gives the small SP1024 model an explicit bigram/local-smoothing mechanism at negligible artifact cost while preserving exact baseline behavior at initialization.","novelty_vs_prior_art":"This is not the existing recurrence line, LoRA TTT, sliding-window eval, or Muon/warmdown tuning. It adds a new non-recurrent in-block causal FIR-style mixer with only dim-sized control vectors, targeting local token continuity rather than extra depth or evaluation-time adaptation.","files_touched":["train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index cafdc44adc50d9a5878abeea04461986c8257b9c..86ae9a2645a244bcd7e30bc5cdaccd7d08860455
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -126,7 +126,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales,shift_scale,shift_scales",
+     ).split(",")
+     if pattern
+ )
+@@ -370,11 +370,16 @@
+         self.mlp = MLP(dim, mlp_mult)
+         self.attn_scale = mx.ones((dim,), dtype=mx.float32)
+         self.mlp_scale = mx.ones((dim,), dtype=mx.float32)
++        self.shift_scale = mx.zeros((dim,), dtype=mx.float32)
+         self.resid_mix = mx.array(np.stack((np.ones((dim,), dtype=np.float32), np.zeros((dim,), dtype=np.float32))))
+ 
+     def __call__(self, x: mx.array, x0: mx.array) -> mx.array:
+         mix = self.resid_mix.astype(x.dtype)
+         x = mix[0][None, None, :] * x + mix[1][None, None, :] * x0
++        # Zero-init causal token mixing gives each block a cheap learned bigram path
++        # without changing the baseline at initialization.
++        shifted = mx.concatenate((mx.zeros_like(x[:, :1, :]), x[:, :-1, :]), axis=1)
++        x = x + self.shift_scale.astype(x.dtype)[None, None, :] * (shifted - x)
+         attn_out = self.attn(self.attn_norm(x))
+         x = x + self.attn_scale.astype(x.dtype)[None, None, :] * attn_out
+         x = x + self.mlp_scale.astype(x.dtype)[None, None, :] * self.mlp(self.mlp_norm(x))
+
+tokens used
+44,015
+{"idea_family":"architecture_non_recurrent","description":"loop:causal_shift_mix","hypothesis":"Add a zero-initialized per-channel causal token-shift path inside every block so the model can cheaply interpolate each state toward the previous token before attention/MLP. This gives the small SP1024 model an explicit bigram/local-smoothing mechanism at negligible artifact cost while preserving exact baseline behavior at initialization.","novelty_vs_prior_art":"This is not the existing recurrence line, LoRA TTT, sliding-window eval, or Muon/warmdown tuning. It adds a new non-recurrent in-block causal FIR-style mixer with only dim-sized control vectors, targeting local token continuity rather than extra depth or evaluation-time adaptation.","files_touched":["train_gpt_mlx.py"]}

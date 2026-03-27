@@ -1,0 +1,62 @@
+{
+  "iteration": 3,
+  "idea_family": "compression_tokenizer",
+  "research_summary": "Checked local prior art first: `autoresearch/results.tsv`, the recent loop summaries, and record READMEs for LoRA TTT, SlidingWindowEval, and the strong Muon+compression stack. That review showed the persistent weakness is still boundary-sensitive tokens (`..`, `\u201d`, `\u2581\u201c`, `ov`), and the local tokenizer-aware wins came from shared byte-edge structure, while broader hand-authored quote buckets and a more generic edge-logit path underperformed. I then did a short targeted literature pass on character-aware and boundary-aware subword modeling plus logit-space subword priors; the useful takeaway was that boundary cues are most defensible when represented as explicit surface-form transitions rather than coarse token classes. That pushed this iteration toward a narrow asymmetric last-byte\u2192first-byte transition bias at the LM head, instead of another eval cache tweak or another broad metadata expansion.",
+  "research_queries": [
+    "local: autoresearch/results.tsv recent MLX rows and prior loop attempts",
+    "local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md",
+    "local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md",
+    "local: inspect existing token_feature_logit_bilinear and edge-byte adapters in train_gpt_mlx.py",
+    "web: site:aclanthology.org subword language model boundary character features punctuation tokenization output layer",
+    "web: site:arxiv.org character aware neural language model subword output boundary features",
+    "web: site:aclanthology.org language model boundary-aware character representations word boundaries output distribution"
+  ],
+  "description": "loop:loop:edge_nextbyte_transition",
+  "hypothesis": "The remaining hard cases look like cross-token boundary transitions: punctuation followed by quotes, repeated dots, and short continuation fragments. A tiny zero-init bias from the current token's last-byte embedding into candidate tokens' first-byte embeddings should model exactly those transitions more directly than the existing independent edge adapters, improving the `boundary_context` bucket with minimal parameter and artifact cost.",
+  "novelty_vs_prior_art": "This is not the earlier manual quote-fragment metadata, not the hidden-state-only edge adapter, and not a generic current+previous edge logit path. It is a narrower asymmetric transition model that only scores current trailing-byte to candidate leading-byte compatibility, which directly targets the observed failure mode while reducing the chance of broad over-biasing.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "MUON_MOMENTUM_WARMUP_STEPS": "781",
+    "SCALAR_LR": "0.052432",
+    "TRAIN_FILES": "/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000008.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000009.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000000.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000001.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000002.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000003.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin",
+    "QK_GAIN_INIT": "1.75"
+  },
+  "train_subset": {
+    "start_index": 8,
+    "count": 8,
+    "total_available": 10,
+    "selected": [
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000008.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000009.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000000.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000001.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000002.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000003.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin"
+    ]
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.84548836,
+    "artifact_bytes": 7298789,
+    "log_path": "autoresearch/logs/mlx_20260324t044423z.log"
+  },
+  "diagnostics_headline": "boundary_context:boundary_context avg_bpb=66733390.891; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., \u201d, \u2581\u201c, ov; avg_entropy=0.000",
+  "score": {
+    "composite": 1.8404883600000002,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.0,
+    "family_bonus": 0.005
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 12000000,
+  "within_artifact_budget": true,
+  "decision": "keep"
+}

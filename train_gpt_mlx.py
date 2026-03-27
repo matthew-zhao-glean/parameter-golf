@@ -7,6 +7,7 @@ Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `t
 from __future__ import annotations
 
 import glob
+import heapq
 import json
 import math
 import os
@@ -31,6 +32,7 @@ from mlx.utils import tree_flatten, tree_unflatten
 # ==============================================================================
 
 COMPUTE_DTYPE = mx.bfloat16
+DEFAULT_ROPE_BASE = 2500.0 if int(os.environ.get("TRAIN_SEQ_LEN", os.environ.get("TRAIN_MAX_SEQ_LEN", 1024))) <= 1024 else 10000.0
 
 # ==============================================================================
 # HYPERPARAMETERS
@@ -52,6 +54,17 @@ class Hyperparameters:
     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
     # Validation always uses the full fineweb_val split.
     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
+    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
+    diagnostic_max_batches: int = int(os.environ.get("DIAGNOSTIC_MAX_BATCHES", 16))
+    diagnostic_top_tokens: int = int(os.environ.get("DIAGNOSTIC_TOP_TOKENS", 12))
+    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+    eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
+    eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
+    eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+    eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+    eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
+    enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
+    enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
@@ -66,6 +79,9 @@ class Hyperparameters:
     warmup_steps: int = int(os.environ.get("WARMUP_STEPS", 20))
     warmdown_iters: int = int(os.environ.get("WARMDOWN_ITERS", 1200))
     max_wallclock_seconds: float = float(os.environ.get("MAX_WALLCLOCK_SECONDS", 600.0))
+    early_stop_step50_max_bpb: float = float(os.environ.get("EARLY_STOP_STEP50_MAX_BPB", 0.0))
+    early_stop_step100_max_bpb: float = float(os.environ.get("EARLY_STOP_STEP100_MAX_BPB", 0.0))
+    early_stop_step150_max_bpb: float = float(os.environ.get("EARLY_STOP_STEP150_MAX_BPB", 0.0))
 
     # Model (defaults match the current baseline setup).
     vocab_size: int = int(os.environ.get("VOCAB_SIZE", 1024))
@@ -74,12 +90,29 @@ class Hyperparameters:
     num_heads: int = int(os.environ.get("NUM_HEADS", 8))
     num_kv_heads: int = int(os.environ.get("NUM_KV_HEADS", 4))
     mlp_mult: int = int(os.environ.get("MLP_MULT", 2))
+    mlp_act: str = os.environ.get("MLP_ACT", "swiglu")
+    mlp_leaky_slope: float = float(os.environ.get("MLP_LEAKY_SLOPE", 0.5))
     tie_embeddings: bool = bool(int(os.environ.get("TIE_EMBEDDINGS", "1")))
     tied_embed_init_std: float = float(os.environ.get("TIED_EMBED_INIT_STD", 0.005))
     logit_chunk_tokens: int = int(os.environ.get("LOGIT_CHUNK_TOKENS", 0))
     logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
-    rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+    rope_base: float = float(os.environ.get("ROPE_BASE", DEFAULT_ROPE_BASE))
+    rope_base_scale: float = float(os.environ.get("ROPE_BASE_SCALE", 4.0))
     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+    decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
+    token_edge_dim: int = int(os.environ.get("TOKEN_EDGE_DIM", 12))
+    enable_multi_token_pred: bool = bool(int(os.environ.get("ENABLE_MULTI_TOKEN_PRED", "0")))
+    multi_token_pred_steps: int = int(os.environ.get("MULTI_TOKEN_PRED_STEPS", 2))
+    multi_token_pred_rank: int = int(os.environ.get("MULTI_TOKEN_PRED_RANK", 64))
+    multi_token_loss_weight: float = float(os.environ.get("MULTI_TOKEN_LOSS_WEIGHT", 0.15))
+    enable_shift_mix: bool = bool(int(os.environ.get("ENABLE_SHIFT_MIX", "1")))
+    enable_embed_shift: bool = bool(int(os.environ.get("ENABLE_EMBED_SHIFT", "1")))
+    enable_skip_gates: bool = bool(int(os.environ.get("ENABLE_SKIP_GATES", "1")))
+    enable_token_features: bool = bool(int(os.environ.get("ENABLE_TOKEN_FEATURES", "1")))
+    enable_output_token_features: bool = bool(int(os.environ.get("ENABLE_OUTPUT_TOKEN_FEATURES", "1")))
+    enable_logit_token_features: bool = bool(int(os.environ.get("ENABLE_LOGIT_TOKEN_FEATURES", "1")))
+    enable_context_token_logits: bool = bool(int(os.environ.get("ENABLE_CONTEXT_TOKEN_LOGITS", "1")))
 
     # Optimizer. We keep the same per-group defaults as train_gpt.py.
     beta1: float = float(os.environ.get("BETA1", 0.9))
@@ -88,6 +121,8 @@ class Hyperparameters:
     tied_embed_lr: float = float(os.environ.get("TIED_EMBED_LR", 0.05))
     matrix_lr: float = float(os.environ.get("MATRIX_LR", 0.04))
     scalar_lr: float = float(os.environ.get("SCALAR_LR", 0.04))
+    control_lr_scale: float = float(os.environ.get("CONTROL_LR_SCALE", 2.0))
+    weight_decay: float = float(os.environ.get("WEIGHT_DECAY", 0.0))
     muon_momentum: float = float(os.environ.get("MUON_MOMENTUM", 0.95))
     muon_backend_steps: int = int(os.environ.get("MUON_BACKEND_STEPS", 5))
     muon_momentum_warmup_start: float = float(os.environ.get("MUON_MOMENTUM_WARMUP_START", 0.85))
@@ -119,12 +154,23 @@ class Hyperparameters:
         remaining_ms = max(1000.0 * self.max_wallclock_seconds - elapsed_ms, 0.0)
         return remaining_ms / max(warmdown_ms, 1e-9) if remaining_ms <= warmdown_ms else 1.0
 
+    @property
+    def early_stop_bpb_thresholds(self) -> dict[int, float]:
+        thresholds: dict[int, float] = {}
+        if self.early_stop_step50_max_bpb > 0.0:
+            thresholds[50] = self.early_stop_step50_max_bpb
+        if self.early_stop_step100_max_bpb > 0.0:
+            thresholds[100] = self.early_stop_step100_max_bpb
+        if self.early_stop_step150_max_bpb > 0.0:
+            thresholds[150] = self.early_stop_step150_max_bpb
+        return thresholds
+
 
 CONTROL_TENSOR_NAME_PATTERNS = tuple(
     pattern
     for pattern in os.environ.get(
         "CONTROL_TENSOR_NAME_PATTERNS",
-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights",
+        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj,next_token_edge_transition,attn_token_router,mlp_token_router",
     ).split(",")
     if pattern
 )
@@ -339,16 +385,43 @@ class CausalSelfAttention(nn.Module):
 
 
 class MLP(nn.Module):
-    # Baseline MLP uses relu^2 instead of GELU/SiLU. It is cheap and works well in this setup.
-    def __init__(self, dim: int, mlp_mult: int):
+    # Support both the current squared-ReLU path and parameter-matched GLU variants.
+    def __init__(self, dim: int, mlp_mult: int, act: str, leaky_slope: float):
         super().__init__()
+        self.act = act
+        self.leaky_slope = leaky_slope
         hidden = dim * mlp_mult
-        self.fc = CastedLinear(dim, hidden)
-        self.proj = CastedLinear(hidden, dim)
+        if act in {"reglu", "swiglu"}:
+            # Match the baseline 2*dim*hidden parameter budget:
+            # baseline = dim*hidden + hidden*dim, GLU = 3*dim*glu_hidden.
+            glu_hidden = max((2 * hidden) // 3, 1)
+            self.fc = None
+            self.gate = CastedLinear(dim, glu_hidden)
+            self.value = CastedLinear(dim, glu_hidden)
+            self.proj = CastedLinear(glu_hidden, dim)
+        else:
+            self.fc = CastedLinear(dim, hidden)
+            self.gate = None
+            self.value = None
+            self.proj = CastedLinear(hidden, dim)
+
+    def activation(self, x: mx.array) -> mx.array:
+        if self.act == "relu2":
+            x = nn.relu(x)
+        elif self.act == "leaky_relu2":
+            x = mx.maximum(x, x * self.leaky_slope)
+        elif self.act == "reglu":
+            return nn.relu(x)
+        elif self.act == "swiglu":
+            return nn.silu(x)
+        else:
+            raise ValueError(f"unsupported mlp_act: {self.act}")
+        return x * x
 
     def __call__(self, x: mx.array) -> mx.array:
-        x = nn.relu(self.fc(x))
-        return self.proj(x * x)
+        if self.act in {"reglu", "swiglu"}:
+            return self.proj(self.value(x) * self.activation(self.gate(x)))
+        return self.proj(self.activation(self.fc(x)))
 
 
 class Block(nn.Module):
@@ -358,6 +431,9 @@ class Block(nn.Module):
         num_heads: int,
         num_kv_heads: int,
         mlp_mult: int,
+        mlp_act: str,
+        mlp_leaky_slope: float,
+        token_context_dim: int,
         rope_base: float,
         qk_gain_init: float,
     ):
@@ -365,17 +441,52 @@ class Block(nn.Module):
         self.attn_norm = RMSNormNoWeight()
         self.mlp_norm = RMSNormNoWeight()
         self.attn = CausalSelfAttention(dim, num_heads, num_kv_heads, rope_base, qk_gain_init)
-        self.mlp = MLP(dim, mlp_mult)
+        self.mlp = MLP(dim, mlp_mult, mlp_act, mlp_leaky_slope)
         self.attn_scale = mx.ones((dim,), dtype=mx.float32)
         self.mlp_scale = mx.ones((dim,), dtype=mx.float32)
+        self.shift_scale = mx.zeros((dim,), dtype=mx.float32)
+        self.embed_shift_scale = mx.zeros((dim,), dtype=mx.float32)
+        self.attn_token_router = mx.zeros((token_context_dim,), dtype=mx.float32)
+        self.mlp_token_router = mx.zeros((token_context_dim,), dtype=mx.float32)
         self.resid_mix = mx.array(np.stack((np.ones((dim,), dtype=np.float32), np.zeros((dim,), dtype=np.float32))))
 
-    def __call__(self, x: mx.array, x0: mx.array) -> mx.array:
+    def __call__(
+        self,
+        x: mx.array,
+        x0: mx.array,
+        *,
+        token_context: mx.array | None = None,
+        enable_shift_mix: bool = True,
+        enable_embed_shift: bool = True,
+    ) -> mx.array:
         mix = self.resid_mix.astype(x.dtype)
         x = mix[0][None, None, :] * x + mix[1][None, None, :] * x0
+        if enable_shift_mix:
+            # Zero-init causal token mixing gives each block a cheap learned bigram path
+            # without changing the baseline at initialization.
+            shifted = mx.concatenate((mx.zeros_like(x[:, :1, :]), x[:, :-1, :]), axis=1)
+            x = x + self.shift_scale.astype(x.dtype)[None, None, :] * (shifted - x)
+        if enable_embed_shift:
+            # A separate zero-init lexical shortcut lets blocks pull in the previous token's
+            # raw embedding state even after deeper layers have drifted away from it.
+            x0_shifted = mx.concatenate((mx.zeros_like(x0[:, :1, :]), x0[:, :-1, :]), axis=1)
+            x = x + self.embed_shift_scale.astype(x.dtype)[None, None, :] * x0_shifted
+        if token_context is None:
+            attn_gate = 1.0
+            mlp_gate = 1.0
+        else:
+            # Fixed tokenizer metadata identifies exactly the hard local buckets from diagnostics
+            # (byte-fallback, punctuation, digits, titlecase fragments). Let each block cheaply
+            # amplify or damp its residual updates on those contexts without adding token tables.
+            attn_gate = 1.0 + mx.tanh(
+                mx.sum(token_context * self.attn_token_router.astype(x.dtype)[None, None, :], axis=-1, keepdims=True)
+            )
+            mlp_gate = 1.0 + mx.tanh(
+                mx.sum(token_context * self.mlp_token_router.astype(x.dtype)[None, None, :], axis=-1, keepdims=True)
+            )
         attn_out = self.attn(self.attn_norm(x))
-        x = x + self.attn_scale.astype(x.dtype)[None, None, :] * attn_out
-        x = x + self.mlp_scale.astype(x.dtype)[None, None, :] * self.mlp(self.mlp_norm(x))
+        x = x + self.attn_scale.astype(x.dtype)[None, None, :] * (attn_gate * attn_out)
+        x = x + self.mlp_scale.astype(x.dtype)[None, None, :] * (mlp_gate * self.mlp(self.mlp_norm(x)))
         return x
 
 
@@ -383,23 +494,103 @@ class GPT(nn.Module):
     # - token embedding + RMSNorm
     # - encoder half accumulates skip tensors
     # - decoder half consumes reversed skips with learned skip_weights
+    # - optional learned token-conditioned recurrence on a short shared decoder tail for extra depth per parameter
+    # - fixed tokenizer-byte metadata with zero-init residual adapters near the embedding layer
     # - tied embeddings for the LM head (the baseline default setup)
     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
-                 logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
-                 qk_gain_init: float):
+                 mlp_act: str, mlp_leaky_slope: float, logit_chunk_tokens: int, logit_softcap: float, rope_base: float, rope_base_scale: float, tied_embed_init_std: float,
+                 qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+                 token_feature_lut: np.ndarray, first_byte_lut: np.ndarray, last_byte_lut: np.ndarray,
+                 token_edge_dim: int, multi_token_pred_steps: int, multi_token_pred_rank: int):
         super().__init__()
         if logit_softcap <= 0.0:
             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+        if decoder_recurrence_steps < 0:
+            raise ValueError(f"decoder_recurrence_steps must be non-negative, got {decoder_recurrence_steps}")
+        if decoder_recurrence_tail_blocks <= 0:
+            raise ValueError(
+                f"decoder_recurrence_tail_blocks must be positive, got {decoder_recurrence_tail_blocks}"
+            )
+        if token_edge_dim < 0:
+            raise ValueError(f"token_edge_dim must be non-negative, got {token_edge_dim}")
+        if multi_token_pred_steps < 0:
+            raise ValueError(f"multi_token_pred_steps must be non-negative, got {multi_token_pred_steps}")
+        if multi_token_pred_rank < 0:
+            raise ValueError(f"multi_token_pred_rank must be non-negative, got {multi_token_pred_rank}")
+        if rope_base_scale <= 0.0:
+            raise ValueError(f"rope_base_scale must be positive, got {rope_base_scale}")
         self.logit_chunk_tokens = logit_chunk_tokens
         self.logit_softcap = logit_softcap
+        self.decoder_recurrence_steps = decoder_recurrence_steps
+        self.token_edge_dim = token_edge_dim
+        self.multi_token_pred_steps = multi_token_pred_steps
 
         self.tok_emb = nn.Embedding(vocab_size, dim)
+        self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+        self.output_token_feature_lut = mx.array(token_feature_lut[:vocab_size], dtype=COMPUTE_DTYPE)
+        self.first_byte_lut = mx.array(first_byte_lut, dtype=mx.int32)
+        self.last_byte_lut = mx.array(last_byte_lut, dtype=mx.int32)
+        self.output_first_byte_lut = mx.array(first_byte_lut[:vocab_size], dtype=mx.int32)
         self.num_encoder_layers = num_layers // 2
         self.num_decoder_layers = num_layers - self.num_encoder_layers
+        if decoder_recurrence_tail_blocks > self.num_decoder_layers:
+            raise ValueError(
+                "decoder_recurrence_tail_blocks cannot exceed the number of decoder layers: "
+                f"got {decoder_recurrence_tail_blocks} for {self.num_decoder_layers} decoder layers"
+            )
+        self.decoder_recurrence_tail_blocks = decoder_recurrence_tail_blocks
+        self.decoder_recurrence_start = num_layers - decoder_recurrence_tail_blocks
         self.num_skip_weights = min(self.num_encoder_layers, self.num_decoder_layers)
         self.skip_weights = mx.ones((self.num_skip_weights, dim), dtype=mx.float32)
+        self.skip_gate = mx.zeros((self.num_skip_weights, dim), dtype=mx.float32)
+        self.skip_gate_skip = mx.zeros((self.num_skip_weights, dim), dtype=mx.float32)
+        self.recur_scale = mx.zeros((dim,), dtype=mx.float32)
+        self.recur_scale_delta = mx.zeros((dim,), dtype=mx.float32)
+        self.token_byte_scale = mx.zeros((dim,), dtype=mx.float32)
+        self.token_space_scale = mx.zeros((dim,), dtype=mx.float32)
+        self.token_boundary_scale = mx.zeros((dim,), dtype=mx.float32)
+        self.prev_token_byte_scale = mx.zeros((dim,), dtype=mx.float32)
+        self.prev_token_space_scale = mx.zeros((dim,), dtype=mx.float32)
+        self.prev_token_boundary_scale = mx.zeros((dim,), dtype=mx.float32)
+        self.token_feature_out_proj = mx.zeros((int(token_feature_lut.shape[1]), dim), dtype=mx.float32)
+        self.token_feature_logit_bilinear = mx.zeros(
+            (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+            dtype=mx.float32,
+        )
+        self.first_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
+        self.last_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
+        self.token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+        self.prev_token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+        self.next_token_edge_transition = mx.zeros((token_edge_dim, token_edge_dim), dtype=mx.float32)
+        if multi_token_pred_steps > 0 and multi_token_pred_rank > 0:
+            self.multi_token_pred_in = CastedLinear(dim, multi_token_pred_rank)
+            self.multi_token_pred_out = CastedLinear(multi_token_pred_rank, dim)
+            self.multi_token_pred_offset_emb = mx.zeros((multi_token_pred_steps, multi_token_pred_rank), dtype=mx.float32)
+        else:
+            self.multi_token_pred_in = None
+            self.multi_token_pred_out = None
+            self.multi_token_pred_offset_emb = mx.zeros((0, 0), dtype=mx.float32)
+        layer_rope_bases = []
+        for i in range(num_layers):
+            if num_layers <= 1 or rope_base_scale == 1.0:
+                layer_rope_bases.append(rope_base)
+                continue
+            layer_pos = i / (num_layers - 1)
+            # Sweep from more local early layers to more global late layers while
+            # keeping the geometric midpoint at the configured base.
+            layer_rope_bases.append(rope_base * (rope_base_scale ** (layer_pos - 0.5)))
         self.blocks = [
-            Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+            Block(
+                dim,
+                num_heads,
+                num_kv_heads,
+                mlp_mult,
+                mlp_act,
+                mlp_leaky_slope,
+                int(token_feature_lut.shape[1] * 2),
+                layer_rope_bases[i],
+                qk_gain_init,
+            )
             for i in range(num_layers)
         ]
         self.final_norm = RMSNormNoWeight()
@@ -407,49 +598,251 @@ class GPT(nn.Module):
         for b in self.blocks:
             b.attn.proj.weight = mx.zeros_like(b.attn.proj.weight)
             b.mlp.proj.weight = mx.zeros_like(b.mlp.proj.weight)
+        if self.multi_token_pred_out is not None:
+            self.multi_token_pred_out.weight = mx.zeros_like(self.multi_token_pred_out.weight)
         self.tok_emb.weight = (
             mx.random.normal(self.tok_emb.weight.shape, dtype=mx.float32) * tied_embed_init_std
         ).astype(COMPUTE_DTYPE)
+        self.freeze(keys="token_feature_lut", recurse=False)
+        self.freeze(keys="output_token_feature_lut", recurse=False)
+        self.freeze(keys="first_byte_lut", recurse=False)
+        self.freeze(keys="last_byte_lut", recurse=False)
+        self.freeze(keys="output_first_byte_lut", recurse=False)
 
     def softcap(self, logits: mx.array) -> mx.array:
         c = self.logit_softcap
         return c * mx.tanh(logits / c)
 
+    def token_features_with_prev(self, input_ids: mx.array, dtype) -> tuple[mx.array, mx.array]:
+        token_features = self.token_feature_lut[input_ids].astype(dtype)
+        prev_token_features = mx.concatenate(
+            (mx.zeros_like(token_features[:, :1, :]), token_features[:, :-1, :]),
+            axis=1,
+        )
+        return token_features, prev_token_features
+
+    def flat_token_context_features(self, input_ids: mx.array, dtype) -> mx.array:
+        token_features, prev_token_features = self.token_features_with_prev(input_ids, dtype)
+        return mx.concatenate((token_features, prev_token_features), axis=-1).reshape(input_ids.size, -1)
+
+    def token_feature_logit_bias(self, flat_context_features: mx.array, dtype) -> mx.array:
+        # Zero-init factorized logit biases let fixed tokenizer metadata act directly at the
+        # vocab layer, instead of only perturbing the hidden state and hoping the tied head
+        # preserves that signal.
+        return (
+            flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+        ) @ self.output_token_feature_lut.astype(dtype).T
+
+    def token_edge_features_with_prev(self, input_ids: mx.array, dtype) -> tuple[mx.array, mx.array]:
+        if self.token_edge_dim <= 0:
+            empty = mx.zeros((input_ids.shape[0], input_ids.shape[1], 0), dtype=dtype)
+            return empty, empty
+        first_ids = self.first_byte_lut[input_ids]
+        last_ids = self.last_byte_lut[input_ids]
+        token_edge_features = mx.concatenate(
+            (
+                self.first_byte_emb[first_ids].astype(dtype),
+                self.last_byte_emb[last_ids].astype(dtype),
+            ),
+            axis=-1,
+        )
+        prev_token_edge_features = mx.concatenate(
+            (mx.zeros_like(token_edge_features[:, :1, :]), token_edge_features[:, :-1, :]),
+            axis=1,
+        )
+        return token_edge_features, prev_token_edge_features
+
+    def token_edge_transition_logit_bias(self, input_ids: mx.array, dtype) -> mx.array:
+        if self.token_edge_dim <= 0:
+            return mx.zeros((input_ids.size, self.tok_emb.weight.shape[0]), dtype=dtype)
+        # Model the next-token boundary as an asymmetric last-byte -> first-byte transition.
+        # This is narrower than the earlier generic edge-logit path and directly targets the
+        # quote/punctuation and short-fragment boundary failures seen in diagnostics.
+        current_last_edge = self.last_byte_emb[self.last_byte_lut[input_ids]].astype(dtype).reshape(-1, self.token_edge_dim)
+        output_first_edge = self.first_byte_emb[self.output_first_byte_lut].astype(dtype)
+        return (current_last_edge @ self.next_token_edge_transition.astype(dtype)) @ output_first_edge.T
+
+    def multi_token_pred_hidden(self, hidden: mx.array, offset_idx: int) -> mx.array:
+        if self.multi_token_pred_in is None or self.multi_token_pred_out is None:
+            return hidden
+        adapter = self.multi_token_pred_in(hidden)
+        adapter = nn.silu(adapter + self.multi_token_pred_offset_emb[offset_idx].astype(hidden.dtype)[None, None, :])
+        return hidden + self.multi_token_pred_out(adapter)
+
     def __call__(self, input_ids: mx.array) -> mx.array:
+        args = Hyperparameters
         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+        token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+        if args.enable_token_features:
+            x = x + token_features[:, :, 0:1] * self.token_byte_scale.astype(x.dtype)[None, None, :]
+            x = x + token_features[:, :, 1:2] * self.token_space_scale.astype(x.dtype)[None, None, :]
+            x = x + token_features[:, :, 2:3] * self.token_boundary_scale.astype(x.dtype)[None, None, :]
+            x = x + prev_token_features[:, :, 0:1] * self.prev_token_byte_scale.astype(x.dtype)[None, None, :]
+            x = x + prev_token_features[:, :, 1:2] * self.prev_token_space_scale.astype(x.dtype)[None, None, :]
+            x = x + prev_token_features[:, :, 2:3] * self.prev_token_boundary_scale.astype(x.dtype)[None, None, :]
+        token_edge_features, prev_token_edge_features = self.token_edge_features_with_prev(input_ids, x.dtype)
+        if args.enable_token_features and self.token_edge_dim > 0:
+            # Shared edge-byte embeddings give punctuation- and fragment-heavy pieces a cheap
+            # morphology path without introducing a large token-specific adapter table.
+            x = x + token_edge_features @ self.token_edge_out_proj.astype(x.dtype)
+            x = x + prev_token_edge_features @ self.prev_token_edge_out_proj.astype(x.dtype)
+        token_context = mx.concatenate((token_features, prev_token_features), axis=-1) if args.enable_token_features else None
         x0 = x
         skips: list[mx.array] = []
 
         for i in range(self.num_encoder_layers):
-            x = self.blocks[i](x, x0)
+            x = self.blocks[i](
+                x,
+                x0,
+                token_context=token_context,
+                enable_shift_mix=args.enable_shift_mix,
+                enable_embed_shift=args.enable_embed_shift,
+            )
             skips.append(x)
         for i in range(self.num_decoder_layers):
             # Odd layer counts have one more decoder block than encoder block. The baseline only
             # applies a skip connection when one exists, then runs the remaining decoder block(s)
             # without an added skip.
             if skips:
-                x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
-            x = self.blocks[self.num_encoder_layers + i](x, x0)
-        return self.final_norm(x)
+                skip = skips.pop()
+                if args.enable_skip_gates:
+                    skip_gate_logits = mx.sum(
+                        rms_norm(x) * self.skip_gate[i].astype(x.dtype)[None, None, :],
+                        axis=-1,
+                        keepdims=True,
+                    )
+                    skip_gate_logits = skip_gate_logits + mx.sum(
+                        rms_norm(skip) * self.skip_gate_skip[i].astype(x.dtype)[None, None, :],
+                        axis=-1,
+                        keepdims=True,
+                    )
+                    # Zero-init routing keeps the baseline path at init while letting each decoder
+                    # stage learn which tokens actually need its encoder skip.
+                    skip_gate = mx.sigmoid(skip_gate_logits - 5.0)
+                else:
+                    skip_gate = mx.ones((x.shape[0], x.shape[1], 1), dtype=x.dtype)
+                x = x + skip_gate * self.skip_weights[i].astype(x.dtype)[None, None, :] * skip
+            x = self.blocks[self.num_encoder_layers + i](
+                x,
+                x0,
+                token_context=token_context,
+                enable_shift_mix=args.enable_shift_mix,
+                enable_embed_shift=args.enable_embed_shift,
+            )
+        if self.decoder_recurrence_steps:
+            # Route extra-depth compute using both the current token state and the proposed update.
+            # The delta term biases recurrence toward tokens whose shared decoder tail wants to make
+            # a large, coherent change, instead of only routing on the pre-update hidden state.
+            recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+            for _ in range(self.decoder_recurrence_steps):
+                refined = x
+                for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
+                    refined = self.blocks[block_idx](
+                        refined,
+                        x0,
+                        token_context=token_context,
+                        enable_shift_mix=args.enable_shift_mix,
+                        enable_embed_shift=args.enable_embed_shift,
+                    )
+                recur_delta = refined - x
+                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+                recur_gate_logits = recur_gate_logits + mx.sum(
+                    rms_norm(recur_delta) * recur_delta_router,
+                    axis=-1,
+                    keepdims=True,
+                )
+                recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+                x = x + recur_gate * recur_delta
+        x = self.final_norm(x)
+        # A second zero-init tokenizer-metadata path at the LM head lets the model
+        # calibrate logit-space entropy using fragmentation cues without forcing every
+        # block to spend parameters on those fixed features.
+        if args.enable_output_token_features:
+            x = x + token_features @ self.token_feature_out_proj.astype(x.dtype)
+        return x
 
     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
+        args = Hyperparameters
+        hidden = self(input_ids)
+        x = hidden.reshape(-1, self.tok_emb.weight.shape[1])
         y = target_ids.reshape(-1)
+        flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
-            logits = self.softcap(logits_proj)
-            return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
+            logits = self.softcap(
+                logits_proj
+                + (self.token_feature_logit_bias(flat_context_features, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+                + (self.token_edge_transition_logit_bias(input_ids, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+            )
+            main_loss = nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
+        else:
+            loss_sum = mx.array(0.0, dtype=mx.float32)
+            n = int(x.shape[0])
+            edge_transition_bias = self.token_edge_transition_logit_bias(input_ids, x.dtype)
+            for s in range(0, n, self.logit_chunk_tokens):
+                e = min(s + self.logit_chunk_tokens, n)
+                logits_proj = x[s:e] @ self.tok_emb.weight.astype(x.dtype).T
+                logits = self.softcap(
+                    logits_proj
+                    + (self.token_feature_logit_bias(flat_context_features[s:e], x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+                    + (edge_transition_bias[s:e] if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+                )
+                loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+            main_loss = loss_sum / float(n)
 
-        loss_sum = mx.array(0.0, dtype=mx.float32)
+        if (
+            not args.enable_multi_token_pred
+            or args.multi_token_loss_weight <= 0.0
+            or self.multi_token_pred_steps <= 0
+            or self.multi_token_pred_in is None
+            or self.multi_token_pred_out is None
+        ):
+            return main_loss
+
+        aux_loss_sum = mx.array(0.0, dtype=mx.float32)
+        aux_count = 0
+        max_aux_offset = min(args.multi_token_pred_steps + 1, int(hidden.shape[1]))
+        for future_offset in range(2, max_aux_offset + 1):
+            prefix_hidden = hidden[:, : -(future_offset - 1), :]
+            aux_hidden = self.multi_token_pred_hidden(prefix_hidden, future_offset - 2)
+            aux_targets = target_ids[:, future_offset - 1 :].reshape(-1)
+            aux_logits = self.softcap(aux_hidden.reshape(-1, aux_hidden.shape[-1]) @ self.tok_emb.weight.astype(aux_hidden.dtype).T)
+            aux_loss_sum = aux_loss_sum + nn.losses.cross_entropy(aux_logits.astype(mx.float32), aux_targets, reduction="mean")
+            aux_count += 1
+        if aux_count == 0:
+            return main_loss
+        return main_loss + (args.multi_token_loss_weight / float(aux_count)) * aux_loss_sum
+
+    def token_nlls(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+        args = Hyperparameters
+        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
+        y = target_ids.reshape(-1)
+        flat_context_features = self.flat_token_context_features(input_ids, x.dtype)
+        if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+            logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+            logits = self.softcap(
+                logits_proj
+                + (self.token_feature_logit_bias(flat_context_features, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+                + (self.token_edge_transition_logit_bias(input_ids, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+            )
+            return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="none")
+
+        losses: list[mx.array] = []
         n = int(x.shape[0])
+        edge_transition_bias = self.token_edge_transition_logit_bias(input_ids, x.dtype)
         for s in range(0, n, self.logit_chunk_tokens):
             e = min(s + self.logit_chunk_tokens, n)
             logits_proj = x[s:e] @ self.tok_emb.weight.astype(x.dtype).T
-            logits = self.softcap(logits_proj)
-            loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
-        return loss_sum / float(n)
+            logits = self.softcap(
+                logits_proj
+                + (self.token_feature_logit_bias(flat_context_features[s:e], x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+                + (edge_transition_bias[s:e] if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+            )
+            losses.append(nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="none"))
+        return mx.concatenate(losses, axis=0)
 
 # ==============================================================================
 # OPTIMIZERS (MUON + ADAM SPLIT)
@@ -485,7 +878,8 @@ class Muon:
 class SplitOptimizers:
     # - embeddings: Adam with the tied-embedding LR
     # - block matrices (2D): Muon
-    # - block scalars + skip weights: Adam
+    # - control tensors: separate Adam with a boosted LR
+    # - remaining block scalars: Adam
     # This preserves the high-level optimization behavior even though MLX internals differ.
     def __init__(self, model: GPT, args: Hyperparameters):
         self.args = args
@@ -496,15 +890,32 @@ class SplitOptimizers:
             for k, p in params.items()
             if k.startswith("blocks.") and p.ndim == 2 and not any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)
         ]
+        self.control_keys = [
+            k
+            for k, p in params.items()
+            if (
+                p.ndim < 2
+                and any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)
+            )
+            or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)
+        ]
         self.scalar_keys = [
             k
             for k, p in params.items()
-            if k == "skip_weights" or (k.startswith("blocks.") and (p.ndim < 2 or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)))
+            if (
+                k.startswith("blocks.") and p.ndim < 2 and k not in self.control_keys
+            )
         ]
 
         self.muon = Muon(self.matrix_keys, params, args)
         self.adam_embed = optim.Adam(
             learning_rate=args.tied_embed_lr,
+            betas=[args.beta1, args.beta2],
+            eps=args.adam_eps,
+            bias_correction=True,
+        )
+        self.adam_control = optim.Adam(
+            learning_rate=args.scalar_lr * args.control_lr_scale,
             betas=[args.beta1, args.beta2],
             eps=args.adam_eps,
             bias_correction=True,
@@ -531,10 +942,20 @@ class SplitOptimizers:
             )
         )
 
+        self.adam_control.learning_rate = self.args.scalar_lr * self.args.control_lr_scale * lr_mul
+        control_grads = {k: grads[k] for k in self.control_keys}
+        control_params = {k: params[k] for k in self.control_keys}
+        updated.update(self.adam_control.apply_gradients(control_grads, control_params))
+
         self.adam_scalar.learning_rate = self.args.scalar_lr * lr_mul
         scalar_grads = {k: grads[k] for k in self.scalar_keys}
         scalar_params = {k: params[k] for k in self.scalar_keys}
         updated.update(self.adam_scalar.apply_gradients(scalar_grads, scalar_params))
+
+        if self.args.weight_decay > 0.0:
+            decay = 1.0 - self.args.weight_decay * self.args.matrix_lr * lr_mul
+            for k in self.matrix_keys:
+                updated[k] = updated[k] * decay
 
         model.update(tree_unflatten(list(updated.items())))
 
@@ -668,25 +1089,65 @@ def dequantize_state_dict_int8(quant_obj: dict[str, object]) -> dict[str, mx.arr
 
 def build_sentencepiece_luts(
     sp: spm.SentencePieceProcessor, vocab_size: int
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     sp_vocab_size = int(sp.vocab_size())
     table_size = max(sp_vocab_size, vocab_size)
     base_bytes_lut = np.zeros((table_size,), dtype=np.int16)
     has_leading_space_lut = np.zeros((table_size,), dtype=np.bool_)
     is_boundary_token_lut = np.ones((table_size,), dtype=np.bool_)
+    is_byte_token_lut = np.zeros((table_size,), dtype=np.bool_)
+    first_byte_lut = np.zeros((table_size,), dtype=np.int16)
+    last_byte_lut = np.zeros((table_size,), dtype=np.int16)
+    piece_char_count_lut = np.zeros((table_size,), dtype=np.float32)
+    piece_has_alpha_lut = np.zeros((table_size,), dtype=np.bool_)
+    piece_has_digit_lut = np.zeros((table_size,), dtype=np.bool_)
+    piece_has_punct_lut = np.zeros((table_size,), dtype=np.bool_)
+    piece_has_upper_lut = np.zeros((table_size,), dtype=np.bool_)
+    piece_has_non_ascii_lut = np.zeros((table_size,), dtype=np.bool_)
     for token_id in range(sp_vocab_size):
         if sp.is_control(token_id) or sp.is_unknown(token_id) or sp.is_unused(token_id):
             continue
         is_boundary_token_lut[token_id] = False
         if sp.is_byte(token_id):
             base_bytes_lut[token_id] = 1
+            is_byte_token_lut[token_id] = True
             continue
         piece = sp.id_to_piece(token_id)
         if piece.startswith("▁"):
             has_leading_space_lut[token_id] = True
             piece = piece[1:]
-        base_bytes_lut[token_id] = len(piece.encode("utf-8"))
-    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut
+        piece_bytes = piece.encode("utf-8")
+        base_bytes_lut[token_id] = len(piece_bytes)
+        if piece:
+            first_byte_lut[token_id] = int(piece_bytes[0]) + 1
+            last_byte_lut[token_id] = int(piece_bytes[-1]) + 1
+            piece_char_count_lut[token_id] = float(len(piece))
+            piece_has_alpha_lut[token_id] = any(ch.isalpha() for ch in piece)
+            piece_has_digit_lut[token_id] = any(ch.isdigit() for ch in piece)
+            piece_has_punct_lut[token_id] = any(not ch.isalnum() for ch in piece)
+            piece_has_upper_lut[token_id] = any(ch.isupper() for ch in piece)
+            piece_has_non_ascii_lut[token_id] = any(ord(ch) >= 128 for ch in piece)
+    is_continuation_token_lut = ~has_leading_space_lut & ~is_boundary_token_lut
+    token_features = np.stack(
+        (
+            np.log1p(base_bytes_lut.astype(np.float32) + has_leading_space_lut.astype(np.float32)),
+            has_leading_space_lut.astype(np.float32),
+            is_boundary_token_lut.astype(np.float32),
+            is_continuation_token_lut.astype(np.float32),
+            is_byte_token_lut.astype(np.float32),
+            np.log1p(piece_char_count_lut),
+            piece_has_alpha_lut.astype(np.float32),
+            piece_has_digit_lut.astype(np.float32),
+            piece_has_punct_lut.astype(np.float32),
+            piece_has_upper_lut.astype(np.float32),
+            piece_has_non_ascii_lut.astype(np.float32),
+        ),
+        axis=1,
+    )
+    feature_mean = token_features.mean(axis=0, keepdims=True)
+    feature_std = np.maximum(token_features.std(axis=0, keepdims=True), 1e-6)
+    token_feature_lut = np.ascontiguousarray((token_features - feature_mean) / feature_std, dtype=np.float32)
+    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut
 
 
 def validate_dataset_tokenizer_pair(data_path: str, tokenizer_path: str) -> tuple[str, int, int | None]:
@@ -760,7 +1221,8 @@ def loss_and_grad_chunked(
 
 def eval_val(
     args: Hyperparameters,
-    compiled_loss,
+    compiled_token_nlls,
+    compiled_hidden,
     val_tokens: np.ndarray,
     base_bytes_lut: np.ndarray,
     has_leading_space_lut: np.ndarray,
@@ -780,10 +1242,15 @@ def eval_val(
     val_batch_seqs = val_batch_tokens // args.train_seq_len
     total_seqs = (val_tokens.size - 1) // args.train_seq_len
     total_batches = max((total_seqs + val_batch_seqs - 1) // val_batch_seqs, 1)
+    if args.val_max_batches > 0:
+        total_batches = min(total_batches, args.val_max_batches)
     total_loss_sum = 0.0
     total_tokens = 0.0
     total_bytes = 0.0
-    for batch_idx, batch_seq_start in enumerate(range(0, total_seqs, val_batch_seqs), start=1):
+    batch_starts = range(0, total_seqs, val_batch_seqs)
+    for batch_idx, batch_seq_start in enumerate(batch_starts, start=1):
+        if batch_idx > total_batches:
+            break
         batch_seq_end = min(batch_seq_start + val_batch_seqs, total_seqs)
         raw_start = batch_seq_start * args.train_seq_len
         raw_end = batch_seq_end * args.train_seq_len + 1
@@ -792,10 +1259,43 @@ def eval_val(
         y_np = chunk[1:].reshape(-1, args.train_seq_len)
         x = mx.array(x_np, dtype=mx.int32)
         y = mx.array(y_np, dtype=mx.int32)
-        chunk_token_count = float(y.size)
-        batch_loss = compiled_loss(x, y).astype(mx.float32)
-        mx.eval(batch_loss)
-        total_loss_sum += float(batch_loss.item()) * chunk_token_count
+        batch_losses = compiled_token_nlls(x, y).astype(mx.float32)
+        batch_hidden = None
+        if (
+            args.enable_continuous_cache
+            and args.eval_continuous_cache_size > 0
+            and args.eval_continuous_cache_mix > 0.0
+        ):
+            batch_hidden = compiled_hidden(x).astype(mx.float32)
+            mx.eval(batch_losses, batch_hidden)
+        else:
+            mx.eval(batch_losses)
+        loss_np = np.array(batch_losses, dtype=np.float32, copy=False)
+        if (
+            args.enable_prev_token_cache
+            and args.eval_prev_token_cache_size > 0
+            and args.eval_prev_token_cache_mix > 0.0
+        ):
+            loss_np = apply_prev_token_cache_nlls(
+                loss_np,
+                x_np,
+                y_np,
+                args.vocab_size,
+                args.eval_prev_token_cache_size,
+                args.eval_prev_token_cache_mix,
+                args.eval_prev_token_cache_min_count,
+            )
+        if batch_hidden is not None:
+            loss_np = apply_continuous_cache_nlls(
+                loss_np,
+                np.array(batch_hidden, dtype=np.float32, copy=False),
+                y_np,
+                args.eval_continuous_cache_size,
+                args.eval_continuous_cache_mix,
+                args.eval_continuous_cache_temp,
+            )
+        chunk_token_count = float(loss_np.size)
+        total_loss_sum += float(loss_np.astype(np.float64).sum())
         prev_ids = x_np.reshape(-1)
         tgt_ids = y_np.reshape(-1)
         bytes_np = base_bytes_lut[tgt_ids].astype(np.int16, copy=True)
@@ -812,6 +1312,342 @@ def eval_val(
     bits_per_token = val_loss / math.log(2.0)
     val_bpb = bits_per_token * (total_tokens / total_bytes)
     return val_loss, val_bpb
+
+
+def apply_prev_token_cache_nlls(
+    base_nlls: np.ndarray,
+    prev_ids_2d: np.ndarray,
+    tgt_ids_2d: np.ndarray,
+    vocab_size: int,
+    window: int,
+    mix: float,
+    min_count: int,
+) -> np.ndarray:
+    mixed_nlls = np.array(base_nlls, copy=True)
+    if window <= 0 or mix <= 0.0:
+        return mixed_nlls
+    mix = min(max(mix, 0.0), 0.95)
+    min_count = max(min_count, 1)
+    flat_offset = 0
+    for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
+        pair_counts = np.zeros((vocab_size, vocab_size), dtype=np.int16)
+        cond_totals = np.zeros((vocab_size,), dtype=np.int16)
+        recent_prev = np.zeros((window,), dtype=np.int16)
+        recent_tgt = np.zeros((window,), dtype=np.int16)
+        hist_len = 0
+        cursor = 0
+        for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
+            base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+            cond_total = int(cond_totals[int(prev_token)])
+            if cond_total >= min_count:
+                cached_prob = float(pair_counts[int(prev_token), int(tgt_token)]) / float(cond_total)
+                if cached_prob > 0.0:
+                    mixed_prob = (1.0 - mix) * base_prob + mix * cached_prob
+                    mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
+            if hist_len == window:
+                old_prev = int(recent_prev[cursor])
+                old_tgt = int(recent_tgt[cursor])
+                pair_counts[old_prev, old_tgt] -= 1
+                cond_totals[old_prev] -= 1
+            else:
+                hist_len += 1
+            prev_i = int(prev_token)
+            tgt_i = int(tgt_token)
+            recent_prev[cursor] = prev_i
+            recent_tgt[cursor] = tgt_i
+            pair_counts[prev_i, tgt_i] += 1
+            cond_totals[prev_i] += 1
+            cursor = (cursor + 1) % window
+        flat_offset += row_tgt_ids.size
+    return mixed_nlls
+
+
+def apply_continuous_cache_nlls(
+    base_nlls: np.ndarray,
+    hidden_states: np.ndarray,
+    tgt_ids_2d: np.ndarray,
+    window: int,
+    mix: float,
+    temperature: float,
+) -> np.ndarray:
+    mixed_nlls = np.array(base_nlls, copy=True)
+    if window <= 0 or mix <= 0.0:
+        return mixed_nlls
+    mix = min(max(mix, 0.0), 0.5)
+    temperature = max(temperature, 1e-3)
+    flat_offset = 0
+    for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
+        normed_hidden = row_hidden / np.maximum(
+            np.linalg.norm(row_hidden, axis=-1, keepdims=True),
+            1e-6,
+        )
+        for pos, tgt_token in enumerate(row_tgt_ids):
+            start = max(0, pos - window)
+            if start >= pos:
+                continue
+            sims = normed_hidden[start:pos] @ normed_hidden[pos]
+            sims = np.clip(sims * temperature, -60.0, 60.0)
+            sims = sims - float(np.max(sims))
+            weights = np.exp(sims).astype(np.float32, copy=False)
+            weight_total = float(weights.sum(dtype=np.float64))
+            if weight_total <= 0.0:
+                continue
+            cache_mass = float(weights[row_tgt_ids[start:pos] == tgt_token].sum(dtype=np.float64)) / weight_total
+            if cache_mass <= 0.0:
+                continue
+            # Only trust the cache when one or a few neighbors dominate; this makes the
+            # continuous backoff conservative and keeps it from washing out base logits.
+            concentration = float(np.max(weights)) / weight_total
+            local_mix = mix * min(max(concentration * math.sqrt(pos - start), 0.0), 1.0)
+            if local_mix <= 0.0:
+                continue
+            base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
+            mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cache_mass
+            mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
+        flat_offset += row_tgt_ids.size
+    return mixed_nlls
+
+
+def bucket_summary(
+    labels: list[str],
+    bucket_ids: np.ndarray,
+    losses: np.ndarray,
+    byte_counts: np.ndarray,
+) -> list[dict[str, float | int | str]]:
+    rows: list[dict[str, float | int | str]] = []
+    for bucket_id, label in enumerate(labels):
+        mask = bucket_ids == bucket_id
+        count = int(mask.sum())
+        if count == 0:
+            rows.append({"label": label, "count": 0, "avg_loss": 0.0, "avg_bpb": 0.0, "bytes_sum": 0.0})
+            continue
+        loss_sum = float(losses[mask].sum(dtype=np.float64))
+        bytes_sum = float(byte_counts[mask].sum(dtype=np.float64))
+        rows.append(
+            {
+                "label": label,
+                "count": count,
+                "avg_loss": loss_sum / count,
+                "avg_bpb": (loss_sum / math.log(2.0)) / bytes_sum if bytes_sum > 0.0 else 0.0,
+                "bytes_sum": bytes_sum,
+            }
+        )
+    return rows
+
+
+def quantile_bucket_ids(values: np.ndarray, n_buckets: int) -> tuple[np.ndarray, list[str]]:
+    if values.size == 0:
+        return np.zeros((0,), dtype=np.int32), []
+    quantiles = np.quantile(values, np.linspace(0.0, 1.0, n_buckets + 1))
+    return np.searchsorted(quantiles[1:-1], values, side="right").astype(np.int32, copy=False), [f"q{i}" for i in range(n_buckets)]
+
+
+def boolean_bucket_ids(mask: np.ndarray, false_label: str, true_label: str) -> tuple[np.ndarray, list[str]]:
+    return mask.astype(np.int32, copy=False), [false_label, true_label]
+
+
+def summarize_top_tokens(
+    sp: spm.SentencePieceProcessor,
+    tgt_ids: np.ndarray,
+    losses: np.ndarray,
+    limit: int,
+) -> list[dict[str, float | int | str]]:
+    counts = np.bincount(tgt_ids, minlength=int(sp.vocab_size()))
+    loss_sums = np.bincount(tgt_ids, weights=losses, minlength=int(sp.vocab_size()))
+    rows: list[dict[str, float | int | str]] = []
+    for token_id, count in enumerate(counts):
+        if count < 32:
+            continue
+        rows.append(
+            {
+                "token_id": token_id,
+                "piece": sp.id_to_piece(token_id),
+                "count": int(count),
+                "avg_loss": float(loss_sums[token_id] / max(count, 1)),
+            }
+        )
+    rows.sort(key=lambda row: (-float(row["avg_loss"]), -int(row["count"])))
+    return rows[:limit]
+
+
+def diagnostics_headline(diag: dict[str, object]) -> str:
+    hardest = diag.get("hardest_buckets", [])
+    hardest_text = "; ".join(
+        f"{row['category']}:{row['label']} avg_bpb={float(row['avg_bpb']):.3f}"
+        for row in hardest[:5]
+    )
+    top_tokens = diag.get("top_hard_tokens", [])
+    token_text = ", ".join(str(row["piece"]) for row in top_tokens[:4]) if top_tokens else ""
+    return f"{hardest_text}; hard_tokens={token_text}" if token_text else hardest_text
+
+
+def summarize_top_examples(
+    sp: spm.SentencePieceProcessor,
+    prev_ids: np.ndarray,
+    tgt_ids: np.ndarray,
+    losses: np.ndarray,
+    byte_counts: np.ndarray,
+    limit: int,
+    context_window: int = 12,
+) -> list[dict[str, float | int | str]]:
+    heap: list[tuple[float, int]] = []
+    for idx, loss in enumerate(losses.tolist()):
+        if len(heap) < limit:
+            heapq.heappush(heap, (float(loss), idx))
+        elif float(loss) > heap[0][0]:
+            heapq.heapreplace(heap, (float(loss), idx))
+    rows: list[dict[str, float | int | str]] = []
+    for loss, idx in sorted(heap, key=lambda item: item[0], reverse=True):
+        start = max(0, idx - context_window)
+        context_pieces = [sp.id_to_piece(int(token_id)) for token_id in tgt_ids[start:idx]]
+        rows.append(
+            {
+                "index": int(idx),
+                "loss": float(loss),
+                "bpb_contrib": float((loss / math.log(2.0)) / max(float(byte_counts[idx]), 1.0)),
+                "prev_piece": sp.id_to_piece(int(prev_ids[idx])),
+                "target_piece": sp.id_to_piece(int(tgt_ids[idx])),
+                "left_context": " ".join(context_pieces),
+            }
+        )
+    return rows
+
+
+def eval_diagnostics(
+    args: Hyperparameters,
+    compiled_token_nlls,
+    sp: spm.SentencePieceProcessor,
+    val_tokens: np.ndarray,
+    base_bytes_lut: np.ndarray,
+    has_leading_space_lut: np.ndarray,
+    is_boundary_token_lut: np.ndarray,
+    token_feature_lut: np.ndarray,
+    log_fn: Callable[[str], None] | None = None,
+) -> dict[str, object]:
+    val_batch_tokens = args.val_batch_size // args.grad_accum_steps
+    if val_batch_tokens < args.train_seq_len:
+        raise ValueError(
+            "VAL_BATCH_SIZE must provide at least one sequence; "
+            f"got VAL_BATCH_SIZE={args.val_batch_size}, GRAD_ACCUM_STEPS={args.grad_accum_steps}, "
+            f"TRAIN_SEQ_LEN={args.train_seq_len}"
+        )
+    val_batch_seqs = val_batch_tokens // args.train_seq_len
+    total_seqs = (val_tokens.size - 1) // args.train_seq_len
+    total_batches = min(max((total_seqs + val_batch_seqs - 1) // val_batch_seqs, 1), max(args.diagnostic_max_batches, 1))
+    losses_parts: list[np.ndarray] = []
+    prev_parts: list[np.ndarray] = []
+    tgt_parts: list[np.ndarray] = []
+    pos_parts: list[np.ndarray] = []
+    byte_parts: list[np.ndarray] = []
+    seen8_parts: list[np.ndarray] = []
+    seen32_parts: list[np.ndarray] = []
+    prev_eq_parts: list[np.ndarray] = []
+    for batch_idx, batch_seq_start in enumerate(range(0, total_seqs, val_batch_seqs), start=1):
+        if batch_idx > total_batches:
+            break
+        batch_seq_end = min(batch_seq_start + val_batch_seqs, total_seqs)
+        raw_start = batch_seq_start * args.train_seq_len
+        raw_end = batch_seq_end * args.train_seq_len + 1
+        chunk = val_tokens[raw_start:raw_end]
+        x_np = chunk[:-1].reshape(-1, args.train_seq_len)
+        y_np = chunk[1:].reshape(-1, args.train_seq_len)
+        x = mx.array(x_np, dtype=mx.int32)
+        y = mx.array(y_np, dtype=mx.int32)
+        batch_nlls = compiled_token_nlls(x, y).astype(mx.float32)
+        mx.eval(batch_nlls)
+        flat_loss = np.array(batch_nlls, dtype=np.float32, copy=False).reshape(-1)
+        prev_ids = x_np.reshape(-1)
+        tgt_ids = y_np.reshape(-1)
+        bytes_np = base_bytes_lut[tgt_ids].astype(np.int16, copy=True)
+        bytes_np += (
+            has_leading_space_lut[tgt_ids] & ~is_boundary_token_lut[prev_ids]
+        ).astype(np.int16, copy=False)
+        seen8 = np.zeros_like(tgt_ids, dtype=np.bool_)
+        seen32 = np.zeros_like(tgt_ids, dtype=np.bool_)
+        prev_eq = tgt_ids == prev_ids
+        for row_idx in range(x_np.shape[0]):
+            row_x = x_np[row_idx]
+            row_y = y_np[row_idx]
+            start = row_idx * args.train_seq_len
+            for pos in range(args.train_seq_len):
+                token = row_y[pos]
+                if pos > 0:
+                    seen8[start + pos] = bool(np.any(row_x[max(0, pos - 8):pos] == token))
+                    seen32[start + pos] = bool(np.any(row_x[max(0, pos - 32):pos] == token))
+        losses_parts.append(flat_loss)
+        prev_parts.append(prev_ids)
+        tgt_parts.append(tgt_ids)
+        pos_parts.append(np.tile(np.arange(args.train_seq_len, dtype=np.int16), x_np.shape[0]))
+        byte_parts.append(bytes_np)
+        seen8_parts.append(seen8)
+        seen32_parts.append(seen32)
+        prev_eq_parts.append(prev_eq)
+        if log_fn is not None and (batch_idx == 1 or batch_idx == total_batches or batch_idx % 8 == 0):
+            log_fn(f"diag_progress:{batch_idx}/{total_batches}")
+    losses = np.concatenate(losses_parts, axis=0)
+    prev_ids = np.concatenate(prev_parts, axis=0)
+    tgt_ids = np.concatenate(tgt_parts, axis=0)
+    positions = np.concatenate(pos_parts, axis=0)
+    byte_counts = np.concatenate(byte_parts, axis=0)
+    seen8 = np.concatenate(seen8_parts, axis=0)
+    seen32 = np.concatenate(seen32_parts, axis=0)
+    prev_eq = np.concatenate(prev_eq_parts, axis=0)
+    freq_counts = np.bincount(tgt_ids, minlength=args.vocab_size)
+    token_freq = freq_counts[tgt_ids]
+    position_ids = np.minimum((positions * 8) // max(args.train_seq_len, 1), 7).astype(np.int32, copy=False)
+    freq_ids, freq_labels = quantile_bucket_ids(token_freq.astype(np.float32, copy=False), 5)
+    feature_rows = token_feature_lut[tgt_ids]
+    byte_len_ids = np.clip(np.rint(np.expm1(feature_rows[:, 0])).astype(np.int32), 0, 4)
+    leading_space_ids, leading_space_labels = boolean_bucket_ids(feature_rows[:, 1] > 0, "no_leading_space", "leading_space")
+    boundary_ids, boundary_labels = boolean_bucket_ids(feature_rows[:, 2] > 0, "continuation_context", "boundary_context")
+    byte_token_ids, byte_token_labels = boolean_bucket_ids(feature_rows[:, 4] > 0, "non_byte_token", "byte_token")
+    alpha_ids, alpha_labels = boolean_bucket_ids(feature_rows[:, 6] > 0, "no_alpha", "has_alpha")
+    digit_ids, digit_labels = boolean_bucket_ids(feature_rows[:, 7] > 0, "no_digit", "has_digit")
+    punct_ids, punct_labels = boolean_bucket_ids(feature_rows[:, 8] > 0, "no_punct", "has_punct")
+    seen8_ids, seen8_labels = boolean_bucket_ids(seen8, "novel_last8", "seen_last8")
+    seen32_ids, seen32_labels = boolean_bucket_ids(seen32, "novel_last32", "seen_last32")
+    prev_eq_ids, prev_eq_labels = boolean_bucket_ids(prev_eq, "prev_diff", "prev_eq")
+    buckets = {
+        "position_octile": bucket_summary([f"octile_{i}" for i in range(8)], position_ids, losses, byte_counts),
+        "token_frequency": bucket_summary(freq_labels, freq_ids, losses, byte_counts),
+        "token_byte_length": bucket_summary(["0", "1", "2", "3", "4+"], byte_len_ids, losses, byte_counts),
+        "leading_space": bucket_summary(leading_space_labels, leading_space_ids, losses, byte_counts),
+        "boundary_context": bucket_summary(boundary_labels, boundary_ids, losses, byte_counts),
+        "byte_token": bucket_summary(byte_token_labels, byte_token_ids, losses, byte_counts),
+        "alpha_feature": bucket_summary(alpha_labels, alpha_ids, losses, byte_counts),
+        "digit_feature": bucket_summary(digit_labels, digit_ids, losses, byte_counts),
+        "punct_feature": bucket_summary(punct_labels, punct_ids, losses, byte_counts),
+        "repeat_last8": bucket_summary(seen8_labels, seen8_ids, losses, byte_counts),
+        "repeat_last32": bucket_summary(seen32_labels, seen32_ids, losses, byte_counts),
+        "prev_equals_target": bucket_summary(prev_eq_labels, prev_eq_ids, losses, byte_counts),
+    }
+    hardest_rows: list[dict[str, float | int | str]] = []
+    for category, rows in buckets.items():
+        non_empty = [row for row in rows if int(row["count"]) > 0 and float(row.get("bytes_sum", 0.0)) > 0.0]
+        if non_empty:
+            hardest_rows.append({"category": category, **max(non_empty, key=lambda row: float(row["avg_bpb"]))})
+    hardest_rows.sort(key=lambda row: -float(row["avg_bpb"]))
+    diag = {
+        "diagnostic_batches": int(total_batches),
+        "diagnostic_tokens": int(losses.size),
+        "overall": {
+            "avg_loss": float(losses.mean(dtype=np.float64)),
+            "avg_bpb": float((losses.sum(dtype=np.float64) / math.log(2.0)) / max(byte_counts.sum(dtype=np.float64), 1e-9)),
+        },
+        "buckets": buckets,
+        "hardest_buckets": hardest_rows[:8],
+        "top_hard_tokens": summarize_top_tokens(sp, tgt_ids, losses, args.diagnostic_top_tokens),
+        "top_hard_examples": summarize_top_examples(
+            sp,
+            prev_ids,
+            tgt_ids,
+            losses,
+            byte_counts,
+            args.diagnostic_top_tokens,
+        ),
+    }
+    diag["headline"] = diagnostics_headline(diag)
+    return diag
 
 # -----------------------------
 # TRAINING
@@ -871,7 +1707,7 @@ def main() -> None:
     )
     val_tokens = load_validation_tokens(args.val_files, args.train_seq_len)
 
-    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut = build_sentencepiece_luts(
+    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut = build_sentencepiece_luts(
         sp, args.vocab_size
     )
 
@@ -892,11 +1728,22 @@ def main() -> None:
         num_heads=args.num_heads,
         num_kv_heads=args.num_kv_heads,
         mlp_mult=args.mlp_mult,
+        mlp_act=args.mlp_act,
+        mlp_leaky_slope=args.mlp_leaky_slope,
         logit_chunk_tokens=args.logit_chunk_tokens,
         logit_softcap=args.logit_softcap,
         rope_base=args.rope_base,
+        rope_base_scale=args.rope_base_scale,
         tied_embed_init_std=args.tied_embed_init_std,
         qk_gain_init=args.qk_gain_init,
+        decoder_recurrence_steps=args.decoder_recurrence_steps,
+        decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
+        token_feature_lut=token_feature_lut,
+        first_byte_lut=first_byte_lut,
+        last_byte_lut=last_byte_lut,
+        token_edge_dim=args.token_edge_dim,
+        multi_token_pred_steps=args.multi_token_pred_steps,
+        multi_token_pred_rank=args.multi_token_pred_rank,
     )
     opt = SplitOptimizers(model, args)
 
@@ -908,6 +1755,8 @@ def main() -> None:
     # Compiling the model-bound functions and capturing the full model state fixes that while still
     # returning gradients only for trainable parameters via nn.value_and_grad(...).
     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
+    compiled_token_nlls = mx.compile(lambda x, y: model.token_nlls(x, y), inputs=model.state, outputs=model.state)
+    compiled_hidden = mx.compile(lambda x: model(x), inputs=model.state, outputs=model.state)
     compiled_loss_and_grad = mx.compile(
         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
         inputs=model.state,
@@ -934,19 +1783,45 @@ def main() -> None:
     log(
         f"model_params:{n_params} vocab_size:{args.vocab_size} layers:{args.num_layers} "
         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
-        f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings}"
+        f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+        f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
+        f"token_edge_dim:{args.token_edge_dim} "
+        f"enable_multi_token_pred:{int(args.enable_multi_token_pred)} "
+        f"multi_token_pred_steps:{args.multi_token_pred_steps} "
+        f"multi_token_pred_rank:{args.multi_token_pred_rank} "
+        f"multi_token_loss_weight:{args.multi_token_loss_weight:.3f} "
+        f"enable_shift_mix:{int(args.enable_shift_mix)} enable_embed_shift:{int(args.enable_embed_shift)} "
+        f"enable_skip_gates:{int(args.enable_skip_gates)} enable_token_features:{int(args.enable_token_features)} "
+        f"enable_output_token_features:{int(args.enable_output_token_features)} "
+        f"enable_logit_token_features:{int(args.enable_logit_token_features)} "
+        f"enable_context_token_logits:{int(args.enable_context_token_logits)}"
     )
     log(
         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
         f"microbatch_tokens:{args.microbatch_tokens} microbatch_batch_size:{args.microbatch_tokens // args.train_seq_len} "
-        f"val_batch_size:{args.val_batch_size} "
+        f"val_batch_size:{args.val_batch_size} val_max_batches:{args.val_max_batches} "
+        f"diagnostic_max_batches:{args.diagnostic_max_batches} "
+        f"eval_prev_token_cache_size:{args.eval_prev_token_cache_size} "
+        f"eval_prev_token_cache_mix:{args.eval_prev_token_cache_mix:.3f} "
+        f"eval_prev_token_cache_min_count:{args.eval_prev_token_cache_min_count} "
+        f"eval_continuous_cache_size:{args.eval_continuous_cache_size} "
+        f"eval_continuous_cache_mix:{args.eval_continuous_cache_mix:.3f} "
+        f"eval_continuous_cache_temp:{args.eval_continuous_cache_temp:.2f} "
+        f"enable_prev_token_cache:{int(args.enable_prev_token_cache)} "
+        f"enable_continuous_cache:{int(args.enable_continuous_cache)} "
+        f"early_stop_step50_max_bpb:{args.early_stop_step50_max_bpb:.4f} "
+        f"early_stop_step100_max_bpb:{args.early_stop_step100_max_bpb:.4f} "
+        f"early_stop_step150_max_bpb:{args.early_stop_step150_max_bpb:.4f} "
         f"warmup_steps:{args.warmup_steps} max_wallclock_seconds:{args.max_wallclock_seconds:.3f}"
     )
     log(f"mlx_max_microbatch_tokens:{args.mlx_max_microbatch_tokens}")
     log(
-        f"optimizer:muon+adam muon_matrix_params:{len(opt.matrix_keys)} scalar_params:{len(opt.scalar_keys)} "
+        f"optimizer:muon+adam muon_matrix_params:{len(opt.matrix_keys)} control_params:{len(opt.control_keys)} "
+        f"scalar_params:{len(opt.scalar_keys)} "
         f"embed_lr:{args.tied_embed_lr} "
-        f"matrix_lr:{args.matrix_lr} scalar_lr:{args.scalar_lr} "
+        f"matrix_lr:{args.matrix_lr} scalar_lr:{args.scalar_lr} control_lr_scale:{args.control_lr_scale} "
+        f"weight_decay:{args.weight_decay} "
         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
     )
     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
@@ -990,7 +1865,16 @@ def main() -> None:
         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
         warm_val_loss = compiled_loss(x_val, y_val)
-        mx.eval(warm_val_loss)
+        warm_val_nlls = compiled_token_nlls(x_val, y_val)
+        if (
+            args.enable_continuous_cache
+            and args.eval_continuous_cache_size > 0
+            and args.eval_continuous_cache_mix > 0.0
+        ):
+            warm_val_hidden = compiled_hidden(x_val)
+            mx.eval(warm_val_loss, warm_val_nlls, warm_val_hidden)
+        else:
+            mx.eval(warm_val_loss, warm_val_nlls)
         mx.synchronize()
 
         train_loader = TokenLoader(args.train_files, log_fn=log, dataset_name=dataset_name)
@@ -1007,7 +1891,8 @@ def main() -> None:
             # Validation always scans the same fixed full validation split.
             val_loss, val_bpb = eval_val(
                 args,
-                compiled_loss,
+                compiled_token_nlls,
+                compiled_hidden,
                 val_tokens,
                 base_bytes_lut,
                 has_leading_space_lut,
@@ -1018,6 +1903,13 @@ def main() -> None:
                 log(
                     f"step:{step}/{args.iterations} val_loss:{val_loss:.4f} val_bpb:{val_bpb:.4f} "
                     f"train_time:{train_time_ms:.0f}ms step_avg:{train_time_ms / max(step, 1):.2f}ms"
+                )
+            threshold = args.early_stop_bpb_thresholds.get(step)
+            if threshold is not None and val_bpb > threshold and not last_step:
+                stop_after_step = step
+                log(
+                    f"stopping_early: prune val_bpb:{val_bpb:.4f} "
+                    f"threshold:{threshold:.4f} step:{step}/{args.iterations}"
                 )
             t0 = time.perf_counter()
         if last_step:
@@ -1088,7 +1980,8 @@ def main() -> None:
     q_t0 = time.perf_counter()
     q_val_loss, q_val_bpb = eval_val(
         args,
-        compiled_loss,
+        compiled_token_nlls,
+        compiled_hidden,
         val_tokens,
         base_bytes_lut,
         has_leading_space_lut,
@@ -1098,6 +1991,21 @@ def main() -> None:
     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
     log(f"final_int8_zlib_roundtrip val_loss:{q_val_loss:.4f} val_bpb:{q_val_bpb:.4f} eval_time:{q_eval_ms:.0f}ms")
     log(f"final_int8_zlib_roundtrip_exact val_loss:{q_val_loss:.8f} val_bpb:{q_val_bpb:.8f}")
+    diagnostics = eval_diagnostics(
+        args,
+        compiled_token_nlls,
+        sp,
+        val_tokens,
+        base_bytes_lut,
+        has_leading_space_lut,
+        is_boundary_token_lut,
+        token_feature_lut,
+        log_fn=log,
+    )
+    diagnostics_path = out_dir / f"{args.run_id}_diagnostics.json"
+    diagnostics_path.write_text(json.dumps(diagnostics, indent=2), encoding="utf-8")
+    log(f"diagnostics_json:{diagnostics_path}")
+    log(f"diagnostics_headline:{diagnostics['headline']}")
 
 
 if __name__ == "__main__":

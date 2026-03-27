@@ -1,0 +1,32 @@
+{
+  "iteration": 5,
+  "idea_family": "test_time_compute",
+  "description": "loop:loop:uncertain_eval_tail",
+  "hypothesis": "Some tokens remain uncertain after the trained forward pass even when the learned recurrence gate stays conservative. Spending one extra decoder-tail pass only on low-confidence tokens during evaluation should add useful selective depth without changing train cost or artifact bytes, improving val_bpb if predictive uncertainty is a better hardness signal than the learned router alone.",
+  "novelty_vs_prior_art": "This differs from the earlier `eval_adaptive_recur` attempt by routing extra eval compute from model confidence derived from the current logits, not from the learned recurrence gate. It also adds no new trainable parameters, so it isolates a test-time-compute hypothesis instead of another training-time architectural tweak.",
+  "files_touched": [
+    "/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"
+  ],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "SCALAR_LR": "0.045796"
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.9729183,
+    "artifact_bytes": 7229342,
+    "log_path": "autoresearch/logs/mlx_20260321t201347z.log"
+  },
+  "score": {
+    "composite": 1.9809183,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.01,
+    "family_bonus": 0.002
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 10000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}

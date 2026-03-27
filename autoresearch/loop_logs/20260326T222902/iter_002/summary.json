@@ -1,0 +1,123 @@
+{
+  "iteration": 2,
+  "idea_family": "architecture_non_recurrent",
+  "research_summary": "Inspected local prior-art notes in `records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md` and `records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md`; both emphasize that recent gains have come from quantization/eval improvements, and the former explicitly notes QAT had poor cost/benefit, so I rotated away from another compression-only tweak. External search targeted multi-token prediction and used Gloeckle et al., \"Better & Faster Large Language Models via Multi-token Prediction\" (ICML 2024; arXiv:2404.19737) as the main motivator: the paper argues auxiliary future-token heads improve representation quality broadly, which matches the current diagnostics where novel single-byte/alphabetic tokens dominate total loss rather than cacheable repeats.",
+  "research_queries": [
+    "records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md",
+    "records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md",
+    "\"Better & Faster Large Language Models via Multi-token Prediction\"",
+    "Fabian Gloeckle multi-token prediction arxiv"
+  ],
+  "description": "loop:loop:mtp_lowrank_aux_heads",
+  "hypothesis": "A lightweight multi-token auxiliary loss should improve the shared trunk on the dominant novel-token and fragment-continuation cases by forcing hidden states to carry slightly longer-horizon information, not just next-token heuristics. Using tiny zero-init low-rank residual heads keeps the added artifact/training cost small enough for the 16MB regime.",
+  "novelty_vs_prior_art": "Instead of full independent vocab heads as in standard multi-token prediction, this version adds tiny zero-init low-rank residual horizon adapters that reuse the tied LM head and deliberately skip the current next-token lexical/edge logit biases on auxiliary horizons. That makes it a compression-aware variant aimed at this repo's strong fixed-feature stack rather than a direct clone of the paper.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "GRAD_CLIP_NORM": "0.5",
+    "MUON_MOMENTUM_WARMUP_STEPS": "781",
+    "QK_GAIN_INIT": "1.75",
+    "SCALAR_LR": "0.052432",
+    "TRAIN_FILES": "/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000006.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000007.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000008.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000009.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000000.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000001.bin"
+  },
+  "feature_states": [
+    {
+      "name": "decoder_recurrence",
+      "description": "Shared decoder-tail recurrence",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "shift_mix",
+      "description": "Causal hidden-state shift mixing",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "embed_shift",
+      "description": "Previous-embedding lexical shortcut",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "skip_gates",
+      "description": "Token-conditioned encoder/decoder skip routing",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "token_features",
+      "description": "Input-side tokenizer metadata features",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "output_token_features",
+      "description": "Output-side token metadata projection",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "logit_token_features",
+      "description": "Metadata-conditioned logit biases",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "context_token_logits",
+      "description": "Context-conditioned token logit adapter",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "prev_token_cache",
+      "description": "Eval-time symbolic previous-token cache",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "continuous_cache",
+      "description": "Eval-time continuous hidden-state cache",
+      "enabled": true,
+      "value": "1"
+    }
+  ],
+  "parent_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "child_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "train_subset": {
+    "start_index": 4,
+    "count": 8,
+    "total_available": 10,
+    "selected": [
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000006.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000007.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000008.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000009.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000000.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000001.bin"
+    ]
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.82319161,
+    "artifact_bytes": 7924685,
+    "log_path": "autoresearch/logs/mlx_20260327t055859z.log"
+  },
+  "diagnostics_headline": "byte_token:byte_token avg_bpb=5.135; alpha_feature:no_alpha avg_bpb=3.441; digit_feature:has_digit avg_bpb=3.291; punct_feature:has_punct avg_bpb=3.250; token_byte_length:0 avg_bpb=2.674; hard_tokens=\u2581pe, \u2581Ne, \u2581kn, \u2581ins; avg_entropy=0.000",
+  "score": {
+    "composite": 1.82319161,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.0,
+    "family_bonus": 0.0
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 12000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}

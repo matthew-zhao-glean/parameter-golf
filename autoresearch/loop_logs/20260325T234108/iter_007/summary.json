@@ -1,0 +1,29 @@
+{
+  "iteration": 7,
+  "idea_family": "evaluation",
+  "research_summary": "Checked `autoresearch/results.tsv`, the current controller diagnostics/failure exploration, loop-history summaries for prior cache-class attempts, and the local record READMEs for `LoRA_TTT` and `SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit`. The main remaining failures are sparse byte/punct/digit/titlecase transitions, where the existing exact previous-token cache is likely too brittle. A short targeted web pass found useful support from continuous-cache and classic class-based LM ideas, but earlier local class-backoff attempts either regressed badly or were rejected for protected-region edits. That pushed this iteration toward a narrower, conservative backoff inside the existing symbolic prev-token cache only.",
+  "research_queries": [
+    "autoresearch/results.tsv recent mlx results",
+    "autoresearch/loop_logs prior summaries for cache_class_backoff/prevtok_class_backoff/prevcache_bucket_backoff",
+    "records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md",
+    "\"Improving Neural Language Models with a Continuous Cache\"",
+    "\"class-based n-gram\" language model backoff"
+  ],
+  "description": "loop:loop:prevcache_class_backoff_clean",
+  "hypothesis": "The exact previous-token cache helps when the same predecessor repeats, but the current hard buckets are sparse lexical contexts where predecessor identity is too specific. Backing it off through a compact tokenizer-derived predecessor class, and only while exact counts are still sparse, should recover probability mass for byte-fallback, punctuation, digit-transition, and titlecase cases without changing training or artifact size.",
+  "novelty_vs_prior_art": "This is not another global cache-mix retune and not the earlier broad class-cache proposal. It keeps the existing exact prev-token cache as the primary path, adds a small tokenizer-class LUT built from existing metadata, and applies class interpolation only with an exact-count trust schedule, so it is narrower and less brittle than prior class-backoff variants while avoiding any protected diagnostics/logging edits.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "parent_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "child_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "result": {
+    "status": "protected_region_modified",
+    "val_bpb": 0.0,
+    "artifact_bytes": 0,
+    "log_path": ""
+  },
+  "diagnostics_headline": "",
+  "decision": "revert"
+}

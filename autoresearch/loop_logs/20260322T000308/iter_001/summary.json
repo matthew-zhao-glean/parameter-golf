@@ -1,0 +1,42 @@
+{
+  "iteration": 1,
+  "idea_family": "compression_tokenizer",
+  "research_summary": "Checked local loop history in `autoresearch/results.tsv`, plus the public record READMEs for LoRA TTT and the current SlidingWindow+FP16Emb+10L+MuonWD stack. Local evidence suggested tokenizer-aware features have signal (`byte_meta_adapters` was near-best) but deep metadata conditioning was not worth the extra complexity (`token_meta_block_gates` regressed). I also did a short targeted web search around subword/token-length features and adaptive token-difficulty mechanisms; I did not find a close prior example of a tiny zero-init tokenizer-metadata projection at the LM head, which pushed this iteration toward a bounded adjacent variant instead of another per-block metadata path.",
+  "research_queries": [
+    "autoresearch/results.tsv recent MLX loop outcomes",
+    "records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md",
+    "subword length embeddings language model arxiv",
+    "token length embeddings transformer language model arxiv",
+    "byte-level and subword hybrid language model token length feature arxiv"
+  ],
+  "description": "loop:loop:token_meta_outproj",
+  "hypothesis": "The current MLX model only injects tokenizer metadata near the embedding layer, so fragmentation cues can wash out before the tied LM head. Adding richer fixed tokenizer features and a zero-init output-side metadata projection should let the model calibrate logits directly for continuation and byte-fallback contexts, improving tokenizer-agnostic bits-per-byte with minimal artifact and train-cost impact.",
+  "novelty_vs_prior_art": "This is not the earlier input-only `byte_meta_adapters`, and it avoids the heavier per-block metadata routing from `token_meta_block_gates`. The new path is a tiny control-trained LM-head-side projection over fixed tokenizer features, which is a more direct compression-aware calibration mechanism than the local prior art.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "SCALAR_LR": "0.045796"
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.92853304,
+    "artifact_bytes": 7259591,
+    "log_path": "autoresearch/logs/mlx_20260322t070549z.log"
+  },
+  "diagnostics_headline": "No diagnostics available.",
+  "score": {
+    "composite": 1.9235330400000001,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.0,
+    "family_bonus": 0.005
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 12000000,
+  "within_artifact_budget": true,
+  "decision": "keep"
+}

@@ -1,0 +1,543 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d0d57-c6c3-7ae3-adc7-073d8c70b8a3
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 3/3
+- Current best local result: val_bpb=2.16808440 description=loop:loop:token_recur_gate artifact_bytes=7089741.
+
+Recent local results:
+- 2026-03-20T21:03:20+00:00 desc=loop:recur6_shared_core val_bpb=0.000000 status=crash artifact=51688
+- 2026-03-20T21:18:06+00:00 desc=loop:skip_rms_norm val_bpb=2.186455 status=keep artifact=7090798
+- 2026-03-20T21:34:12+00:00 desc=loop:loop:last_block_recur1 val_bpb=2.169912 status=keep artifact=7078014
+- 2026-03-20T22:07:05+00:00 desc=loop:loop:train_recur_scale val_bpb=2.168682 status=keep artifact=7079932
+- 2026-03-20T22:22:28+00:00 desc=loop:loop:token_recur_gate val_bpb=2.168084 status=keep artifact=7089741
+
+Prior loop attempts:
+- desc=loop:recur6_shared_core decision=revert status=crash val_bpb=0.000000 hypothesis=Tie the heavy attention and MLP matrices across depth by reusing a 6-block core over 9 effective layers, while keeping per-layer residual-mix and scale tensors. This should improve quality per artifact byte by adding effective depth recurrence without collapsing all layer-specific behavior. crash_excerpt=Traceback (most recent call last): | RuntimeError: std::bad_cast
+- desc=loop:skip_rms_norm decision=revert status=keep val_bpb=2.186455 hypothesis=Normalize encoder-to-decoder skip activations with RMSNorm before applying the learned skip weights. This should make the U-Net-style skip path more stable across depth and reduce the burden on per-channel skip gates to compensate for activation scale drift, improving parameter efficiency at essentially zero artifact cost.
+- desc=loop:loop:last_block_recur1 decision=keep status=keep val_bpb=2.169912 hypothesis=Add one zero-initialized recurrent refinement pass over the final decoder block, gated by a learned vector. This keeps the model exactly at baseline at initialization, adds negligible parameters, and tests whether a small amount of extra shared-depth compute improves local MLX quality without the instability of fully shared-core recurrence.
+- desc=loop:loop:train_recur_scale decision=keep status=keep val_bpb=2.168682 hypothesis=The current MLX optimizer split leaves top-level control tensors like `recur_scale` outside every optimizer group, so the zero-init final-block recurrence cannot actually learn. Training that gate should turn the existing extra-depth path from a no-op into a real parameter-efficient recurrence signal with negligible artifact cost.
+- desc=loop:loop:token_recur_gate decision=keep status=keep val_bpb=2.168084 hypothesis=The current last-block recurrence uses a fixed learned vector, so every token gets the same amount of extra depth. Reusing that vector as a token-conditioned router should focus recurrence on harder states while keeping parameter cost essentially unchanged, improving quality per artifact byte.
+
+Instructions for this iteration:
+1. Inspect the target file and current results.
+2. Make exactly one coherent improvement attempt in the target file.
+3. Do not run training yourself. The controller will run the experiment after you finish editing.
+4. Do not modify files outside the target file.
+5. Do not edit the autoresearch scripts or prompt files.
+6. Keep the change bounded and explain why it is novel relative to existing prior art.
+7. Avoid repeating prior failed ideas unless you are explicitly fixing the failure mode and can state how.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment.
+
+mcp: glean_default starting
+2026-03-20T22:22:30.005779Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer resource_metadata=\"https://scio-prod-be.glean.com/.well-known/oauth-protected-resource/mcp/default\", error=\"invalid_token\", error_description=\"Authentication required\"" })
+mcp: glean_default failed: The glean_default MCP server is not logged in. Run `codex mcp login glean_default`.
+mcp startup: failed: glean_default
+exec
+/bin/zsh -lc 'pwd && rg -n "recur|token_recur|skip_rms|class GPT|recur_scale|last_block" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '1,260p' autoresearch/results.tsv" in /Users/matthewzhao/workspace/parameter-golf succeeded in 1ms:
+/Users/matthewzhao/workspace/parameter-golf
+84:    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+129:        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales",
+384:class GPT(nn.Module):
+388:    # - optional learned token-conditioned recurrence on the final decoder block for extra depth per parameter
+392:                 qk_gain_init: float, decoder_recurrence_steps: int):
+396:        if decoder_recurrence_steps < 0:
+397:            raise ValueError(f"decoder_recurrence_steps must be non-negative, got {decoder_recurrence_steps}")
+400:        self.decoder_recurrence_steps = decoder_recurrence_steps
+407:        self.recur_scale = mx.zeros((dim,), dtype=mx.float32)
+440:        if self.decoder_recurrence_steps:
+441:            # Reuse the learned recurrence control vector as a tiny router over token states:
+443:            recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+444:            last_block = self.blocks[-1]
+445:            for _ in range(self.decoder_recurrence_steps):
+446:                refined = last_block(x, x0)
+447:                recur_gate = mx.sigmoid(mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True) - 5.0)
+448:                x = x + recur_gate * (refined - x)
+925:        decoder_recurrence_steps=args.decoder_recurrence_steps,
+964:        f"decoder_recurrence_steps:{args.decoder_recurrence_steps}"
+ succeeded in 1ms:
+timestamp	commit	backend	script	run_id	metric_name	val_bpb	artifact_bytes	status	description	log_path
+2026-03-20T06:50:02+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065002z	missing	0.00000000	50195	crash	baseline local mlx	autoresearch/logs/mlx_20260320t065002z.log
+2026-03-20T10:32:57+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065032z	final_int8_zlib_roundtrip_exact	8.28069876	5141583	keep	baseline local mlx	autoresearch/logs/mlx_20260320t065032z.log
+2026-03-20T19:50:51+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t193451z	final_int8_zlib_roundtrip_exact	2.17165901	7077574	keep	baseline local mlx fast	autoresearch/logs/mlx_20260320t193451z.log
+2026-03-20T21:03:20+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t205111z	missing	0.00000000	51688	crash	loop:recur6_shared_core	autoresearch/logs/mlx_20260320t205111z.log
+2026-03-20T21:18:06+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t210452z	final_int8_zlib_roundtrip_exact	2.18645483	7090798	keep	loop:skip_rms_norm	autoresearch/logs/mlx_20260320t210452z.log
+2026-03-20T21:34:12+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t211952z	final_int8_zlib_roundtrip_exact	2.16991185	7078014	keep	loop:loop:last_block_recur1	autoresearch/logs/mlx_20260320t211952z.log
+2026-03-20T22:07:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t215243z	final_int8_zlib_roundtrip_exact	2.16868237	7079932	keep	loop:loop:train_recur_scale	autoresearch/logs/mlx_20260320t215243z.log
+2026-03-20T22:22:28+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t220834z	final_int8_zlib_roundtrip_exact	2.16808440	7089741	keep	loop:loop:token_recur_gate	autoresearch/logs/mlx_20260320t220834z.log
+exec
+/bin/zsh -lc "sed -n '340,470p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        return self.proj(y)
+
+
+class MLP(nn.Module):
+    # Baseline MLP uses relu^2 instead of GELU/SiLU. It is cheap and works well in this setup.
+    def __init__(self, dim: int, mlp_mult: int):
+        super().__init__()
+        hidden = dim * mlp_mult
+        self.fc = CastedLinear(dim, hidden)
+        self.proj = CastedLinear(hidden, dim)
+
+    def __call__(self, x: mx.array) -> mx.array:
+        x = nn.relu(self.fc(x))
+        return self.proj(x * x)
+
+
+class Block(nn.Module):
+    def __init__(
+        self,
+        dim: int,
+exec
+/bin/zsh -lc "sed -n '1,170p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+
+exec
+/bin/zsh -lc "sed -n '880,980p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+    log(f"Running Python {sys.version}", console=False)
+    log(f"Running MLX {mx.__version__}", console=False)
+    log("=" * 100, console=False)
+
+    if not args.tie_embeddings:
+        raise NotImplementedError("train_gpt_mlx.py only supports tied embeddings")
+    if not args.tokenizer_path.endswith(".model"):
+        raise ValueError(f"TOKENIZER_PATH must point to a SentencePiece .model file: {args.tokenizer_path}")
+    sp = spm.SentencePieceProcessor(model_file=args.tokenizer_path)
+    if int(sp.vocab_size()) != args.vocab_size:
+        raise ValueError(
+            f"VOCAB_SIZE={args.vocab_size} does not match tokenizer vocab_size={int(sp.vocab_size())}"
+        )
+    dataset_name, actual_train_files, expected_train_files = validate_dataset_tokenizer_pair(
+        args.data_path,
+        args.tokenizer_path,
+    )
+    val_tokens = load_validation_tokens(args.val_files, args.train_seq_len)
+
+    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut = build_sentencepiece_luts(
+exec
+/bin/zsh -lc "sed -n '200,340p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+    header = np.fromfile(path, dtype="<i4", count=256)
+    if header.size != 256 or int(header[0]) != 20240520 or int(header[1]) != 1:
+        raise ValueError(f"Unexpected shard header for {path}")
+    num_tokens = int(header[2])
+    if path.stat().st_size != header_bytes + num_tokens * token_bytes:
+        raise ValueError(f"Shard size mismatch for {path}")
+    tokens = np.fromfile(path, dtype="<u2", count=num_tokens, offset=header_bytes)
+    if tokens.size != num_tokens:
+        raise ValueError(f"Short read for {path}")
+    return tokens.astype(np.int32, copy=False)
+
+
+# ==============================================================================
+# TOKEN STREAMING / BATCHING
+# ==============================================================================
+
+
+class TokenStream:
+    def __init__(
+        self,
+exec
+/bin/zsh -lc "rg -n \"class SplitOptimizers|CONTROL_TENSOR_NAME_PATTERNS|scalar_keys|matrix_keys|parameters\\(\" train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+125:CONTROL_TENSOR_NAME_PATTERNS = tuple(
+128:        "CONTROL_TENSOR_NAME_PATTERNS",
+137:        ",".join(CONTROL_TENSOR_NAME_PATTERNS),
+501:class SplitOptimizers:
+508:        params = dict(tree_flatten(model.parameters()))
+510:        self.matrix_keys = [
+513:            if k.startswith("blocks.") and p.ndim == 2 and not any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)
+515:        self.scalar_keys = [
+520:                or (not k.startswith("blocks.") and p.ndim < 2 and any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS))
+521:                or (k.startswith("blocks.") and (p.ndim < 2 or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)))
+525:        self.muon = Muon(self.matrix_keys, params, args)
+540:        params = dict(tree_flatten(model.parameters()))
+555:        scalar_grads = {k: grads[k] for k in self.scalar_keys}
+556:        scalar_params = {k: params[k] for k in self.scalar_keys}
+865:    args = Hyperparameters()
+944:    n_params = sum(int(np.prod(p.shape)) for _, p in tree_flatten(model.parameters()))
+974:        f"optimizer:muon+adam muon_matrix_params:{len(opt.matrix_keys)} scalar_params:{len(opt.scalar_keys)} "
+exec
+/bin/zsh -lc "sed -n '396,455p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        if decoder_recurrence_steps < 0:
+            raise ValueError(f"decoder_recurrence_steps must be non-negative, got {decoder_recurrence_steps}")
+        self.logit_chunk_tokens = logit_chunk_tokens
+        self.logit_softcap = logit_softcap
+        self.decoder_recurrence_steps = decoder_recurrence_steps
+
+        self.tok_emb = nn.Embedding(vocab_size, dim)
+        self.num_encoder_layers = num_layers // 2
+        self.num_decoder_layers = num_layers - self.num_encoder_layers
+        self.num_skip_weights = min(self.num_encoder_layers, self.num_decoder_layers)
+        self.skip_weights = mx.ones((self.num_skip_weights, dim), dtype=mx.float32)
+        self.recur_scale = mx.zeros((dim,), dtype=mx.float32)
+        self.blocks = [
+            Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+            for i in range(num_layers)
+        ]
+        self.final_norm = RMSNormNoWeight()
+
+        for b in self.blocks:
+            b.attn.proj.weight = mx.zeros_like(b.attn.proj.weight)
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -407,2 +407,3 @@
+         self.recur_scale = mx.zeros((dim,), dtype=mx.float32)
++        self.recur_scale_delta = mx.zeros((dim,), dtype=mx.float32)
+         self.blocks = [
+@@ -440,5 +441,7 @@
+         if self.decoder_recurrence_steps:
+-            # Reuse the learned recurrence control vector as a tiny router over token states:
+-            # tokens whose hidden state aligns with this vector get more extra-depth compute.
++            # Route extra-depth compute using both the current token state and the proposed update.
++            # The delta term biases recurrence toward tokens whose shared extra block wants to make
++            # a large, coherent change, instead of only routing on the pre-update hidden state.
+             recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
++            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+             last_block = self.blocks[-1]
+@@ -446,4 +449,11 @@
+                 refined = last_block(x, x0)
+-                recur_gate = mx.sigmoid(mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True) - 5.0)
+-                x = x + recur_gate * (refined - x)
++                recur_delta = refined - x
++                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
++                recur_gate_logits = recur_gate_logits + mx.sum(
++                    rms_norm(recur_delta) * recur_delta_router,
++                    axis=-1,
++                    keepdims=True,
++                )
++                recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
++                x = x + recur_gate * recur_delta
+         return self.final_norm(x)
+apply_patch(auto_approved=true) exited 0 in 115ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 837b06f8577598f987fd0b0ebee2e5136f2407f8..cafdc44adc50d9a5878abeea04461986c8257b9c
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -405,6 +405,7 @@
+         self.num_skip_weights = min(self.num_encoder_layers, self.num_decoder_layers)
+         self.skip_weights = mx.ones((self.num_skip_weights, dim), dtype=mx.float32)
+         self.recur_scale = mx.zeros((dim,), dtype=mx.float32)
++        self.recur_scale_delta = mx.zeros((dim,), dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -438,14 +439,23 @@
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+         if self.decoder_recurrence_steps:
+-            # Reuse the learned recurrence control vector as a tiny router over token states:
+-            # tokens whose hidden state aligns with this vector get more extra-depth compute.
++            # Route extra-depth compute using both the current token state and the proposed update.
++            # The delta term biases recurrence toward tokens whose shared extra block wants to make
++            # a large, coherent change, instead of only routing on the pre-update hidden state.
+             recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
++            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+             last_block = self.blocks[-1]
+             for _ in range(self.decoder_recurrence_steps):
+                 refined = last_block(x, x0)
+-                recur_gate = mx.sigmoid(mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True) - 5.0)
+-                x = x + recur_gate * (refined - x)
++                recur_delta = refined - x
++                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
++                recur_gate_logits = recur_gate_logits + mx.sum(
++                    rms_norm(recur_delta) * recur_delta_router,
++                    axis=-1,
++                    keepdims=True,
++                )
++                recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
++                x = x + recur_gate * recur_delta
+         return self.final_norm(x)
+ 
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 837b06f8577598f987fd0b0ebee2e5136f2407f8..cafdc44adc50d9a5878abeea04461986c8257b9c
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -405,6 +405,7 @@
+         self.num_skip_weights = min(self.num_encoder_layers, self.num_decoder_layers)
+         self.skip_weights = mx.ones((self.num_skip_weights, dim), dtype=mx.float32)
+         self.recur_scale = mx.zeros((dim,), dtype=mx.float32)
++        self.recur_scale_delta = mx.zeros((dim,), dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -438,14 +439,23 @@
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+         if self.decoder_recurrence_steps:
+-            # Reuse the learned recurrence control vector as a tiny router over token states:
+-            # tokens whose hidden state aligns with this vector get more extra-depth compute.
++            # Route extra-depth compute using both the current token state and the proposed update.
++            # The delta term biases recurrence toward tokens whose shared extra block wants to make
++            # a large, coherent change, instead of only routing on the pre-update hidden state.
+             recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
++            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+             last_block = self.blocks[-1]
+             for _ in range(self.decoder_recurrence_steps):
+                 refined = last_block(x, x0)
+-                recur_gate = mx.sigmoid(mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True) - 5.0)
+-                x = x + recur_gate * (refined - x)
++                recur_delta = refined - x
++                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
++                recur_gate_logits = recur_gate_logits + mx.sum(
++                    rms_norm(recur_delta) * recur_delta_router,
++                    axis=-1,
++                    keepdims=True,
++                )
++                recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
++                x = x + recur_gate * recur_delta
+         return self.final_norm(x)
+ 
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+
+exec
+/bin/zsh -lc 'git diff -- train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..cafdc44 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -52,6 +52,7 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -80,6 +81,7 @@ class Hyperparameters:
+     logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
++    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+exec
+/bin/zsh -lc 'python3 -m py_compile train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 7ms:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 837b06f8577598f987fd0b0ebee2e5136f2407f8..cafdc44adc50d9a5878abeea04461986c8257b9c
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -405,6 +405,7 @@
+         self.num_skip_weights = min(self.num_encoder_layers, self.num_decoder_layers)
+         self.skip_weights = mx.ones((self.num_skip_weights, dim), dtype=mx.float32)
+         self.recur_scale = mx.zeros((dim,), dtype=mx.float32)
++        self.recur_scale_delta = mx.zeros((dim,), dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -438,14 +439,23 @@
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+         if self.decoder_recurrence_steps:
+-            # Reuse the learned recurrence control vector as a tiny router over token states:
+-            # tokens whose hidden state aligns with this vector get more extra-depth compute.
++            # Route extra-depth compute using both the current token state and the proposed update.
++            # The delta term biases recurrence toward tokens whose shared extra block wants to make
++            # a large, coherent change, instead of only routing on the pre-update hidden state.
+             recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
++            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+             last_block = self.blocks[-1]
+             for _ in range(self.decoder_recurrence_steps):
+                 refined = last_block(x, x0)
+-                recur_gate = mx.sigmoid(mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True) - 5.0)
+-                x = x + recur_gate * (refined - x)
++                recur_delta = refined - x
++                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
++                recur_gate_logits = recur_gate_logits + mx.sum(
++                    rms_norm(recur_delta) * recur_delta_router,
++                    axis=-1,
++                    keepdims=True,
++                )
++                recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
++                x = x + recur_gate * recur_delta
+         return self.final_norm(x)
+ 
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+
+codex
+{"description":"loop:delta_recur_gate","hypothesis":"The current token-conditioned recurrence gate only looks at the pre-update hidden state, so it may spend extra depth on tokens that are salient but not actually in need of refinement. Adding a second zero-init control vector that gates on the normalized recurrent delta should focus the final shared block on tokens where the proposed update is large and coherent, improving quality per parameter with only one extra dim-sized tensor.","novelty_vs_prior_art":"This is not the existing LoRA test-time training, longer-context eval, or shared-depth tying work. It also differs from the prior `token_recur_gate` attempt by routing recurrence on the block's proposed update (`refined - x`) rather than only on the current token state, which is a new delta-aware recurrence controller.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 837b06f8577598f987fd0b0ebee2e5136f2407f8..cafdc44adc50d9a5878abeea04461986c8257b9c
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -405,6 +405,7 @@
+         self.num_skip_weights = min(self.num_encoder_layers, self.num_decoder_layers)
+         self.skip_weights = mx.ones((self.num_skip_weights, dim), dtype=mx.float32)
+         self.recur_scale = mx.zeros((dim,), dtype=mx.float32)
++        self.recur_scale_delta = mx.zeros((dim,), dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -438,14 +439,23 @@
+                 x = x + self.skip_weights[i].astype(x.dtype)[None, None, :] * skips.pop()
+             x = self.blocks[self.num_encoder_layers + i](x, x0)
+         if self.decoder_recurrence_steps:
+-            # Reuse the learned recurrence control vector as a tiny router over token states:
+-            # tokens whose hidden state aligns with this vector get more extra-depth compute.
++            # Route extra-depth compute using both the current token state and the proposed update.
++            # The delta term biases recurrence toward tokens whose shared extra block wants to make
++            # a large, coherent change, instead of only routing on the pre-update hidden state.
+             recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
++            recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+             last_block = self.blocks[-1]
+             for _ in range(self.decoder_recurrence_steps):
+                 refined = last_block(x, x0)
+-                recur_gate = mx.sigmoid(mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True) - 5.0)
+-                x = x + recur_gate * (refined - x)
++                recur_delta = refined - x
++                recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
++                recur_gate_logits = recur_gate_logits + mx.sum(
++                    rms_norm(recur_delta) * recur_delta_router,
++                    axis=-1,
++                    keepdims=True,
++                )
++                recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
++                x = x + recur_gate * recur_delta
+         return self.final_norm(x)
+ 
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+
+tokens used
+24,286
+{"description":"loop:delta_recur_gate","hypothesis":"The current token-conditioned recurrence gate only looks at the pre-update hidden state, so it may spend extra depth on tokens that are salient but not actually in need of refinement. Adding a second zero-init control vector that gates on the normalized recurrent delta should focus the final shared block on tokens where the proposed update is large and coherent, improving quality per parameter with only one extra dim-sized tensor.","novelty_vs_prior_art":"This is not the existing LoRA test-time training, longer-context eval, or shared-depth tying work. It also differs from the prior `token_recur_gate` attempt by routing recurrence on the block's proposed update (`refined - x`) rather than only on the current token state, which is a new delta-aware recurrence controller.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}

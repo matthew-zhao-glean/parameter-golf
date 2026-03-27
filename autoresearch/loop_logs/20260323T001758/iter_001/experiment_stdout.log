@@ -1,0 +1,32 @@
+backend: mlx
+script: train_gpt_mlx.py
+run_id: mlx_20260323t072251z
+commit: 45bbccf
+profile: local-mlx
+log: /Users/matthewzhao/workspace/parameter-golf/autoresearch/logs/mlx_20260323t072251z.log
+command: /Users/matthewzhao/workspace/parameter-golf/.venv/bin/python3 /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+status: crash
+metric_name: missing
+val_bpb: 0.00000000
+artifact_bytes: 75640
+log tail:
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py", line 983, in loss_and_grad_chunked
+    loss, grads = compiled_loss_and_grad(x, y)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/matthewzhao/workspace/parameter-golf/.venv/lib/python3.12/site-packages/mlx/nn/utils.py", line 35, in wrapped_value_grad_fn
+    value, grad = value_grad_fn(model.trainable_parameters(), *args, **kwargs)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/matthewzhao/workspace/parameter-golf/.venv/lib/python3.12/site-packages/mlx/nn/utils.py", line 29, in inner_fn
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py", line 1354, in <lambda>
+    nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+                                          ^^^^^^^^^^^^^^^^
+  File "/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py", line 604, in loss
+    recent_token_bias = self.recent_token_logit_bias(input_ids, x.dtype)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py", line 525, in recent_token_logit_bias
+    valid = (positions >= (offset + 1)).reshape(n, 1).astype(dtype)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: [reshape] Cannot reshape array of size 1024 into shape (8192,1).

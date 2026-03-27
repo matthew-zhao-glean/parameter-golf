@@ -1,0 +1,186 @@
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+One especially important current SOTA stack combines:
+
+- per-row int6 quantization with strong compression
+- larger MLP expansion enabled by compression savings
+- lightweight lexical/bigram features near the embedding layer
+- orthogonal initialization and scaled output projections
+- Muon plus weight decay chosen partly to improve quantization behavior
+- stochastic weight averaging to smooth the final quantized model
+
+Treat this as high-value inspiration, especially for compression-aware training and cheap lexical features, but do not merely clone it. Favor adjacent or more principled variants over direct imitation.
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Exploration Rule
+
+Do not get trapped in a local minimum around one idea family.
+
+- If the last two attempts were recurrence-focused, the next attempt must come from a different family.
+- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+- Incremental tweaks to an already-winning mechanism are lower priority than exploring a new mechanism with comparable upside.
+- Recurrence refinements are allowed only when fixing a concrete bug or when the controller explicitly permits that family.
+
+## Research Step
+
+Before proposing an edit, do a brief literature and prior-art pass.
+
+- Always inspect relevant local `records/` READMEs or current loop history first.
+- If web search is available, use it selectively for adjacent ideas, especially for `compression_tokenizer`, `test_time_compute`, and unusual architecture proposals.
+- Prefer a short targeted search over a broad unfocused survey.
+- In your final structured output, report what you checked and how it affected the proposed idea.
+
+## Diagnostics
+
+Use the controller-provided diagnostics summary from the current best run.
+
+- Treat the diagnostics as a failure profile, not just extra metadata.
+- Prefer ideas that target one or two concrete weak buckets rather than generic changes with no linkage to observed errors.
+- Examples of useful targets include long-context position buckets, token-class weaknesses, high-entropy tokens, repeat/copy behavior, or byte-length/tokenizer fragmentation effects.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 1/6
+- Current best local result: val_bpb=1.93286368 description=loop:tune_scalar_lr_0p045796 artifact_bytes=7225779.
+
+Recent local results:
+- 2026-03-22T02:41:18+00:00 desc=loop:tune_warmdown_iters_1500 val_bpb=1.996111 status=keep artifact=6935958
+- 2026-03-22T04:28:09+00:00 desc=loop:loop:byte_meta_adapters val_bpb=1.933945 status=keep artifact=7243050
+- 2026-03-22T04:43:42+00:00 desc=loop:tune_scalar_lr_0p049002 val_bpb=1.934898 status=keep artifact=7243575
+- 2026-03-22T06:35:16+00:00 desc=loop:loop:token_meta_block_gates val_bpb=1.935514 status=keep artifact=7450976
+- 2026-03-22T06:51:31+00:00 desc=loop:tune_muon_momentum_warmup_steps_625 val_bpb=1.936323 status=keep artifact=7227883
+
+Prior loop attempts:
+- family=architecture_non_recurrent desc=loop:loop:skip_token_gate decision=keep status=keep val_bpb=1.933180 hypothesis=The encoder-decoder skip path currently adds the same encoder state to every token in a decoder stage. Adding zero-init token-conditioned gates that look at both the current decoder state and the candidate skip state should let the model retrieve encoder memory only where it helps, improving compression without adding new matrix weights or changing initialization behavior much.
+- family=optimizer_schedule desc=loop:tune_warmdown_iters_1500 decision=revert status=keep val_bpb=1.992419 hypothesis=Mutate WARMDOWN_ITERS from 1200 to 1500 to improve local proxy optimization dynamics without changing the architecture.
+- family=architecture_non_recurrent desc=loop:loop:token_resid_gate decision=revert status=keep val_bpb=1.946734 hypothesis=The current per-block residual mix can only pull every token in a channel equally toward the original embedding state. Adding a zero-init token-conditioned gate on that lexical residual path should let the model preserve raw token identity only where it helps, improving compression without adding any matrix weights or changing initialization behavior.
+- family=optimizer_schedule desc=loop:tune_scalar_lr_0p045796 decision=keep status=keep val_bpb=1.932864 hypothesis=Mutate SCALAR_LR from 0.0428 to 0.045796 to improve local proxy optimization dynamics without changing the architecture.
+- family=test_time_compute desc=loop:loop:uncertain_eval_tail decision=revert status=keep val_bpb=1.972918 hypothesis=Some tokens remain uncertain after the trained forward pass even when the learned recurrence gate stays conservative. Spending one extra decoder-tail pass only on low-confidence tokens during evaluation should add useful selective depth without changing train cost or artifact bytes, improving val_bpb if predictive uncertainty is a better hardness signal than the learned router alone.
+- family=optimizer_schedule desc=loop:tune_muon_momentum_warmup_steps_625 decision=revert status=keep val_bpb=1.934468 hypothesis=Mutate MUON_MOMENTUM_WARMUP_STEPS from 500 to 625 to improve local proxy optimization dynamics without changing the architecture.
+- family=evaluation desc=loop:loop:eval_prefix_rescore256 decision=revert status=keep val_bpb=1.972185 hypothesis=The current MLX validation path under-scores quality by evaluating each 1024-token block independently, where the first tokens in every block see very little left context. Re-scoring only the first 256 targets of each block inside a shifted full-length window should recover much of sliding-window's context benefit at far lower eval cost, improving challenge-valid val_bpb without changing training or artifact bytes. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_warmdown_iters_1500 decision=revert status=keep val_bpb=1.996111 hypothesis=Mutate WARMDOWN_ITERS from 1200 to 1500 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+- family=compression_tokenizer desc=loop:loop:byte_meta_adapters decision=keep status=keep val_bpb=1.933945 hypothesis=The current model gets lexical identity from token embeddings, but it has no explicit view of how much byte mass or tokenizer-fragmentation structure each token represents. Adding zero-init adapters from fixed tokenizer metadata should help it allocate capacity toward the bits-per-byte objective, especially for fragmented subwords and boundary-sensitive tokens, without changing train cost much or perturbing the baseline at initialization. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_scalar_lr_0p049002 decision=revert status=keep val_bpb=1.934898 hypothesis=Mutate SCALAR_LR from 0.045796 to 0.049002 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+- family=architecture_non_recurrent desc=loop:loop:token_meta_block_gates decision=revert status=keep val_bpb=1.935514 hypothesis=The current byte/space/boundary metadata only perturbs the embedding stream once, so deeper blocks still spend identical per-token compute regardless of tokenizer fragmentation. Adding zero-init per-block metadata-conditioned gates on the attention and MLP residual branches should let the model allocate depth differently for byte-heavy, boundary, and continuation tokens while preserving the existing initialization and artifact budget. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_muon_momentum_warmup_steps_625 decision=revert status=keep val_bpb=1.936323 hypothesis=Mutate MUON_MOMENTUM_WARMUP_STEPS from 500 to 625 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+
+Family constraint:
+No family is blocked this iteration, but prefer exploration over local hill-climbing.
+
+Current best diagnostics:
+No diagnostics available.
+
+Instructions for this iteration:
+1. Inspect the target file, current results, and local prior-art notes before deciding on a change.
+2. If search is available, do a short targeted literature search for the chosen idea family before editing.
+3. Make exactly one coherent improvement attempt in the target file.
+4. Do not run training yourself. The controller will run the experiment after you finish editing.
+5. Do not modify files outside the target file.
+6. Do not edit the autoresearch scripts or prompt files.
+7. Use the diagnostics to target a concrete weakness when possible instead of only optimizing the aggregate score.
+8. Keep the change bounded and explain why it is novel relative to existing prior art.
+9. Avoid repeating prior failed ideas unless you are explicitly fixing the failure mode and can state how.
+10. Your chosen `idea_family` must respect the family constraint.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment and fill in `research_summary` plus `research_queries`.

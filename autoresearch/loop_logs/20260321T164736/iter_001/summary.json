@@ -1,0 +1,40 @@
+{
+  "iteration": 1,
+  "idea_family": "evaluation",
+  "research_summary": "Checked local MLX loop history plus record READMEs, especially records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md and 2026-03-19_WarmdownQuantization/README.md. Those confirmed plain non-overlapping validation is a known weak point, but full dense sliding-window eval is already established prior art. I also did a short web check on Hugging Face's fixed-length-model perplexity guidance, which reinforces that strided/overlapping evaluation mainly fixes the low-context bias at chunk boundaries. Based on that, I avoided cloning full stride-64 sliding eval and instead implemented a cheaper prefix-rescoring variant that only re-scores each chunk's weakest low-context prefix with a shifted window.",
+  "research_queries": [
+    "local: autoresearch/results.tsv recent mlx iterations",
+    "local: records/track_10min_16mb/*/README.md for eval and context prior art",
+    "Hugging Face transformers perplexity fixed-length models stride",
+    "Hugging Face perplexity sliding window context window docs"
+  ],
+  "description": "loop:loop:eval_prefix_rescore256",
+  "hypothesis": "The current MLX validation path under-scores quality by evaluating each 1024-token block independently, where the first tokens in every block see very little left context. Re-scoring only the first 256 targets of each block inside a shifted full-length window should recover much of sliding-window's context benefit at far lower eval cost, improving challenge-valid val_bpb without changing training or artifact bytes.",
+  "novelty_vs_prior_art": "This is not full sliding-window evaluation and not evaluation-time training. It is a bounded boundary-correction scheme: every token is still scored exactly once, but only the chunk-prefix tokens that suffer the worst context truncation are reassigned to rescue windows. That targets the known failure mode more directly and cheaply than the existing stride-everywhere prior art.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "SCALAR_LR": "0.045796"
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.97218493,
+    "artifact_bytes": 7228717,
+    "log_path": "autoresearch/logs/mlx_20260321t235045z.log"
+  },
+  "diagnostics_headline": "No diagnostics available.",
+  "score": {
+    "composite": 1.98218493,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.01,
+    "family_bonus": 0.0
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 12000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}

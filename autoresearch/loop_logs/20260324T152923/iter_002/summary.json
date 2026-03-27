@@ -1,0 +1,30 @@
+{
+  "iteration": 2,
+  "idea_family": "architecture_non_recurrent",
+  "research_summary": "Checked local autoresearch history/results plus the record READMEs for LoRA TTT, SlidingWindowEval, and the compressed quasi-10B baseline. The current best local stack is evaluation-heavy (`cont_cache_topk16` at 1.83836), while diagnostics still concentrate on byte/non-alpha/punctuation buckets and the controller specifically flags small activation swaps as high-leverage. A short targeted web pass found the primary-source Primer line of work around squared-ReLU and adjacent recent work on polynomial activations, which reinforced trying a bounded polynomial-style activation change rather than another cache tweak. I therefore implemented a minimal MLP-only variant: default-on `LeakyReLU(slope=0.5)^2`, exposed by `MLP_LEAK_SLOPE` for easy ablation.",
+  "research_queries": [
+    "local: autoresearch/results.tsv best rows and recent loop attempts",
+    "local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md",
+    "local: records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md",
+    "Primer Searching for Efficient Transformers squared ReLU activation PDF",
+    "Leaky ReLU squared activation language model primary source",
+    "arxiv polynomial activation transformers language modeling"
+  ],
+  "description": "loop:loop:mlx_leakyrelu2_0p5",
+  "hypothesis": "The current `relu^2` MLP likely hard-clips negative preactivations that carry useful signal for punctuation, byte-like, and short-fragment transitions, which match the dominant diagnostics buckets. Replacing it with `LeakyReLU(0.5)^2` keeps the cheap squared-activation inductive bias but preserves signed information, potentially improving those boundary-heavy contexts with negligible artifact or runtime cost.",
+  "novelty_vs_prior_art": "This is not another cache or recurrence refinement, and it is more principled than the prior failed activation attempt because the change is isolated to the MLP path and made ablation-friendly via a single env-controlled slope. Relative to known squared-ReLU prior art, the variant specifically tests a leakage-preserving squared polynomial activation in the existing compressed/eval-heavy MLX stack rather than just reusing plain squared ReLU.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "parent_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "child_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "result": {
+    "status": "protected_region_modified",
+    "val_bpb": 0.0,
+    "artifact_bytes": 0,
+    "log_path": ""
+  },
+  "diagnostics_headline": "",
+  "decision": "revert"
+}

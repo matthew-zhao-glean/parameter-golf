@@ -1,0 +1,29 @@
+{
+  "iteration": 1,
+  "idea_family": "architecture_non_recurrent",
+  "research_summary": "Checked local prior art in `autoresearch/results.tsv` plus the record READMEs for LoRA TTT, SlidingWindowEval, and the non-record 4h run. The recent MLX frontier is already concentrated around eval-time caches (`cont_cache_topk16` best at 1.83836), while the program guidance explicitly recommends trying a tiny activation swap before more cache tweaks. I also did a targeted literature pass and confirmed Primer identifies squared ReLU as a key efficient-LM primitive (https://arxiv.org/abs/2109.08668); that supports staying in the squared-activation family while testing an adjacent LeakyReLU(0.5)^2 variant rather than cloning existing eval-time work.",
+  "research_queries": [
+    "local: autoresearch/results.tsv current best and recent loop attempts",
+    "local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md",
+    "local: records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md",
+    "web: Primer Searching for Efficient Transformers for Language Modeling squared ReLU",
+    "web: LeakyReLU squared transformer activation"
+  ],
+  "description": "loop:loop:leaky_relu_sq_0p5",
+  "hypothesis": "Replacing pure `relu^2` with `LeakyReLU(slope=0.5)^2` should preserve the cheap squared-activation inductive bias while retaining some negative-side signal. That is a plausible fit for the current failure buckets dominated by punctuation, byte-like, and non-alpha transitions, where hard zeroing may be too brittle.",
+  "novelty_vs_prior_art": "This is not another cache/backoff tweak and not a direct clone of Primer: the existing stack already uses `relu^2`, while this change tests the adjacent leaky-squared variant recommended by the controller guidance. It is a bounded non-recurrent architectural change aimed at the current boundary-heavy diagnostics without adding eval-time complexity.",
+  "files_touched": [
+    "/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"
+  ],
+  "parent_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "child_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "result": {
+    "status": "protected_region_modified",
+    "val_bpb": 0.0,
+    "artifact_bytes": 0,
+    "log_path": ""
+  },
+  "diagnostics_headline": "",
+  "decision": "revert"
+}

@@ -1,0 +1,1562 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d1a05-b8fb-7b83-bdb8-94fd84ec0a0a
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+One especially important current SOTA stack combines:
+
+- per-row int6 quantization with strong compression
+- larger MLP expansion enabled by compression savings
+- lightweight lexical/bigram features near the embedding layer
+- orthogonal initialization and scaled output projections
+- Muon plus weight decay chosen partly to improve quantization behavior
+- stochastic weight averaging to smooth the final quantized model
+
+Treat this as high-value inspiration, especially for compression-aware training and cheap lexical features, but do not merely clone it. Favor adjacent or more principled variants over direct imitation.
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Exploration Rule
+
+Do not get trapped in a local minimum around one idea family.
+
+- If the last two attempts were recurrence-focused, the next attempt must come from a different family.
+- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+- Incremental tweaks to an already-winning mechanism are lower priority than exploring a new mechanism with comparable upside.
+- Recurrence refinements are allowed only when fixing a concrete bug or when the controller explicitly permits that family.
+
+## Research Step
+
+Before proposing an edit, do a brief literature and prior-art pass.
+
+- Always inspect relevant local `records/` READMEs or current loop history first.
+- If web search is available, use it selectively for adjacent ideas, especially for `compression_tokenizer`, `test_time_compute`, and unusual architecture proposals.
+- Prefer a short targeted search over a broad unfocused survey.
+- In your final structured output, report what you checked and how it affected the proposed idea.
+
+## Diagnostics
+
+Use the controller-provided diagnostics summary from the current best run.
+
+- Treat the diagnostics as a failure profile, not just extra metadata.
+- Prefer ideas that target one or two concrete weak buckets rather than generic changes with no linkage to observed errors.
+- Examples of useful targets include long-context position buckets, token-class weaknesses, high-entropy tokens, repeat/copy behavior, or byte-length/tokenizer fragmentation effects.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+- Do not modify diagnostics, diagnostics logging, metric-reporting lines, or wrapper-visible output formats inside [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 3/6
+- Current best local result: val_bpb=1.91607422 description=loop:loop:recent_cache_eval256 artifact_bytes=7295750.
+
+Recent local results:
+- 2026-03-23T05:39:18+00:00 desc=loop:tune_scalar_lr_0p049002 val_bpb=1.921715 status=keep artifact=7301185
+- 2026-03-23T05:58:03+00:00 desc=loop:loop:bigram_logit_rank16 val_bpb=1.923737 status=keep artifact=7301573
+- 2026-03-23T06:32:53+00:00 desc=loop:tune_muon_momentum_warmup_steps_625 val_bpb=1.925779 status=keep artifact=7288502
+- 2026-03-23T07:22:52+00:00 desc=loop:loop:recent_copy_feat4 val_bpb=0.000000 status=crash artifact=75640
+- 2026-03-23T09:27:53+00:00 desc=loop:tune_warmdown_iters_1500 val_bpb=1.994625 status=keep artifact=7026016
+
+Prior loop attempts:
+- family=evaluation desc=loop:loop:doc_slide_eval256 decision=revert status=keep val_bpb=1.956358 hypothesis=The current MLX validator still scores many tokens with artificially short left context and can leak context handling across document boundaries. Switching to BOS-delimited sliding-window evaluation with exact suffix rescoring should recover context for early tokens without double-counting, improving challenge-valid val_bpb more reliably than the earlier prefix-rescore attempt. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_scalar_lr_0p049002 decision=revert status=keep val_bpb=1.922393 hypothesis=Mutate SCALAR_LR from 0.045796 to 0.049002 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+- family=test_time_compute desc=loop:loop:recent_cache_eval256 decision=revert status=keep val_bpb=1.916074 hypothesis=FineWeb documents contain short-range entity and phrase repetition that the current MLX validator does not exploit beyond the base model forward pass. Adding a BOS-reset recent-token cache mixture at evaluation should provide cheap test-time adaptation for repeated local tokens, improving tokenizer-agnostic BPB without changing artifact bytes or train cost. diagnostics=No diagnostics available.
+- family=optimizer_schedule desc=loop:tune_muon_momentum_warmup_steps_625 decision=revert status=keep val_bpb=1.927681 hypothesis=Mutate MUON_MOMENTUM_WARMUP_STEPS from 500 to 625 to improve local proxy optimization dynamics without changing the architecture. diagnostics=No diagnostics available.
+- family=architecture_non_recurrent desc=loop:loop:feat_skip_router decision=revert status=keep val_bpb=1.924422 hypothesis=The current MLX model uses fixed tokenizer metadata near the embedding layer and LM head, but decoder skip routing is still driven only by hidden-state similarity. Adding a zero-init token-feature-conditioned term to the skip gate should let continuation, byte, and other fragmented tokens preserve lower-level lexical information through the encoder-decoder bridge, improving tokenizer-agnostic BPB with negligible artifact and train-cost impact. diagnostics=boundary_context:boundary_context avg_bpb=66637134.267; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_warmdown_iters_1500 decision=revert status=keep val_bpb=1.994921 hypothesis=Mutate WARMDOWN_ITERS from 1200 to 1500 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=69116448.674; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=test_time_compute desc=loop:loop:mscache_eval8x256 decision=revert status=keep val_bpb=1.931649 hypothesis=The prior unigram recent-token cache likely helps because FineWeb has both bursty very-local repeats and longer within-document lexical reuse. Mixing a short and long cache, then gating cache strength by the base model's uncertainty and the cache distribution's concentration, should keep the copy boost when repetition is real while reducing the over-copying risk of an always-on cache. diagnostics=boundary_context:boundary_context avg_bpb=66634363.419; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, .”; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_scalar_lr_0p049002 decision=revert status=keep val_bpb=1.921715 hypothesis=Mutate SCALAR_LR from 0.045796 to 0.049002 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66533565.756; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=architecture_non_recurrent desc=loop:loop:bigram_logit_rank16 decision=revert status=keep val_bpb=1.923737 hypothesis=A zero-init low-rank bigram logit head should cheaply capture next-token transition structure that the recent eval cache exposed as useful, especially around punctuation, quotes, and tokenizer-boundary continuations. Because it is trained jointly and lives inside the artifact, it may retain the local-copy benefit while avoiding the over-copying regressions seen in the stronger eval-cache variants. diagnostics=boundary_context:boundary_context avg_bpb=66596141.325; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, .”; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_muon_momentum_warmup_steps_625 decision=revert status=keep val_bpb=1.925779 hypothesis=Mutate MUON_MOMENTUM_WARMUP_STEPS from 500 to 625 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66687353.096; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=architecture_non_recurrent desc=loop:loop:recent_copy_feat4 decision=revert status=missing_diagnostics val_bpb=0.000000 hypothesis=A zero-init recent-token copy bias over the last 4 positions should internalize some of the gain from the strong eval-only recent-cache experiment while keeping train/eval behavior consistent and artifact cost negligible. Conditioning the copy strength on fixed token features should help punctuation, quotes, and continuation pieces benefit from short-range lexical reuse without needing a full cache distribution. crash_excerpt=Traceback (most recent call last): | ValueError: [reshape] Cannot reshape array of size 1024 into shape (8192,1).
+- family=optimizer_schedule desc=loop:tune_warmdown_iters_1500 decision=revert status=keep val_bpb=1.994625 hypothesis=Mutate WARMDOWN_ITERS from 1200 to 1500 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=69093173.892; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+
+Family constraint:
+No family is blocked this iteration, but prefer exploration over local hill-climbing.
+
+Current best diagnostics:
+No diagnostics available.
+
+Instructions for this iteration:
+1. Inspect the target file, current results, and local prior-art notes before deciding on a change.
+2. If search is available, do a short targeted literature search for the chosen idea family before editing.
+3. Make exactly one coherent improvement attempt in the target file.
+4. Do not run training yourself. The controller will run the experiment after you finish editing.
+5. Do not modify files outside the target file.
+6. Do not edit the autoresearch scripts or prompt files.
+7. Use the diagnostics to target a concrete weakness when possible instead of only optimizing the aggregate score.
+8. Keep the change bounded and explain why it is novel relative to existing prior art.
+9. Avoid repeating prior failed ideas unless you are explicitly fixing the failure mode and can state how.
+10. Your chosen `idea_family` must respect the family constraint.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment and fill in `research_summary` plus `research_queries`.
+
+mcp: glean_default starting
+2026-03-23T09:27:56.285428Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer resource_metadata=\"https://scio-prod-be.glean.com/.well-known/oauth-protected-resource/mcp/default\", error=\"invalid_token\", error_description=\"Authentication required\"" })
+mcp: glean_default failed: The glean_default MCP server is not logged in. Run `codex mcp login glean_default`.
+mcp startup: failed: glean_default
+Plan update
+  → Inspect local prior-art notes, results, and train_gpt_mlx.py to choose a non-redundant idea family
+  • Do a short targeted literature check for the chosen family
+  • Implement one bounded change in train_gpt_mlx.py and verify diff
+exec
+/bin/zsh -lc "sed -n '1,260p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '1,220p' autoresearch/results.tsv" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "pwd && rg --files -g 'README*' records autoresearch | sed 's#"'^#/#'"'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 9ms:
+timestamp	commit	backend	script	run_id	metric_name	val_bpb	artifact_bytes	status	description	log_path
+2026-03-20T06:50:02+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065002z	missing	0.00000000	50195	crash	baseline local mlx	autoresearch/logs/mlx_20260320t065002z.log
+2026-03-20T10:32:57+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065032z	final_int8_zlib_roundtrip_exact	8.28069876	5141583	keep	baseline local mlx	autoresearch/logs/mlx_20260320t065032z.log
+2026-03-20T19:50:51+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t193451z	final_int8_zlib_roundtrip_exact	2.17165901	7077574	keep	baseline local mlx fast	autoresearch/logs/mlx_20260320t193451z.log
+2026-03-20T21:03:20+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t205111z	missing	0.00000000	51688	crash	loop:recur6_shared_core	autoresearch/logs/mlx_20260320t205111z.log
+2026-03-20T21:18:06+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t210452z	final_int8_zlib_roundtrip_exact	2.18645483	7090798	keep	loop:skip_rms_norm	autoresearch/logs/mlx_20260320t210452z.log
+2026-03-20T21:34:12+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t211952z	final_int8_zlib_roundtrip_exact	2.16991185	7078014	keep	loop:loop:last_block_recur1	autoresearch/logs/mlx_20260320t211952z.log
+2026-03-20T22:07:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t215243z	final_int8_zlib_roundtrip_exact	2.16868237	7079932	keep	loop:loop:train_recur_scale	autoresearch/logs/mlx_20260320t215243z.log
+2026-03-20T22:22:28+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t220834z	final_int8_zlib_roundtrip_exact	2.16808440	7089741	keep	loop:loop:token_recur_gate	autoresearch/logs/mlx_20260320t220834z.log
+2026-03-20T22:37:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t222334z	final_int8_zlib_roundtrip_exact	2.16719703	7092596	keep	loop:loop:delta_recur_gate	autoresearch/logs/mlx_20260320t222334z.log
+2026-03-20T22:54:10+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t224002z	final_int8_zlib_roundtrip_exact	2.03463047	7206334	keep	loop:loop:causal_shift_mix	autoresearch/logs/mlx_20260320t224002z.log
+2026-03-20T23:09:59+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t225541z	final_int8_zlib_roundtrip_exact	1.99124863	7201940	keep	loop:loop:control_lr_boost	autoresearch/logs/mlx_20260320t225541z.log
+2026-03-20T23:26:08+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t231055z	final_int8_zlib_roundtrip_exact	1.98093028	7256851	keep	loop:loop:loop:embed_shift_lexical	autoresearch/logs/mlx_20260320t231055z.log
+2026-03-20T23:46:39+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t233132z	final_int8_zlib_roundtrip_exact	1.99274353	7258629	keep	loop:loop:eval_adaptive_recur	autoresearch/logs/mlx_20260320t233132z.log
+2026-03-21T00:07:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t234639z	final_int8_zlib_roundtrip_exact	2.02974263	6936520	keep	loop:tune_warmdown_iters_1500	autoresearch/logs/mlx_20260320t234639z.log
+2026-03-21T07:14:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t000751z	final_int8_zlib_roundtrip_exact	1.98512113	7312931	keep	loop:loop:embed_bigram_gate	autoresearch/logs/mlx_20260321t000751z.log
+2026-03-21T07:28:45+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t071438z	final_int8_zlib_roundtrip_exact	1.97881493	7254765	keep	loop:tune_scalar_lr_0p0428	autoresearch/logs/mlx_20260321t071438z.log
+2026-03-21T10:41:22+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t085610z	final_int8_zlib_roundtrip_exact	1.97398075	7251364	keep	loop:loop:decoder_tail_recur2	autoresearch/logs/mlx_20260321t085610z.log
+2026-03-21T13:07:23+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t104122z	final_int8_zlib_roundtrip_exact	1.97621268	7229225	keep	loop:tune_muon_momentum_warmup_steps_625	autoresearch/logs/mlx_20260321t104122z.log
+2026-03-21T19:22:47+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t190703z	final_int8_zlib_roundtrip_exact	1.93317974	7219766	keep	loop:loop:skip_token_gate	autoresearch/logs/mlx_20260321t190703z.log
+ succeeded in 6ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+
+ succeeded in 25ms:
+/autoresearch/README.md
+/records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md
+/records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md
+/records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md
+/records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md
+/records/track_10min_16mb/2026-03-19_10L_MixedPrecision/README.md
+/records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md
+/records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/README.md
+/records/track_10min_16mb/2026-03-18_LongContextSeq2048/README.md
+/records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md
+/records/track_10min_16mb/2026-03-18_LowerLR/README.md
+/records/track_10min_16mb/2026-03-18_FP16Embed_WD3600/README.md
+exec
+/bin/zsh -lc "sed -n '260,620p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        return chunks[0] if len(chunks) == 1 else np.concatenate(chunks, axis=0)
+
+
+class TokenLoader:
+    def __init__(
+        self,
+        pattern: str,
+        log_fn: Callable[[str], None] | None = None,
+        dataset_name: str = "",
+    ):
+        self.stream = TokenStream(pattern, log_fn=log_fn, dataset_name=dataset_name)
+
+    def next_batch(self, batch_tokens: int, seq_len: int) -> tuple[mx.array, mx.array]:
+        usable = (batch_tokens // seq_len) * seq_len
+        if usable <= 0:
+            raise ValueError(f"token budget too small for seq_len={seq_len}")
+        chunk = self.stream.take(usable + 1)
+        x = chunk[:-1].reshape(-1, seq_len)
+        y = chunk[1:].reshape(-1, seq_len)
+        return mx.array(x, dtype=mx.int32), mx.array(y, dtype=mx.int32)
+exec
+/bin/zsh -lc 'rg -n "recent|cache|eval|bigram|token_feature|meta|copy|diagnostic" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+56:    diagnostic_max_batches: int = int(os.environ.get("DIAGNOSTIC_MAX_BATCHES", 16))
+57:    diagnostic_top_tokens: int = int(os.environ.get("DIAGNOSTIC_TOP_TOKENS", 12))
+68:    mlx_eager_eval: bool = bool(int(os.environ.get("MLX_EAGER_EVAL", "1")))
+133:        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit",
+213:    return tokens.astype(np.int32, copy=False)
+384:        # Zero-init causal token mixing gives each block a cheap learned bigram path
+403:    # - fixed tokenizer-byte metadata with zero-init residual adapters near the embedding layer
+408:                 token_feature_lut: np.ndarray):
+423:        self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+424:        self.output_token_feature_lut = mx.array(token_feature_lut[:vocab_size], dtype=COMPUTE_DTYPE)
+446:        self.token_feature_out_proj = mx.zeros((int(token_feature_lut.shape[1]), dim), dtype=mx.float32)
+447:        self.token_feature_logit_bilinear = mx.zeros(
+448:            (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+463:        self.freeze(keys="token_feature_lut", recurse=False)
+464:        self.freeze(keys="output_token_feature_lut", recurse=False)
+470:    def token_features_with_prev(self, input_ids: mx.array, dtype) -> tuple[mx.array, mx.array]:
+471:        token_features = self.token_feature_lut[input_ids].astype(dtype)
+472:        prev_token_features = mx.concatenate(
+473:            (mx.zeros_like(token_features[:, :1, :]), token_features[:, :-1, :]),
+476:        return token_features, prev_token_features
+exec
+/bin/zsh -lc "for f in records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md; do echo 'FILE:'"'$f; sed -n '"'1,220p' \""'$f"; done' in /Users/matthewzhao/workspace/parameter-golf succeeded in 15ms:
+# Sliding Window + FP16 Embed + 10L + Muon WD + Overtone Init
+
+**Mean val_bpb: 1.1748** (3 seeds, p<0.001)
+
+## Key Techniques
+
+1. **Sliding window evaluation** (stride=64, seq_len=1024): Every token scored with 960+ context instead of 0-1023 average. Compiled `forward_logits` method for efficient batch inference.
+
+2. **FP16 tied embedding export**: Keep `tok_emb.weight` in fp16 — int8 errors compound through both input and output paths.
+
+3. **10 transformer layers** (up from 9): Muon weight decay compresses enough to fit the extra layer.
+
+4. **Decoupled weight decay for Muon optimizer** (0.02): Improves generalization and quantization robustness.
+
+5. **Overtone spectral embedding init**: SVD power-law spectrum shaping (`S_k ~ k^{-0.5}`).
+
+6. **Phase-transition residual mixing**: Sigmoid-scheduled `resid_mix` initialization.
+
+## Results
+
+exec
+/bin/zsh -lc "sed -n '920,1065p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '620,920p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+    args: Hyperparameters,
+    train_loader: TokenLoader,
+    compiled_loss_and_grad,
+) -> tuple[mx.array, dict]:
+    chunk_sizes = token_chunks(args.microbatch_tokens, args.train_seq_len, args.mlx_max_microbatch_tokens)
+    total_tokens = float(sum(chunk_sizes))
+    loss_value = mx.array(0.0, dtype=mx.float32)
+    grad_accum: dict[str, mx.array] | None = None
+    for chunk_tokens in chunk_sizes:
+        x, y = train_loader.next_batch(chunk_tokens, args.train_seq_len)
+        loss, grads = compiled_loss_and_grad(x, y)
+        scale = float(y.size) / total_tokens
+        loss_value = loss_value + loss.astype(mx.float32) * scale
+        grad_accum = accumulate_flat_grads(grad_accum, grads, scale)
+        if args.mlx_eager_eval:
+            mx.eval(loss_value, grad_accum)  # materialize each chunk to cap peak memory
+    return loss_value, tree_unflatten(list(grad_accum.items()))
+
+
+def eval_val(
+ succeeded in 0ms:
+        self.control_keys = [
+            k
+            for k, p in params.items()
+            if (
+                p.ndim < 2
+                and any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)
+            )
+            or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)
+        ]
+        self.scalar_keys = [
+            k
+            for k, p in params.items()
+            if (
+                k.startswith("blocks.") and p.ndim < 2 and k not in self.control_keys
+            )
+        ]
+
+        self.muon = Muon(self.matrix_keys, params, args)
+        self.adam_embed = optim.Adam(
+            learning_rate=args.tied_embed_lr,
+Plan update
+Local prior art points to evaluation/test-time compute as the strongest MLX win so far, but the existing attempts only used token-count caches or LoRA TTT. I’m checking a hidden-state neural-cache variant as a distinct test_time_compute mechanism.
+  ✓ Inspect local prior-art notes, results, and train_gpt_mlx.py to choose a non-redundant idea family
+  → Do a short targeted literature check for the chosen family
+  • Implement one bounded change in train_gpt_mlx.py and verify diff
+🌐 Searching the web...
+🌐 Searched: Grave et al neural cache language models 2017 arXiv
+🌐 Searching the web...
+🌐 Searched: site:arxiv.org neural cache model language models 2017
+exec
+/bin/zsh -lc "sed -n '1240,1515p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 28ms:
+    log(f"Running Python {sys.version}", console=False)
+    log(f"Running MLX {mx.__version__}", console=False)
+    log("=" * 100, console=False)
+
+    if not args.tie_embeddings:
+        raise NotImplementedError("train_gpt_mlx.py only supports tied embeddings")
+    if not args.tokenizer_path.endswith(".model"):
+        raise ValueError(f"TOKENIZER_PATH must point to a SentencePiece .model file: {args.tokenizer_path}")
+    sp = spm.SentencePieceProcessor(model_file=args.tokenizer_path)
+    if int(sp.vocab_size()) != args.vocab_size:
+        raise ValueError(
+            f"VOCAB_SIZE={args.vocab_size} does not match tokenizer vocab_size={int(sp.vocab_size())}"
+        )
+    dataset_name, actual_train_files, expected_train_files = validate_dataset_tokenizer_pair(
+        args.data_path,
+        args.tokenizer_path,
+    )
+    val_tokens = load_validation_tokens(args.val_files, args.train_seq_len)
+
+    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut = build_sentencepiece_luts(
+🌐 Searching the web...
+🌐 Searched: site:arxiv.org pointer sentinel mixture models language modeling arXiv
+exec
+/bin/zsh -lc 'git status --short train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+ M train_gpt_mlx.py
+exec
+/bin/zsh -lc 'git diff -- train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..edf3f48 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -52,6 +52,9 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    diagnostic_max_batches: int = int(os.environ.get("DIAGNOSTIC_MAX_BATCHES", 16))
++    diagnostic_top_tokens: int = int(os.environ.get("DIAGNOSTIC_TOP_TOKENS", 12))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -80,6 +83,8 @@ class Hyperparameters:
+     logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
++    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
++    decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
+Plan update
+The edit will be a bounded architecture_non_recurrent attempt: a tiny trainable recent-token lexical attention path that adds an attended mixture of the last few token embeddings at the LM head. It is deliberately different from the eval-only count cache and from the earlier crashy recent-copy bias.
+  ✓ Inspect local prior-art notes, results, and train_gpt_mlx.py to choose a non-redundant idea family
+  ✓ Do a short targeted literature check for the chosen family
+  → Implement one bounded change in train_gpt_mlx.py and verify diff
+exec
+/bin/zsh -lc "sed -n '36,150p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+# HYPERPARAMETERS
+# ==============================================================================
+# Default Simple Baseline run:
+# - 9 transformer blocks at width 512
+# - 8 attention heads with 4 KV heads (GQA) and 2x MLP expansion
+# - vocab size 1024, sequence length 1024, tied embeddings
+# - 524,288 train tokens per step for 20,000 iterations with a ~10 minute cap
+class Hyperparameters:
+    # Data / tokenizer.
+    data_path: str = os.environ.get("DATA_PATH", "./data/datasets/fineweb10B_sp1024")
+    tokenizer_path: str = os.environ.get("TOKENIZER_PATH", "./data/tokenizers/fineweb_1024_bpe.model")
+    run_id: str = os.environ.get("RUN_ID", str(uuid.uuid4()))
+    seed: int = int(os.environ.get("SEED", 1337))
+
+    # Training loop. These defaults now mirror train_gpt.py on a single process.
+    iterations: int = int(os.environ.get("ITERATIONS", 20_000))
+    val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+    # Validation always uses the full fineweb_val split.
+    val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
+    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -87,2 +87,4 @@
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    recent_copy_window: int = int(os.environ.get("RECENT_COPY_WINDOW", 4))
++    recent_copy_rank: int = int(os.environ.get("RECENT_COPY_RANK", 16))
+ 
+@@ -132,3 +134,3 @@
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,recent_copy",
+     ).split(",")
+@@ -407,3 +409,3 @@
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, recent_copy_window: int, recent_copy_rank: int):
+         super().__init__()
+@@ -417,2 +419,6 @@
+             )
++        if recent_copy_window < 0:
++            raise ValueError(f"recent_copy_window must be non-negative, got {recent_copy_window}")
++        if recent_copy_rank <= 0:
++            raise ValueError(f"recent_copy_rank must be positive, got {recent_copy_rank}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+@@ -420,2 +426,4 @@
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.recent_copy_window = recent_copy_window
++        self.recent_copy_rank = recent_copy_rank
+ 
+@@ -450,2 +458,10 @@
+         )
++        self.recent_copy_query = (
++            mx.random.normal((dim, recent_copy_rank), dtype=mx.float32) * (1.0 / math.sqrt(dim))
++        )
++        self.recent_copy_key = (
++            mx.random.normal((dim, recent_copy_rank), dtype=mx.float32) * (1.0 / math.sqrt(dim))
++        )
++        self.recent_copy_pos_bias = mx.zeros((max(recent_copy_window, 1),), dtype=mx.float32)
++        self.recent_copy_gate = mx.array(-5.0, dtype=mx.float32)
+         self.blocks = [
+@@ -489,2 +505,28 @@
+ 
++    def recent_copy_context(self, x: mx.array, x0: mx.array) -> mx.array:
++        if self.recent_copy_window <= 0:
++            return mx.zeros_like(x)
++        q = rms_norm(x) @ self.recent_copy_query.astype(x.dtype)
++        k_base = rms_norm(x) @ self.recent_copy_key.astype(x.dtype)
++        score_parts: list[mx.array] = []
++        value_parts: list[mx.array] = []
++        positions = mx.arange(x.shape[1])[None, :, None]
++        neg_inf = mx.array(-1e9, dtype=x.dtype)
++        for offset in range(self.recent_copy_window):
++            if offset == 0:
++                shifted_k = k_base
++                shifted_v = x0
++            else:
++                shifted_k = mx.concatenate((mx.zeros_like(k_base[:, :offset, :]), k_base[:, :-offset, :]), axis=1)
++                shifted_v = mx.concatenate((mx.zeros_like(x0[:, :offset, :]), x0[:, :-offset, :]), axis=1)
++            valid = positions >= offset
++            score = mx.sum(q * shifted_k, axis=-1, keepdims=True) / math.sqrt(self.recent_copy_rank)
++            score = score + self.recent_copy_pos_bias[offset].astype(x.dtype)
++            score_parts.append(mx.where(valid, score, neg_inf))
++            value_parts.append(shifted_v)
++        attn = mx.softmax(mx.concatenate(score_parts, axis=-1), axis=-1)
++        values = mx.stack(value_parts, axis=2)
++        context = mx.sum(attn[..., None] * values, axis=2)
++        return mx.sigmoid(self.recent_copy_gate.astype(x.dtype)) * context
++
+     def __call__(self, input_ids: mx.array) -> mx.array:
+@@ -549,2 +591,3 @@
+         x = x + token_features @ self.token_feature_out_proj.astype(x.dtype)
++        x = x + self.recent_copy_context(x, x0)
+         return x
+apply_patch(auto_approved=true) exited 0 in 107ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index edf3f48ee813a4160c1926d5387820e905715d3e..15fe85ccb3877dde8eebd8638cb10ed5694839bc
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -85,6 +85,8 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    recent_copy_window: int = int(os.environ.get("RECENT_COPY_WINDOW", 4))
++    recent_copy_rank: int = int(os.environ.get("RECENT_COPY_RANK", 16))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -130,7 +132,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,recent_copy",
+     ).split(",")
+     if pattern
+ )
+@@ -405,7 +407,7 @@
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, recent_copy_window: int, recent_copy_rank: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -415,9 +417,15 @@
+             raise ValueError(
+                 f"decoder_recurrence_tail_blocks must be positive, got {decoder_recurrence_tail_blocks}"
+             )
++        if recent_copy_window < 0:
++            raise ValueError(f"recent_copy_window must be non-negative, got {recent_copy_window}")
++        if recent_copy_rank <= 0:
++            raise ValueError(f"recent_copy_rank must be positive, got {recent_copy_rank}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.recent_copy_window = recent_copy_window
++        self.recent_copy_rank = recent_copy_rank
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+@@ -448,6 +456,14 @@
+             (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+             dtype=mx.float32,
+         )
++        self.recent_copy_query = (
++            mx.random.normal((dim, recent_copy_rank), dtype=mx.float32) * (1.0 / math.sqrt(dim))
++        )
++        self.recent_copy_key = (
++            mx.random.normal((dim, recent_copy_rank), dtype=mx.float32) * (1.0 / math.sqrt(dim))
++        )
++        self.recent_copy_pos_bias = mx.zeros((max(recent_copy_window, 1),), dtype=mx.float32)
++        self.recent_copy_gate = mx.array(-5.0, dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -487,6 +503,32 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
++    def recent_copy_context(self, x: mx.array, x0: mx.array) -> mx.array:
++        if self.recent_copy_window <= 0:
++            return mx.zeros_like(x)
++        q = rms_norm(x) @ self.recent_copy_query.astype(x.dtype)
++        k_base = rms_norm(x) @ self.recent_copy_key.astype(x.dtype)
++        score_parts: list[mx.array] = []
++        value_parts: list[mx.array] = []
++        positions = mx.arange(x.shape[1])[None, :, None]
++        neg_inf = mx.array(-1e9, dtype=x.dtype)
++        for offset in range(self.recent_copy_window):
++            if offset == 0:
++                shifted_k = k_base
++                shifted_v = x0
++            else:
++                shifted_k = mx.concatenate((mx.zeros_like(k_base[:, :offset, :]), k_base[:, :-offset, :]), axis=1)
++                shifted_v = mx.concatenate((mx.zeros_like(x0[:, :offset, :]), x0[:, :-offset, :]), axis=1)
++            valid = positions >= offset
++            score = mx.sum(q * shifted_k, axis=-1, keepdims=True) / math.sqrt(self.recent_copy_rank)
++            score = score + self.recent_copy_pos_bias[offset].astype(x.dtype)
++            score_parts.append(mx.where(valid, score, neg_inf))
++            value_parts.append(shifted_v)
++        attn = mx.softmax(mx.concatenate(score_parts, axis=-1), axis=-1)
++        values = mx.stack(value_parts, axis=2)
++        context = mx.sum(attn[..., None] * values, axis=2)
++        return mx.sigmoid(self.recent_copy_gate.astype(x.dtype)) * context
++
+     def __call__(self, input_ids: mx.array) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+@@ -547,6 +589,7 @@
+         # calibrate logit-space entropy using fragmentation cues without forcing every
+         # block to spend parameters on those fixed features.
+         x = x + token_features @ self.token_feature_out_proj.astype(x.dtype)
++        x = x + self.recent_copy_context(x, x0)
+         return x
+ 
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index edf3f48ee813a4160c1926d5387820e905715d3e..15fe85ccb3877dde8eebd8638cb10ed5694839bc
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -85,6 +85,8 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    recent_copy_window: int = int(os.environ.get("RECENT_COPY_WINDOW", 4))
++    recent_copy_rank: int = int(os.environ.get("RECENT_COPY_RANK", 16))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -130,7 +132,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,recent_copy",
+     ).split(",")
+     if pattern
+ )
+@@ -405,7 +407,7 @@
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, recent_copy_window: int, recent_copy_rank: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -415,9 +417,15 @@
+             raise ValueError(
+                 f"decoder_recurrence_tail_blocks must be positive, got {decoder_recurrence_tail_blocks}"
+             )
++        if recent_copy_window < 0:
++            raise ValueError(f"recent_copy_window must be non-negative, got {recent_copy_window}")
++        if recent_copy_rank <= 0:
++            raise ValueError(f"recent_copy_rank must be positive, got {recent_copy_rank}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.recent_copy_window = recent_copy_window
++        self.recent_copy_rank = recent_copy_rank
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+@@ -448,6 +456,14 @@
+             (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+             dtype=mx.float32,
+         )
++        self.recent_copy_query = (
++            mx.random.normal((dim, recent_copy_rank), dtype=mx.float32) * (1.0 / math.sqrt(dim))
++        )
++        self.recent_copy_key = (
++            mx.random.normal((dim, recent_copy_rank), dtype=mx.float32) * (1.0 / math.sqrt(dim))
++        )
++        self.recent_copy_pos_bias = mx.zeros((max(recent_copy_window, 1),), dtype=mx.float32)
++        self.recent_copy_gate = mx.array(-5.0, dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -487,6 +503,32 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
++    def recent_copy_context(self, x: mx.array, x0: mx.array) -> mx.array:
++        if self.recent_copy_window <= 0:
++            return mx.zeros_like(x)
++        q = rms_norm(x) @ self.recent_copy_query.astype(x.dtype)
++        k_base = rms_norm(x) @ self.recent_copy_key.astype(x.dtype)
++        score_parts: list[mx.array] = []
++        value_parts: list[mx.array] = []
++        positions = mx.arange(x.shape[1])[None, :, None]
++        neg_inf = mx.array(-1e9, dtype=x.dtype)
++        for offset in range(self.recent_copy_window):
++            if offset == 0:
++                shifted_k = k_base
++                shifted_v = x0
++            else:
++                shifted_k = mx.concatenate((mx.zeros_like(k_base[:, :offset, :]), k_base[:, :-offset, :]), axis=1)
++                shifted_v = mx.concatenate((mx.zeros_like(x0[:, :offset, :]), x0[:, :-offset, :]), axis=1)
++            valid = positions >= offset
++            score = mx.sum(q * shifted_k, axis=-1, keepdims=True) / math.sqrt(self.recent_copy_rank)
++            score = score + self.recent_copy_pos_bias[offset].astype(x.dtype)
++            score_parts.append(mx.where(valid, score, neg_inf))
++            value_parts.append(shifted_v)
++        attn = mx.softmax(mx.concatenate(score_parts, axis=-1), axis=-1)
++        values = mx.stack(value_parts, axis=2)
++        context = mx.sum(attn[..., None] * values, axis=2)
++        return mx.sigmoid(self.recent_copy_gate.astype(x.dtype)) * context
++
+     def __call__(self, input_ids: mx.array) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+@@ -547,6 +589,7 @@
+         # calibrate logit-space entropy using fragmentation cues without forcing every
+         # block to spend parameters on those fixed features.
+         x = x + token_features @ self.token_feature_out_proj.astype(x.dtype)
++        x = x + self.recent_copy_context(x, x0)
+         return x
+ 
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -1330,2 +1330,4 @@
+         token_feature_lut=token_feature_lut,
++        recent_copy_window=args.recent_copy_window,
++        recent_copy_rank=args.recent_copy_rank,
+     )
+@@ -1369,3 +1371,4 @@
+         f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+-        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks}"
++        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
++        f"recent_copy_window:{args.recent_copy_window} recent_copy_rank:{args.recent_copy_rank}"
+     )
+apply_patch(auto_approved=true) exited 0 in 184ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index edf3f48ee813a4160c1926d5387820e905715d3e..d1bd19cecd5bdc8359c6a54664686ebe87cecf70
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -85,6 +85,8 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    recent_copy_window: int = int(os.environ.get("RECENT_COPY_WINDOW", 4))
++    recent_copy_rank: int = int(os.environ.get("RECENT_COPY_RANK", 16))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -130,7 +132,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,recent_copy",
+     ).split(",")
+     if pattern
+ )
+@@ -405,7 +407,7 @@
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, recent_copy_window: int, recent_copy_rank: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -415,9 +417,15 @@
+             raise ValueError(
+                 f"decoder_recurrence_tail_blocks must be positive, got {decoder_recurrence_tail_blocks}"
+             )
++        if recent_copy_window < 0:
++            raise ValueError(f"recent_copy_window must be non-negative, got {recent_copy_window}")
++        if recent_copy_rank <= 0:
++            raise ValueError(f"recent_copy_rank must be positive, got {recent_copy_rank}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.recent_copy_window = recent_copy_window
++        self.recent_copy_rank = recent_copy_rank
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+@@ -448,6 +456,14 @@
+             (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+             dtype=mx.float32,
+         )
++        self.recent_copy_query = (
++            mx.random.normal((dim, recent_copy_rank), dtype=mx.float32) * (1.0 / math.sqrt(dim))
++        )
++        self.recent_copy_key = (
++            mx.random.normal((dim, recent_copy_rank), dtype=mx.float32) * (1.0 / math.sqrt(dim))
++        )
++        self.recent_copy_pos_bias = mx.zeros((max(recent_copy_window, 1),), dtype=mx.float32)
++        self.recent_copy_gate = mx.array(-5.0, dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -487,6 +503,32 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
++    def recent_copy_context(self, x: mx.array, x0: mx.array) -> mx.array:
++        if self.recent_copy_window <= 0:
++            return mx.zeros_like(x)
++        q = rms_norm(x) @ self.recent_copy_query.astype(x.dtype)
++        k_base = rms_norm(x) @ self.recent_copy_key.astype(x.dtype)
++        score_parts: list[mx.array] = []
++        value_parts: list[mx.array] = []
++        positions = mx.arange(x.shape[1])[None, :, None]
++        neg_inf = mx.array(-1e9, dtype=x.dtype)
++        for offset in range(self.recent_copy_window):
++            if offset == 0:
++                shifted_k = k_base
++                shifted_v = x0
++            else:
++                shifted_k = mx.concatenate((mx.zeros_like(k_base[:, :offset, :]), k_base[:, :-offset, :]), axis=1)
++                shifted_v = mx.concatenate((mx.zeros_like(x0[:, :offset, :]), x0[:, :-offset, :]), axis=1)
++            valid = positions >= offset
++            score = mx.sum(q * shifted_k, axis=-1, keepdims=True) / math.sqrt(self.recent_copy_rank)
++            score = score + self.recent_copy_pos_bias[offset].astype(x.dtype)
++            score_parts.append(mx.where(valid, score, neg_inf))
++            value_parts.append(shifted_v)
++        attn = mx.softmax(mx.concatenate(score_parts, axis=-1), axis=-1)
++        values = mx.stack(value_parts, axis=2)
++        context = mx.sum(attn[..., None] * values, axis=2)
++        return mx.sigmoid(self.recent_copy_gate.astype(x.dtype)) * context
++
+     def __call__(self, input_ids: mx.array) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+@@ -547,6 +589,7 @@
+         # calibrate logit-space entropy using fragmentation cues without forcing every
+         # block to spend parameters on those fixed features.
+         x = x + token_features @ self.token_feature_out_proj.astype(x.dtype)
++        x = x + self.recent_copy_context(x, x0)
+         return x
+ 
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+@@ -1285,6 +1328,8 @@
+         decoder_recurrence_steps=args.decoder_recurrence_steps,
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
+         token_feature_lut=token_feature_lut,
++        recent_copy_window=args.recent_copy_window,
++        recent_copy_rank=args.recent_copy_rank,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -1324,7 +1369,8 @@
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+         f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+-        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks}"
++        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
++        f"recent_copy_window:{args.recent_copy_window} recent_copy_rank:{args.recent_copy_rank}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index edf3f48ee813a4160c1926d5387820e905715d3e..d1bd19cecd5bdc8359c6a54664686ebe87cecf70
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -85,6 +85,8 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    recent_copy_window: int = int(os.environ.get("RECENT_COPY_WINDOW", 4))
++    recent_copy_rank: int = int(os.environ.get("RECENT_COPY_RANK", 16))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -130,7 +132,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,recent_copy",
+     ).split(",")
+     if pattern
+ )
+@@ -405,7 +407,7 @@
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, recent_copy_window: int, recent_copy_rank: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -415,9 +417,15 @@
+             raise ValueError(
+                 f"decoder_recurrence_tail_blocks must be positive, got {decoder_recurrence_tail_blocks}"
+             )
++        if recent_copy_window < 0:
++            raise ValueError(f"recent_copy_window must be non-negative, got {recent_copy_window}")
++        if recent_copy_rank <= 0:
++            raise ValueError(f"recent_copy_rank must be positive, got {recent_copy_rank}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.recent_copy_window = recent_copy_window
++        self.recent_copy_rank = recent_copy_rank
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+@@ -448,6 +456,14 @@
+             (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+             dtype=mx.float32,
+         )
++        self.recent_copy_query = (
++            mx.random.normal((dim, recent_copy_rank), dtype=mx.float32) * (1.0 / math.sqrt(dim))
++        )
++        self.recent_copy_key = (
++            mx.random.normal((dim, recent_copy_rank), dtype=mx.float32) * (1.0 / math.sqrt(dim))
++        )
++        self.recent_copy_pos_bias = mx.zeros((max(recent_copy_window, 1),), dtype=mx.float32)
++        self.recent_copy_gate = mx.array(-5.0, dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -487,6 +503,32 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
++    def recent_copy_context(self, x: mx.array, x0: mx.array) -> mx.array:
++        if self.recent_copy_window <= 0:
++            return mx.zeros_like(x)
++        q = rms_norm(x) @ self.recent_copy_query.astype(x.dtype)
++        k_base = rms_norm(x) @ self.recent_copy_key.astype(x.dtype)
++        score_parts: list[mx.array] = []
++        value_parts: list[mx.array] = []
++        positions = mx.arange(x.shape[1])[None, :, None]
++        neg_inf = mx.array(-1e9, dtype=x.dtype)
++        for offset in range(self.recent_copy_window):
++            if offset == 0:
++                shifted_k = k_base
++                shifted_v = x0
++            else:
++                shifted_k = mx.concatenate((mx.zeros_like(k_base[:, :offset, :]), k_base[:, :-offset, :]), axis=1)
++                shifted_v = mx.concatenate((mx.zeros_like(x0[:, :offset, :]), x0[:, :-offset, :]), axis=1)
++            valid = positions >= offset
++            score = mx.sum(q * shifted_k, axis=-1, keepdims=True) / math.sqrt(self.recent_copy_rank)
++            score = score + self.recent_copy_pos_bias[offset].astype(x.dtype)
++            score_parts.append(mx.where(valid, score, neg_inf))
++            value_parts.append(shifted_v)
++        attn = mx.softmax(mx.concatenate(score_parts, axis=-1), axis=-1)
++        values = mx.stack(value_parts, axis=2)
++        context = mx.sum(attn[..., None] * values, axis=2)
++        return mx.sigmoid(self.recent_copy_gate.astype(x.dtype)) * context
++
+     def __call__(self, input_ids: mx.array) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+@@ -547,6 +589,7 @@
+         # calibrate logit-space entropy using fragmentation cues without forcing every
+         # block to spend parameters on those fixed features.
+         x = x + token_features @ self.token_feature_out_proj.astype(x.dtype)
++        x = x + self.recent_copy_context(x, x0)
+         return x
+ 
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+@@ -1285,6 +1328,8 @@
+         decoder_recurrence_steps=args.decoder_recurrence_steps,
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
+         token_feature_lut=token_feature_lut,
++        recent_copy_window=args.recent_copy_window,
++        recent_copy_rank=args.recent_copy_rank,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -1324,7 +1369,8 @@
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+         f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+-        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks}"
++        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
++        f"recent_copy_window:{args.recent_copy_window} recent_copy_rank:{args.recent_copy_rank}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+
+exec
+/bin/zsh -lc 'rg -n "recent_copy" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+88:    recent_copy_window: int = int(os.environ.get("RECENT_COPY_WINDOW", 4))
+89:    recent_copy_rank: int = int(os.environ.get("RECENT_COPY_RANK", 16))
+135:        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,recent_copy",
+410:                 token_feature_lut: np.ndarray, recent_copy_window: int, recent_copy_rank: int):
+420:        if recent_copy_window < 0:
+421:            raise ValueError(f"recent_copy_window must be non-negative, got {recent_copy_window}")
+422:        if recent_copy_rank <= 0:
+423:            raise ValueError(f"recent_copy_rank must be positive, got {recent_copy_rank}")
+427:        self.recent_copy_window = recent_copy_window
+428:        self.recent_copy_rank = recent_copy_rank
+459:        self.recent_copy_query = (
+460:            mx.random.normal((dim, recent_copy_rank), dtype=mx.float32) * (1.0 / math.sqrt(dim))
+462:        self.recent_copy_key = (
+463:            mx.random.normal((dim, recent_copy_rank), dtype=mx.float32) * (1.0 / math.sqrt(dim))
+465:        self.recent_copy_pos_bias = mx.zeros((max(recent_copy_window, 1),), dtype=mx.float32)
+466:        self.recent_copy_gate = mx.array(-5.0, dtype=mx.float32)
+506:    def recent_copy_context(self, x: mx.array, x0: mx.array) -> mx.array:
+507:        if self.recent_copy_window <= 0:
+509:        q = rms_norm(x) @ self.recent_copy_query.astype(x.dtype)
+510:        k_base = rms_norm(x) @ self.recent_copy_key.astype(x.dtype)
+exec
+/bin/zsh -lc "git diff -- train_gpt_mlx.py | sed -n '1,260p'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..d1bd19c 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -52,6 +52,9 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    diagnostic_max_batches: int = int(os.environ.get("DIAGNOSTIC_MAX_BATCHES", 16))
++    diagnostic_top_tokens: int = int(os.environ.get("DIAGNOSTIC_TOP_TOKENS", 12))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -80,6 +83,10 @@ class Hyperparameters:
+     logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
++    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
++    decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
+exec
+/bin/zsh -lc 'python3 -m py_compile train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 14ms:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index edf3f48ee813a4160c1926d5387820e905715d3e..d1bd19cecd5bdc8359c6a54664686ebe87cecf70
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -85,6 +85,8 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    recent_copy_window: int = int(os.environ.get("RECENT_COPY_WINDOW", 4))
++    recent_copy_rank: int = int(os.environ.get("RECENT_COPY_RANK", 16))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -130,7 +132,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,recent_copy",
+     ).split(",")
+     if pattern
+ )
+@@ -405,7 +407,7 @@
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, recent_copy_window: int, recent_copy_rank: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -415,9 +417,15 @@
+             raise ValueError(
+                 f"decoder_recurrence_tail_blocks must be positive, got {decoder_recurrence_tail_blocks}"
+             )
++        if recent_copy_window < 0:
++            raise ValueError(f"recent_copy_window must be non-negative, got {recent_copy_window}")
++        if recent_copy_rank <= 0:
++            raise ValueError(f"recent_copy_rank must be positive, got {recent_copy_rank}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.recent_copy_window = recent_copy_window
++        self.recent_copy_rank = recent_copy_rank
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+@@ -448,6 +456,14 @@
+             (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+             dtype=mx.float32,
+         )
++        self.recent_copy_query = (
++            mx.random.normal((dim, recent_copy_rank), dtype=mx.float32) * (1.0 / math.sqrt(dim))
++        )
++        self.recent_copy_key = (
++            mx.random.normal((dim, recent_copy_rank), dtype=mx.float32) * (1.0 / math.sqrt(dim))
++        )
++        self.recent_copy_pos_bias = mx.zeros((max(recent_copy_window, 1),), dtype=mx.float32)
++        self.recent_copy_gate = mx.array(-5.0, dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -487,6 +503,32 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
++    def recent_copy_context(self, x: mx.array, x0: mx.array) -> mx.array:
++        if self.recent_copy_window <= 0:
++            return mx.zeros_like(x)
++        q = rms_norm(x) @ self.recent_copy_query.astype(x.dtype)
++        k_base = rms_norm(x) @ self.recent_copy_key.astype(x.dtype)
++        score_parts: list[mx.array] = []
++        value_parts: list[mx.array] = []
++        positions = mx.arange(x.shape[1])[None, :, None]
++        neg_inf = mx.array(-1e9, dtype=x.dtype)
++        for offset in range(self.recent_copy_window):
++            if offset == 0:
++                shifted_k = k_base
++                shifted_v = x0
++            else:
++                shifted_k = mx.concatenate((mx.zeros_like(k_base[:, :offset, :]), k_base[:, :-offset, :]), axis=1)
++                shifted_v = mx.concatenate((mx.zeros_like(x0[:, :offset, :]), x0[:, :-offset, :]), axis=1)
++            valid = positions >= offset
++            score = mx.sum(q * shifted_k, axis=-1, keepdims=True) / math.sqrt(self.recent_copy_rank)
++            score = score + self.recent_copy_pos_bias[offset].astype(x.dtype)
++            score_parts.append(mx.where(valid, score, neg_inf))
++            value_parts.append(shifted_v)
++        attn = mx.softmax(mx.concatenate(score_parts, axis=-1), axis=-1)
++        values = mx.stack(value_parts, axis=2)
++        context = mx.sum(attn[..., None] * values, axis=2)
++        return mx.sigmoid(self.recent_copy_gate.astype(x.dtype)) * context
++
+     def __call__(self, input_ids: mx.array) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+@@ -547,6 +589,7 @@
+         # calibrate logit-space entropy using fragmentation cues without forcing every
+         # block to spend parameters on those fixed features.
+         x = x + token_features @ self.token_feature_out_proj.astype(x.dtype)
++        x = x + self.recent_copy_context(x, x0)
+         return x
+ 
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+@@ -1285,6 +1328,8 @@
+         decoder_recurrence_steps=args.decoder_recurrence_steps,
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
+         token_feature_lut=token_feature_lut,
++        recent_copy_window=args.recent_copy_window,
++        recent_copy_rank=args.recent_copy_rank,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -1324,7 +1369,8 @@
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+         f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+-        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks}"
++        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
++        f"recent_copy_window:{args.recent_copy_window} recent_copy_rank:{args.recent_copy_rank}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index edf3f48ee813a4160c1926d5387820e905715d3e..d1bd19cecd5bdc8359c6a54664686ebe87cecf70
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -85,6 +85,8 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    recent_copy_window: int = int(os.environ.get("RECENT_COPY_WINDOW", 4))
++    recent_copy_rank: int = int(os.environ.get("RECENT_COPY_RANK", 16))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -130,7 +132,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,recent_copy",
+     ).split(",")
+     if pattern
+ )
+@@ -405,7 +407,7 @@
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, recent_copy_window: int, recent_copy_rank: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -415,9 +417,15 @@
+             raise ValueError(
+                 f"decoder_recurrence_tail_blocks must be positive, got {decoder_recurrence_tail_blocks}"
+             )
++        if recent_copy_window < 0:
++            raise ValueError(f"recent_copy_window must be non-negative, got {recent_copy_window}")
++        if recent_copy_rank <= 0:
++            raise ValueError(f"recent_copy_rank must be positive, got {recent_copy_rank}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.recent_copy_window = recent_copy_window
++        self.recent_copy_rank = recent_copy_rank
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+@@ -448,6 +456,14 @@
+             (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+             dtype=mx.float32,
+         )
++        self.recent_copy_query = (
++            mx.random.normal((dim, recent_copy_rank), dtype=mx.float32) * (1.0 / math.sqrt(dim))
++        )
++        self.recent_copy_key = (
++            mx.random.normal((dim, recent_copy_rank), dtype=mx.float32) * (1.0 / math.sqrt(dim))
++        )
++        self.recent_copy_pos_bias = mx.zeros((max(recent_copy_window, 1),), dtype=mx.float32)
++        self.recent_copy_gate = mx.array(-5.0, dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -487,6 +503,32 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
++    def recent_copy_context(self, x: mx.array, x0: mx.array) -> mx.array:
++        if self.recent_copy_window <= 0:
++            return mx.zeros_like(x)
++        q = rms_norm(x) @ self.recent_copy_query.astype(x.dtype)
++        k_base = rms_norm(x) @ self.recent_copy_key.astype(x.dtype)
++        score_parts: list[mx.array] = []
++        value_parts: list[mx.array] = []
++        positions = mx.arange(x.shape[1])[None, :, None]
++        neg_inf = mx.array(-1e9, dtype=x.dtype)
++        for offset in range(self.recent_copy_window):
++            if offset == 0:
++                shifted_k = k_base
++                shifted_v = x0
++            else:
++                shifted_k = mx.concatenate((mx.zeros_like(k_base[:, :offset, :]), k_base[:, :-offset, :]), axis=1)
++                shifted_v = mx.concatenate((mx.zeros_like(x0[:, :offset, :]), x0[:, :-offset, :]), axis=1)
++            valid = positions >= offset
++            score = mx.sum(q * shifted_k, axis=-1, keepdims=True) / math.sqrt(self.recent_copy_rank)
++            score = score + self.recent_copy_pos_bias[offset].astype(x.dtype)
++            score_parts.append(mx.where(valid, score, neg_inf))
++            value_parts.append(shifted_v)
++        attn = mx.softmax(mx.concatenate(score_parts, axis=-1), axis=-1)
++        values = mx.stack(value_parts, axis=2)
++        context = mx.sum(attn[..., None] * values, axis=2)
++        return mx.sigmoid(self.recent_copy_gate.astype(x.dtype)) * context
++
+     def __call__(self, input_ids: mx.array) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+@@ -547,6 +589,7 @@
+         # calibrate logit-space entropy using fragmentation cues without forcing every
+         # block to spend parameters on those fixed features.
+         x = x + token_features @ self.token_feature_out_proj.astype(x.dtype)
++        x = x + self.recent_copy_context(x, x0)
+         return x
+ 
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+@@ -1285,6 +1328,8 @@
+         decoder_recurrence_steps=args.decoder_recurrence_steps,
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
+         token_feature_lut=token_feature_lut,
++        recent_copy_window=args.recent_copy_window,
++        recent_copy_rank=args.recent_copy_rank,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -1324,7 +1369,8 @@
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+         f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+-        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks}"
++        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
++        f"recent_copy_window:{args.recent_copy_window} recent_copy_rank:{args.recent_copy_rank}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+
+exec
+/bin/zsh -lc 'git status --short train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+ M train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index edf3f48ee813a4160c1926d5387820e905715d3e..d1bd19cecd5bdc8359c6a54664686ebe87cecf70
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -85,6 +85,8 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    recent_copy_window: int = int(os.environ.get("RECENT_COPY_WINDOW", 4))
++    recent_copy_rank: int = int(os.environ.get("RECENT_COPY_RANK", 16))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -130,7 +132,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,recent_copy",
+     ).split(",")
+     if pattern
+ )
+@@ -405,7 +407,7 @@
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, recent_copy_window: int, recent_copy_rank: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -415,9 +417,15 @@
+             raise ValueError(
+                 f"decoder_recurrence_tail_blocks must be positive, got {decoder_recurrence_tail_blocks}"
+             )
++        if recent_copy_window < 0:
++            raise ValueError(f"recent_copy_window must be non-negative, got {recent_copy_window}")
++        if recent_copy_rank <= 0:
++            raise ValueError(f"recent_copy_rank must be positive, got {recent_copy_rank}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.recent_copy_window = recent_copy_window
++        self.recent_copy_rank = recent_copy_rank
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+@@ -448,6 +456,14 @@
+             (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+             dtype=mx.float32,
+         )
++        self.recent_copy_query = (
++            mx.random.normal((dim, recent_copy_rank), dtype=mx.float32) * (1.0 / math.sqrt(dim))
++        )
++        self.recent_copy_key = (
++            mx.random.normal((dim, recent_copy_rank), dtype=mx.float32) * (1.0 / math.sqrt(dim))
++        )
++        self.recent_copy_pos_bias = mx.zeros((max(recent_copy_window, 1),), dtype=mx.float32)
++        self.recent_copy_gate = mx.array(-5.0, dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -487,6 +503,32 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
++    def recent_copy_context(self, x: mx.array, x0: mx.array) -> mx.array:
++        if self.recent_copy_window <= 0:
++            return mx.zeros_like(x)
++        q = rms_norm(x) @ self.recent_copy_query.astype(x.dtype)
++        k_base = rms_norm(x) @ self.recent_copy_key.astype(x.dtype)
++        score_parts: list[mx.array] = []
++        value_parts: list[mx.array] = []
++        positions = mx.arange(x.shape[1])[None, :, None]
++        neg_inf = mx.array(-1e9, dtype=x.dtype)
++        for offset in range(self.recent_copy_window):
++            if offset == 0:
++                shifted_k = k_base
++                shifted_v = x0
++            else:
++                shifted_k = mx.concatenate((mx.zeros_like(k_base[:, :offset, :]), k_base[:, :-offset, :]), axis=1)
++                shifted_v = mx.concatenate((mx.zeros_like(x0[:, :offset, :]), x0[:, :-offset, :]), axis=1)
++            valid = positions >= offset
++            score = mx.sum(q * shifted_k, axis=-1, keepdims=True) / math.sqrt(self.recent_copy_rank)
++            score = score + self.recent_copy_pos_bias[offset].astype(x.dtype)
++            score_parts.append(mx.where(valid, score, neg_inf))
++            value_parts.append(shifted_v)
++        attn = mx.softmax(mx.concatenate(score_parts, axis=-1), axis=-1)
++        values = mx.stack(value_parts, axis=2)
++        context = mx.sum(attn[..., None] * values, axis=2)
++        return mx.sigmoid(self.recent_copy_gate.astype(x.dtype)) * context
++
+     def __call__(self, input_ids: mx.array) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+@@ -547,6 +589,7 @@
+         # calibrate logit-space entropy using fragmentation cues without forcing every
+         # block to spend parameters on those fixed features.
+         x = x + token_features @ self.token_feature_out_proj.astype(x.dtype)
++        x = x + self.recent_copy_context(x, x0)
+         return x
+ 
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+@@ -1285,6 +1328,8 @@
+         decoder_recurrence_steps=args.decoder_recurrence_steps,
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
+         token_feature_lut=token_feature_lut,
++        recent_copy_window=args.recent_copy_window,
++        recent_copy_rank=args.recent_copy_rank,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -1324,7 +1369,8 @@
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+         f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+-        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks}"
++        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
++        f"recent_copy_window:{args.recent_copy_window} recent_copy_rank:{args.recent_copy_rank}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+
+codex
+{"idea_family":"architecture_non_recurrent","research_summary":"Checked local loop history in autoresearch/results.tsv and the record READMEs for LoRA TTT, SlidingWindowEval, and the 10-layer Muon/FP16 stack. That review suggested the strongest local signal is short-range lexical reuse, but prior MLX attempts were either eval-only token-count caches, a low-rank bigram head, or a crashed recent-copy bias. I also ran a short targeted web search for neural-cache / pointer-style LM ideas; despite noisy search results, it reinforced using a trained local copy mechanism rather than another eval-only cache. Based on that, I added a bounded recent-token lexical attention path at the LM head that mixes the last 4 token embeddings with a tiny low-rank query/key scorer.","research_queries":["autoresearch/results.tsv recent best rows and prior loop attempts","records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","site:arxiv.org pointer sentinel mixture models language modeling arXiv","site:arxiv.org copy mechanism transformer language model local repetition arXiv","site:arxiv.org neural cache model language models arXiv"],"description":"loop:recent_copy_attn4r16","hypothesis":"FineWeb has bursty local repetition that the best eval-only recent-token cache already exposed, but the current model only has fixed previous-token shifts and a bigram-style lexical bias. A tiny trained recent-copy attention path over the last 4 token embeddings should let the model internalize short-range copy/reuse behavior for punctuation, quotes, and fragmented continuation pieces without needing eval-only machinery or many extra parameters.","novelty_vs_prior_art":"This is not the existing eval-time recent cache, not LoRA TTT, and not the earlier crashed recent_copy_feat4 bias. It is a train-time-consistent, low-rank local lexical attention residual at the LM head: the scorer uses learned hidden-state queries/keys, but the values are recent token embeddings so the tied head can express copy behavior cheaply.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index edf3f48ee813a4160c1926d5387820e905715d3e..d1bd19cecd5bdc8359c6a54664686ebe87cecf70
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -85,6 +85,8 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    recent_copy_window: int = int(os.environ.get("RECENT_COPY_WINDOW", 4))
++    recent_copy_rank: int = int(os.environ.get("RECENT_COPY_RANK", 16))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -130,7 +132,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,recent_copy",
+     ).split(",")
+     if pattern
+ )
+@@ -405,7 +407,7 @@
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+-                 token_feature_lut: np.ndarray):
++                 token_feature_lut: np.ndarray, recent_copy_window: int, recent_copy_rank: int):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -415,9 +417,15 @@
+             raise ValueError(
+                 f"decoder_recurrence_tail_blocks must be positive, got {decoder_recurrence_tail_blocks}"
+             )
++        if recent_copy_window < 0:
++            raise ValueError(f"recent_copy_window must be non-negative, got {recent_copy_window}")
++        if recent_copy_rank <= 0:
++            raise ValueError(f"recent_copy_rank must be positive, got {recent_copy_rank}")
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.recent_copy_window = recent_copy_window
++        self.recent_copy_rank = recent_copy_rank
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.token_feature_lut = mx.array(token_feature_lut, dtype=COMPUTE_DTYPE)
+@@ -448,6 +456,14 @@
+             (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+             dtype=mx.float32,
+         )
++        self.recent_copy_query = (
++            mx.random.normal((dim, recent_copy_rank), dtype=mx.float32) * (1.0 / math.sqrt(dim))
++        )
++        self.recent_copy_key = (
++            mx.random.normal((dim, recent_copy_rank), dtype=mx.float32) * (1.0 / math.sqrt(dim))
++        )
++        self.recent_copy_pos_bias = mx.zeros((max(recent_copy_window, 1),), dtype=mx.float32)
++        self.recent_copy_gate = mx.array(-5.0, dtype=mx.float32)
+         self.blocks = [
+             Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+             for i in range(num_layers)
+@@ -487,6 +503,32 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
++    def recent_copy_context(self, x: mx.array, x0: mx.array) -> mx.array:
++        if self.recent_copy_window <= 0:
++            return mx.zeros_like(x)
++        q = rms_norm(x) @ self.recent_copy_query.astype(x.dtype)
++        k_base = rms_norm(x) @ self.recent_copy_key.astype(x.dtype)
++        score_parts: list[mx.array] = []
++        value_parts: list[mx.array] = []
++        positions = mx.arange(x.shape[1])[None, :, None]
++        neg_inf = mx.array(-1e9, dtype=x.dtype)
++        for offset in range(self.recent_copy_window):
++            if offset == 0:
++                shifted_k = k_base
++                shifted_v = x0
++            else:
++                shifted_k = mx.concatenate((mx.zeros_like(k_base[:, :offset, :]), k_base[:, :-offset, :]), axis=1)
++                shifted_v = mx.concatenate((mx.zeros_like(x0[:, :offset, :]), x0[:, :-offset, :]), axis=1)
++            valid = positions >= offset
++            score = mx.sum(q * shifted_k, axis=-1, keepdims=True) / math.sqrt(self.recent_copy_rank)
++            score = score + self.recent_copy_pos_bias[offset].astype(x.dtype)
++            score_parts.append(mx.where(valid, score, neg_inf))
++            value_parts.append(shifted_v)
++        attn = mx.softmax(mx.concatenate(score_parts, axis=-1), axis=-1)
++        values = mx.stack(value_parts, axis=2)
++        context = mx.sum(attn[..., None] * values, axis=2)
++        return mx.sigmoid(self.recent_copy_gate.astype(x.dtype)) * context
++
+     def __call__(self, input_ids: mx.array) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         token_features, prev_token_features = self.token_features_with_prev(input_ids, x.dtype)
+@@ -547,6 +589,7 @@
+         # calibrate logit-space entropy using fragmentation cues without forcing every
+         # block to spend parameters on those fixed features.
+         x = x + token_features @ self.token_feature_out_proj.astype(x.dtype)
++        x = x + self.recent_copy_context(x, x0)
+         return x
+ 
+     def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+@@ -1285,6 +1328,8 @@
+         decoder_recurrence_steps=args.decoder_recurrence_steps,
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
+         token_feature_lut=token_feature_lut,
++        recent_copy_window=args.recent_copy_window,
++        recent_copy_rank=args.recent_copy_rank,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -1324,7 +1369,8 @@
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+         f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+-        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks}"
++        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
++        f"recent_copy_window:{args.recent_copy_window} recent_copy_rank:{args.recent_copy_rank}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+
+tokens used
+84,407
+{"idea_family":"architecture_non_recurrent","research_summary":"Checked local loop history in autoresearch/results.tsv and the record READMEs for LoRA TTT, SlidingWindowEval, and the 10-layer Muon/FP16 stack. That review suggested the strongest local signal is short-range lexical reuse, but prior MLX attempts were either eval-only token-count caches, a low-rank bigram head, or a crashed recent-copy bias. I also ran a short targeted web search for neural-cache / pointer-style LM ideas; despite noisy search results, it reinforced using a trained local copy mechanism rather than another eval-only cache. Based on that, I added a bounded recent-token lexical attention path at the LM head that mixes the last 4 token embeddings with a tiny low-rank query/key scorer.","research_queries":["autoresearch/results.tsv recent best rows and prior loop attempts","records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","site:arxiv.org pointer sentinel mixture models language modeling arXiv","site:arxiv.org copy mechanism transformer language model local repetition arXiv","site:arxiv.org neural cache model language models arXiv"],"description":"loop:recent_copy_attn4r16","hypothesis":"FineWeb has bursty local repetition that the best eval-only recent-token cache already exposed, but the current model only has fixed previous-token shifts and a bigram-style lexical bias. A tiny trained recent-copy attention path over the last 4 token embeddings should let the model internalize short-range copy/reuse behavior for punctuation, quotes, and fragmented continuation pieces without needing eval-only machinery or many extra parameters.","novelty_vs_prior_art":"This is not the existing eval-time recent cache, not LoRA TTT, and not the earlier crashed recent_copy_feat4 bias. It is a train-time-consistent, low-rank local lexical attention residual at the LM head: the scorer uses learned hidden-state queries/keys, but the values are recent token embeddings so the tied head can express copy behavior cheaply.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}

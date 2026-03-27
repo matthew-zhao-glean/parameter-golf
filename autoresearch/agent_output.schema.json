@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "idea_family": {
+      "type": "string",
+      "enum": [
+        "recurrence",
+        "test_time_compute",
+        "compression_tokenizer",
+        "optimizer_schedule",
+        "architecture_non_recurrent",
+        "evaluation",
+        "other"
+      ],
+      "description": "High-level research family for this experiment."
+    },
+    "research_summary": {
+      "type": "string",
+      "description": "Short summary of local prior-art review and any external search findings that informed this iteration."
+    },
+    "research_queries": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Optional list of web queries or local topics checked before proposing the edit."
+    },
+    "description": {
+      "type": "string",
+      "description": "Short experiment label safe to place in a TSV description field."
+    },
+    "hypothesis": {
+      "type": "string",
+      "description": "One or two sentences explaining why this idea might improve the metric."
+    },
+    "novelty_vs_prior_art": {
+      "type": "string",
+      "description": "Short note describing why this differs from known prior art."
+    },
+    "files_touched": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  },
+  "required": ["idea_family", "research_summary", "research_queries", "description", "hypothesis", "novelty_vs_prior_art", "files_touched"]
+}

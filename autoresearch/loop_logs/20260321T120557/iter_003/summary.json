@@ -1,0 +1,32 @@
+{
+  "iteration": 3,
+  "idea_family": "architecture_non_recurrent",
+  "description": "loop:loop:token_resid_gate",
+  "hypothesis": "The current per-block residual mix can only pull every token in a channel equally toward the original embedding state. Adding a zero-init token-conditioned gate on that lexical residual path should let the model preserve raw token identity only where it helps, improving compression without adding any matrix weights or changing initialization behavior.",
+  "novelty_vs_prior_art": "This is distinct from the existing global resid_mix, previous-token embedding shortcut, and skip-token gate: it gates the same-token x0 residual inside every block on a per-token basis, rather than adding another recurrent path, optimizer tweak, or previous-token feature.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "SCALAR_LR": "0.0428"
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.9467341,
+    "artifact_bytes": 7300538,
+    "log_path": "autoresearch/logs/mlx_20260321t193939z.log"
+  },
+  "score": {
+    "composite": 1.9467341,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.0,
+    "family_bonus": 0.0
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 10000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}

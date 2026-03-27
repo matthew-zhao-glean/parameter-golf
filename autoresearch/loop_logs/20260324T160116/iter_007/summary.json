@@ -1,0 +1,29 @@
+{
+  "iteration": 7,
+  "idea_family": "test_time_compute",
+  "research_summary": "Checked the current loop history in `autoresearch/results.tsv`, the active diagnostics/failure exploration, and the local record READMEs for LoRA TTT, sliding-window eval, and the non-record long-train baseline. The diagnostics are concentrated in sparse hard predecessor contexts (`named_entity_or_titlecase`, `byte_fallback`, `digit_transition`, punctuation/non-alpha buckets), while the existing eval stack already gets value from exact previous-token and continuous caches. I also did a short targeted arXiv search around continuous/neural cache and class-based cache ideas; the useful takeaway was to keep the move narrow and hierarchical rather than add a broad new adaptation path. That led to a bounded hybrid: retain the exact prev-token cache, but add a compact tokenizer-class backoff only for sparse hard contexts where exact counts are weakest.",
+  "research_queries": [
+    "autoresearch/results.tsv recent best and failed runs",
+    "records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md",
+    "records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md",
+    "Improving Neural Language Models with a Continuous Cache arXiv",
+    "class-based language model cache interpolation arXiv"
+  ],
+  "description": "loop:loop:prevcache_bucket_backoff",
+  "hypothesis": "The exact previous-token cache is strong when counts are dense, but it goes sparse exactly on the current hard cases: titlecase/entity fragments, byte fallbacks, digit transitions, and punctuation-heavy boundaries. A hierarchical backoff from exact previous-token identity to a compact tokenizer-derived predecessor bucket should share evidence across those rare contexts during evaluation, improving bpb with no training-cost increase and negligible artifact impact.",
+  "novelty_vs_prior_art": "This is not the earlier rejected coarse feature-cache idea and not a generic continuous-cache tweak. The new path is a count-adaptive hierarchical interpolation inside the existing symbolic prev-token cache: exact identity remains primary, while a compact 8-bit predecessor bucket only backs off on sparse hard contexts. That makes it narrower, cheaper, and more targeted to the current diagnostics than adding a separate broad eval-time cache.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "parent_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "child_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "result": {
+    "status": "protected_region_modified",
+    "val_bpb": 0.0,
+    "artifact_bytes": 0,
+    "log_path": ""
+  },
+  "diagnostics_headline": "",
+  "decision": "revert"
+}

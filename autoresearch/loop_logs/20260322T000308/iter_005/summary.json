@@ -1,0 +1,43 @@
+{
+  "iteration": 5,
+  "idea_family": "evaluation",
+  "research_summary": "Checked local prior art first: the current loop history shows two recent evaluation attempts failed (`uncertain_eval_tail`, `eval_prefix_rescore256`), while the records README for LoRA TTT reports a meaningful gain from document-isolated evaluation and the SlidingWindowEval README attributes large gains to giving each scored token more relevant left context. I also did a short targeted web pass on packed/document-bounded attention masks and selective eval compute; the useful takeaway was not a new algorithm but support for the basic premise that context quality matters more than naive flat-stream chunking. That pushed this iteration toward a bounded, correctness-oriented eval change instead of another compression-tokenizer tweak or another speculative recurrence refinement.",
+  "research_queries": [
+    "records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md",
+    "records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md",
+    "autoresearch/results.tsv recent loop rows",
+    "packed sequence transformer attention mask document boundaries training language model arxiv",
+    "sequence packing document boundary attention mask language model training arxiv",
+    "MLX scaled_dot_product_attention mask array docs"
+  ],
+  "description": "loop:loop:doc_causal_eval",
+  "hypothesis": "The current MLX validator scores each non-overlapping 1024-token block as a flat stream, so tokens that appear after a BOS inside the block can still attend to irrelevant tokens from the previous document. Applying a BOS-aware document-causal mask during evaluation should recover some of the doc-isolated context gain seen in prior art, improving challenge-valid val_bpb without changing train cost or artifact bytes.",
+  "novelty_vs_prior_art": "This is not full sliding-window eval and not LoRA TTT. It is a cheaper middle ground: keep the existing batched non-overlapping evaluation, but make attention respect document boundaries inside each block via a BOS-derived causal mask. That targets cross-document contamination directly rather than spending extra passes or extra trainable test-time compute.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "SCALAR_LR": "0.045796"
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.92567168,
+    "artifact_bytes": 7273192,
+    "log_path": "autoresearch/logs/mlx_20260322t133552z.log"
+  },
+  "diagnostics_headline": "No diagnostics available.",
+  "score": {
+    "composite": 1.93567168,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.01,
+    "family_bonus": 0.0
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 12000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}

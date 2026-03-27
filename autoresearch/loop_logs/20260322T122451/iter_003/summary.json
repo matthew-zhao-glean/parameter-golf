@@ -1,0 +1,41 @@
+{
+  "iteration": 3,
+  "idea_family": "evaluation",
+  "research_summary": "Checked local loop history in autoresearch/results.tsv and the current train_gpt_mlx.py, then reviewed records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md for document-isolated evaluation and records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md for sliding-window gains. I also did a short targeted arXiv search and used Shortformer as supporting evidence for the early-token-cursing/sliding-window rationale. With no diagnostics available and the last best run already coming from tokenizer metadata, I chose to rotate to the evaluation family and fix the earlier failed prefix-rescore direction by implementing exact per-token losses plus BOS-delimited sliding-window suffix scoring, rather than another tokenizer-feature tweak.",
+  "research_queries": [
+    "autoresearch/results.tsv current best and recent loop attempts",
+    "records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md",
+    "train_gpt_mlx.py eval_val and loss paths",
+    "arXiv Shortformer sliding window evaluation perplexity longer context language modeling"
+  ],
+  "description": "loop:loop:doc_slide_eval256",
+  "hypothesis": "The current MLX validator still scores many tokens with artificially short left context and can leak context handling across document boundaries. Switching to BOS-delimited sliding-window evaluation with exact suffix rescoring should recover context for early tokens without double-counting, improving challenge-valid val_bpb more reliably than the earlier prefix-rescore attempt.",
+  "novelty_vs_prior_art": "This is not a plain clone of prior sliding-window eval: it combines document segmentation from the LoRA-TTT line of work with stride-based suffix rescoring inside each BOS-delimited document, and it uses exact per-token MLX losses instead of the earlier partial-prefix rescue scheme that already underperformed locally.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "SCALAR_LR": "0.045796"
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.95635756,
+    "artifact_bytes": 7306979,
+    "log_path": "autoresearch/logs/mlx_20260322t220450z.log"
+  },
+  "diagnostics_headline": "No diagnostics available.",
+  "score": {
+    "composite": 1.96635756,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.01,
+    "family_bonus": 0.0
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 12000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}

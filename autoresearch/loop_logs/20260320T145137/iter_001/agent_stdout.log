@@ -1,0 +1,437 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d0d3b-8486-7251-a618-8ee9b39f7e8d
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 1/3
+- Current best local result: val_bpb=2.16991185 description=loop:loop:last_block_recur1 artifact_bytes=7078014.
+
+Recent local results:
+- 2026-03-20T10:32:57+00:00 desc=baseline local mlx val_bpb=8.280699 status=keep artifact=5141583
+- 2026-03-20T19:50:51+00:00 desc=baseline local mlx fast val_bpb=2.171659 status=keep artifact=7077574
+- 2026-03-20T21:03:20+00:00 desc=loop:recur6_shared_core val_bpb=0.000000 status=crash artifact=51688
+- 2026-03-20T21:18:06+00:00 desc=loop:skip_rms_norm val_bpb=2.186455 status=keep artifact=7090798
+- 2026-03-20T21:34:12+00:00 desc=loop:loop:last_block_recur1 val_bpb=2.169912 status=keep artifact=7078014
+
+Prior loop attempts:
+- desc=loop:recur6_shared_core decision=revert status=crash val_bpb=0.000000 hypothesis=Tie the heavy attention and MLP matrices across depth by reusing a 6-block core over 9 effective layers, while keeping per-layer residual-mix and scale tensors. This should improve quality per artifact byte by adding effective depth recurrence without collapsing all layer-specific behavior. crash_excerpt=Traceback (most recent call last): | RuntimeError: std::bad_cast
+- desc=loop:skip_rms_norm decision=revert status=keep val_bpb=2.186455 hypothesis=Normalize encoder-to-decoder skip activations with RMSNorm before applying the learned skip weights. This should make the U-Net-style skip path more stable across depth and reduce the burden on per-channel skip gates to compensate for activation scale drift, improving parameter efficiency at essentially zero artifact cost.
+- desc=loop:loop:last_block_recur1 decision=keep status=keep val_bpb=2.169912 hypothesis=Add one zero-initialized recurrent refinement pass over the final decoder block, gated by a learned vector. This keeps the model exactly at baseline at initialization, adds negligible parameters, and tests whether a small amount of extra shared-depth compute improves local MLX quality without the instability of fully shared-core recurrence.
+
+Instructions for this iteration:
+1. Inspect the target file and current results.
+2. Make exactly one coherent improvement attempt in the target file.
+3. Do not run training yourself. The controller will run the experiment after you finish editing.
+4. Do not modify files outside the target file.
+5. Do not edit the autoresearch scripts or prompt files.
+6. Keep the change bounded and explain why it is novel relative to existing prior art.
+7. Avoid repeating prior failed ideas unless you are explicitly fixing the failure mode and can state how.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment.
+
+mcp: glean_default starting
+2026-03-20T21:51:38.066819Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer resource_metadata=\"https://scio-prod-be.glean.com/.well-known/oauth-protected-resource/mcp/default\", error=\"invalid_token\", error_description=\"Authentication required\"" })
+mcp: glean_default failed: The glean_default MCP server is not logged in. Run `codex mcp login glean_default`.
+mcp startup: failed: glean_default
+exec
+/bin/zsh -lc "sed -n '261,520p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '1,260p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc 'rg -n "recur|loop|skip|RMSNorm|class|def forward|last_block|shared" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 2ms:
+        self,
+        pattern: str,
+        log_fn: Callable[[str], None] | None = None,
+        dataset_name: str = "",
+    ):
+        self.stream = TokenStream(pattern, log_fn=log_fn, dataset_name=dataset_name)
+
+    def next_batch(self, batch_tokens: int, seq_len: int) -> tuple[mx.array, mx.array]:
+        usable = (batch_tokens // seq_len) * seq_len
+        if usable <= 0:
+            raise ValueError(f"token budget too small for seq_len={seq_len}")
+        chunk = self.stream.take(usable + 1)
+        x = chunk[:-1].reshape(-1, seq_len)
+        y = chunk[1:].reshape(-1, seq_len)
+        return mx.array(x, dtype=mx.int32), mx.array(y, dtype=mx.int32)
+
+
+# ==============================================================================
+# MODEL BLOCKS
+# ==============================================================================
+ succeeded in 2ms:
+43:class Hyperparameters:
+50:    # Training loop. These defaults now mirror train_gpt.py on a single process.
+84:    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+129:        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,recur_scale,recur_scales",
+217:class TokenStream:
+259:class TokenLoader:
+282:class CastedLinear(nn.Module):
+291:class RMSNormNoWeight(nn.Module):
+292:    # MLX module wrapper around the functional RMSNorm helper so it composes nicely in blocks.
+297:class CausalSelfAttention(nn.Module):
+299:    # - RMSNorm on q and k before attention
+343:class MLP(nn.Module):
+356:class Block(nn.Module):
+367:        self.attn_norm = RMSNormNoWeight()
+368:        self.mlp_norm = RMSNormNoWeight()
+384:class GPT(nn.Module):
+385:    # - token embedding + RMSNorm
+386:    # - encoder half accumulates skip tensors
+387:    # - decoder half consumes reversed skips with learned skip_weights
+388:    # - optional zero-init recurrence on the final decoder block for extra depth per parameter
+ succeeded in 2ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+
+exec
+/bin/zsh -lc "sed -n '520,1040p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+            learning_rate=args.tied_embed_lr,
+            betas=[args.beta1, args.beta2],
+            eps=args.adam_eps,
+            bias_correction=True,
+        )
+        self.adam_scalar = optim.Adam(
+            learning_rate=args.scalar_lr,
+            betas=[args.beta1, args.beta2],
+            eps=args.adam_eps,
+            bias_correction=True,
+        )
+
+    def step(self, model: GPT, grads_tree: dict, step: int, lr_mul: float) -> None:
+        params = dict(tree_flatten(model.parameters()))
+        grads = dict(tree_flatten(grads_tree))
+        updated = dict(params)
+
+        updated.update(self.muon.step(params, grads, step=step, lr_mul=lr_mul))
+
+        self.adam_embed.learning_rate = self.args.tied_embed_lr * lr_mul
+exec
+/bin/zsh -lc "rg -n \"decoder_recurrence_steps|architecture_desc|experiment|model = GPT|Hyperparameters\\(|argparse|description\" train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+84:    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+392:                 qk_gain_init: float, decoder_recurrence_steps: int):
+396:        if decoder_recurrence_steps < 0:
+397:            raise ValueError(f"decoder_recurrence_steps must be non-negative, got {decoder_recurrence_steps}")
+400:        self.decoder_recurrence_steps = decoder_recurrence_steps
+440:        if self.decoder_recurrence_steps:
+443:            for _ in range(self.decoder_recurrence_steps):
+858:    args = Hyperparameters()
+906:    model = GPT(
+918:        decoder_recurrence_steps=args.decoder_recurrence_steps,
+957:        f"decoder_recurrence_steps:{args.decoder_recurrence_steps}"
+exec
+/bin/zsh -lc "sed -n '1040,1180p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+                    f"train_time:{train_time_ms:.0f}ms step_avg:{train_time_ms / max(step, 1):.2f}ms"
+                )
+            t0 = time.perf_counter()
+        if last_step:
+            if stop_after_step is not None and step < args.iterations:
+                log(f"stopping_early: wallclock_cap train_time:{train_time_ms:.0f}ms step:{step}/{args.iterations}")
+            break
+
+        lr_mul = args.lr_mul(step, train_time_ms + 1000.0 * (time.perf_counter() - t0))
+        step_t0 = time.perf_counter()
+
+        accum: dict[str, mx.array] | None = None
+        train_loss = mx.array(0.0, dtype=mx.float32)
+        grad_scale = 1.0 / args.grad_accum_steps
+        for _ in range(args.grad_accum_steps):
+            loss, grads = loss_and_grad_chunked(args, train_loader, compiled_loss_and_grad)
+            accum = accumulate_flat_grads(accum, grads, grad_scale)
+            train_loss = train_loss + loss.astype(mx.float32) * grad_scale
+            if args.mlx_eager_eval:
+                mx.eval(train_loss, accum)  # materialize each microbatch to cap peak memory
+Plan update
+I found a concrete bug in the MLX optimizer split: top-level control tensors like `recur_scale` are not assigned to any optimizer group, so the added recurrent path is effectively frozen. I’m fixing that optimizer grouping only, keeping the change bounded to one coherent improvement attempt.
+  → Patch optimizer scalar parameter selection so top-level control tensors train
+  • Sanity-check the updated file for the relevant diff
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -514,3 +514,7 @@
+             for k, p in params.items()
+-            if k == "skip_weights" or (k.startswith("blocks.") and (p.ndim < 2 or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)))
++            if (
++                k == "skip_weights"
++                or (not k.startswith("blocks.") and p.ndim < 2 and any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS))
++                or (k.startswith("blocks.") and (p.ndim < 2 or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)))
++            )
+         ]
+apply_patch(auto_approved=true) exited 0 in 93ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 83a6a2b7dae587c17cef0a283e60e627b72d1b29..2d82a55b6c2d653829dbca0722ec58af157c76d3
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -512,7 +512,11 @@
+         self.scalar_keys = [
+             k
+             for k, p in params.items()
+-            if k == "skip_weights" or (k.startswith("blocks.") and (p.ndim < 2 or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)))
++            if (
++                k == "skip_weights"
++                or (not k.startswith("blocks.") and p.ndim < 2 and any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS))
++                or (k.startswith("blocks.") and (p.ndim < 2 or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)))
++            )
+         ]
+ 
+         self.muon = Muon(self.matrix_keys, params, args)
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 83a6a2b7dae587c17cef0a283e60e627b72d1b29..2d82a55b6c2d653829dbca0722ec58af157c76d3
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -512,7 +512,11 @@
+         self.scalar_keys = [
+             k
+             for k, p in params.items()
+-            if k == "skip_weights" or (k.startswith("blocks.") and (p.ndim < 2 or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)))
++            if (
++                k == "skip_weights"
++                or (not k.startswith("blocks.") and p.ndim < 2 and any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS))
++                or (k.startswith("blocks.") and (p.ndim < 2 or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)))
++            )
+         ]
+ 
+         self.muon = Muon(self.matrix_keys, params, args)
+
+exec
+/bin/zsh -lc "sed -n '504,526p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        self.args = args
+        params = dict(tree_flatten(model.parameters()))
+        self.embed_key = "tok_emb.weight"
+        self.matrix_keys = [
+            k
+            for k, p in params.items()
+            if k.startswith("blocks.") and p.ndim == 2 and not any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)
+        ]
+        self.scalar_keys = [
+            k
+            for k, p in params.items()
+            if (
+                k == "skip_weights"
+                or (not k.startswith("blocks.") and p.ndim < 2 and any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS))
+                or (k.startswith("blocks.") and (p.ndim < 2 or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)))
+            )
+        ]
+
+        self.muon = Muon(self.matrix_keys, params, args)
+        self.adam_embed = optim.Adam(
+exec
+/bin/zsh -lc 'git diff -- train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..2d82a55 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -52,6 +52,7 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
+@@ -80,6 +81,7 @@ class Hyperparameters:
+     logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+     rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
++    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 83a6a2b7dae587c17cef0a283e60e627b72d1b29..2d82a55b6c2d653829dbca0722ec58af157c76d3
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -512,7 +512,11 @@
+         self.scalar_keys = [
+             k
+             for k, p in params.items()
+-            if k == "skip_weights" or (k.startswith("blocks.") and (p.ndim < 2 or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)))
++            if (
++                k == "skip_weights"
++                or (not k.startswith("blocks.") and p.ndim < 2 and any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS))
++                or (k.startswith("blocks.") and (p.ndim < 2 or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)))
++            )
+         ]
+ 
+         self.muon = Muon(self.matrix_keys, params, args)
+
+Plan update
+The only edit is in `SplitOptimizers`: top-level control tensors matching the control-name patterns and having scalar/vector shape now go to the Adam scalar group, which includes `recur_scale`.
+  ✓ Patch optimizer scalar parameter selection so top-level control tensors train
+  ✓ Sanity-check the updated file for the relevant diff
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 83a6a2b7dae587c17cef0a283e60e627b72d1b29..2d82a55b6c2d653829dbca0722ec58af157c76d3
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -512,7 +512,11 @@
+         self.scalar_keys = [
+             k
+             for k, p in params.items()
+-            if k == "skip_weights" or (k.startswith("blocks.") and (p.ndim < 2 or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)))
++            if (
++                k == "skip_weights"
++                or (not k.startswith("blocks.") and p.ndim < 2 and any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS))
++                or (k.startswith("blocks.") and (p.ndim < 2 or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)))
++            )
+         ]
+ 
+         self.muon = Muon(self.matrix_keys, params, args)
+
+codex
+{"description":"loop:train_recur_scale","hypothesis":"The current MLX optimizer split leaves top-level control tensors like `recur_scale` outside every optimizer group, so the zero-init final-block recurrence cannot actually learn. Training that gate should turn the existing extra-depth path from a no-op into a real parameter-efficient recurrence signal with negligible artifact cost.","novelty_vs_prior_art":"This is not another recurrence variant; it fixes a concrete MLX-path optimization hole so the existing recurrent refinement mechanism is trainable at all. That differs from prior art by addressing an implementation-level failure mode rather than re-running the same architectural idea.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 83a6a2b7dae587c17cef0a283e60e627b72d1b29..2d82a55b6c2d653829dbca0722ec58af157c76d3
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -512,7 +512,11 @@
+         self.scalar_keys = [
+             k
+             for k, p in params.items()
+-            if k == "skip_weights" or (k.startswith("blocks.") and (p.ndim < 2 or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)))
++            if (
++                k == "skip_weights"
++                or (not k.startswith("blocks.") and p.ndim < 2 and any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS))
++                or (k.startswith("blocks.") and (p.ndim < 2 or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)))
++            )
+         ]
+ 
+         self.muon = Muon(self.matrix_keys, params, args)
+
+tokens used
+30,009
+{"description":"loop:train_recur_scale","hypothesis":"The current MLX optimizer split leaves top-level control tensors like `recur_scale` outside every optimizer group, so the zero-init final-block recurrence cannot actually learn. Training that gate should turn the existing extra-depth path from a no-op into a real parameter-efficient recurrence signal with negligible artifact cost.","novelty_vs_prior_art":"This is not another recurrence variant; it fixes a concrete MLX-path optimization hole so the existing recurrent refinement mechanism is trainable at all. That differs from prior art by addressing an implementation-level failure mode rather than re-running the same architectural idea.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}

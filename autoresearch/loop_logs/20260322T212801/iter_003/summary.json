@@ -1,0 +1,43 @@
+{
+  "iteration": 3,
+  "idea_family": "test_time_compute",
+  "research_summary": "Checked local prior art first: `autoresearch/results.tsv` and the prior loop summaries showed the strongest MLX gain so far came from `recent_cache_eval256`, while doc-causal/sliding eval tweaks underperformed and the public record READMEs emphasized LoRA TTT plus richer-context evaluation rather than cache design. I also read `records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md`, `records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md`, and `records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md`. For adjacent literature, I did a short targeted search around Grave et al.'s continuous cache LM and pointer/pointer-mixture style cache ideas; that suggested the next nontrivial variant should make cache use adaptive rather than always-on. No usable controller diagnostics were available this iteration, so I targeted the generic repeat/copy regime that already produced the best local eval-only result.",
+  "research_queries": [
+    "local: autoresearch/results.tsv current best row and recent MLX history",
+    "local: autoresearch/loop_logs/20260322T122451/iter_005/agent_last_message.json",
+    "local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md",
+    "local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md",
+    "web: Grave continuous cache language model paper",
+    "web: pointer sentinel mixture language model cache paper"
+  ],
+  "description": "loop:loop:mscache_eval8x256",
+  "hypothesis": "The prior unigram recent-token cache likely helps because FineWeb has both bursty very-local repeats and longer within-document lexical reuse. Mixing a short and long cache, then gating cache strength by the base model's uncertainty and the cache distribution's concentration, should keep the copy boost when repetition is real while reducing the over-copying risk of an always-on cache.",
+  "novelty_vs_prior_art": "This is not the existing LoRA TTT path, not another context-accounting eval tweak, and not a straight clone of the earlier `recent_cache_eval256` unigram adapter. The change is a training-free multiscale cache with adaptive confidence gating inspired by neural-cache/pointer ideas, but implemented as a cheap exact-token eval-time mixture suitable for the current MLX script.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "SCALAR_LR": "0.045796"
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.93164866,
+    "artifact_bytes": 7305815,
+    "log_path": "autoresearch/logs/mlx_20260323t050656z.log"
+  },
+  "diagnostics_headline": "boundary_context:boundary_context avg_bpb=66634363.419; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., \u201d, \u2581\u201c, .\u201d; avg_entropy=0.000",
+  "score": {
+    "composite": 1.9406486600000001,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.01,
+    "family_bonus": 0.001
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 12000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}

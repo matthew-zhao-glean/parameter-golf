@@ -1,0 +1,123 @@
+{
+  "iteration": 2,
+  "idea_family": "architecture_non_recurrent",
+  "research_summary": "Local review first: `autoresearch/results.tsv` already shows `loop:rope_base_2500_default` was close to neutral/slightly worse than the incumbent, so a single global RoPE base likely is not enough; `records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md` also notes RoPE/context-length behavior is sensitive to how positions are scaled. External motivation came from Su et al., \"RoFormer: Enhanced Transformer with Rotary Position Embedding\" (arXiv:2104.09864), which emphasizes RoPE\u2019s distance-decay behavior, and Chen et al., \"Extending Context Window of Large Language Models via Positional Interpolation\" (arXiv:2306.15595), which shows that preserving in-range positional geometry while changing frequency scaling can retain short-context quality better than naive extrapolation. That motivated a layerwise RoPE-base schedule instead of another one-number base tweak: earlier layers get more local frequencies, later layers more global ones, while keeping the geometric midpoint at the existing base.",
+  "research_queries": [
+    "site:arxiv.org Su RoFormer 2104.09864 rotary position embedding",
+    "site:arxiv.org Chen Extending Context Window of Large Language Models via Positional Interpolation 2306.15595",
+    "local: autoresearch/results.tsv rope_base_2500_default",
+    "local: records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md"
+  ],
+  "description": "loop:loop:layerwise_rope_base_schedule",
+  "hypothesis": "A layerwise RoPE base sweep should give early blocks stronger short-range positional sensitivity and late blocks broader context coverage without adding parameters. That should help broad fragment-continuation and boundary-prediction failures on dominant single-byte/alphabetic tokens better than another global base retune.",
+  "novelty_vs_prior_art": "This is not the already-tried global `ROPE_BASE` mutation. It keeps the current 2500-centered setting but distributes RoPE frequencies across depth, creating a local-to-global positional hierarchy with no extra artifact cost.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "GRAD_CLIP_NORM": "0.5",
+    "MUON_MOMENTUM_WARMUP_STEPS": "781",
+    "QK_GAIN_INIT": "1.75",
+    "SCALAR_LR": "0.052432",
+    "TRAIN_FILES": "/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000006.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000007.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000008.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000009.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000000.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000001.bin"
+  },
+  "feature_states": [
+    {
+      "name": "decoder_recurrence",
+      "description": "Shared decoder-tail recurrence",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "shift_mix",
+      "description": "Causal hidden-state shift mixing",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "embed_shift",
+      "description": "Previous-embedding lexical shortcut",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "skip_gates",
+      "description": "Token-conditioned encoder/decoder skip routing",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "token_features",
+      "description": "Input-side tokenizer metadata features",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "output_token_features",
+      "description": "Output-side token metadata projection",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "logit_token_features",
+      "description": "Metadata-conditioned logit biases",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "context_token_logits",
+      "description": "Context-conditioned token logit adapter",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "prev_token_cache",
+      "description": "Eval-time symbolic previous-token cache",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "continuous_cache",
+      "description": "Eval-time continuous hidden-state cache",
+      "enabled": true,
+      "value": "1"
+    }
+  ],
+  "parent_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "child_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "train_subset": {
+    "start_index": 4,
+    "count": 8,
+    "total_available": 10,
+    "selected": [
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000006.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000007.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000008.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000009.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000000.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000001.bin"
+    ]
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.8215658,
+    "artifact_bytes": 7787878,
+    "log_path": "autoresearch/logs/mlx_20260327t184103z.log"
+  },
+  "diagnostics_headline": "byte_token:byte_token avg_bpb=5.357; alpha_feature:no_alpha avg_bpb=3.510; punct_feature:has_punct avg_bpb=3.347; digit_feature:has_digit avg_bpb=3.328; token_byte_length:0 avg_bpb=2.683; hard_tokens=\u2581pe, \u2581kn, <0xC3>, \u2581design; avg_entropy=0.000",
+  "score": {
+    "composite": 1.8215658,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.0,
+    "family_bonus": 0.0
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 12000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}

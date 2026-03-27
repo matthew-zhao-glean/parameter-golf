@@ -1,0 +1,24 @@
+{
+  "iteration": 3,
+  "idea_family": "architecture_non_recurrent",
+  "description": "loop:loop:embed_bigram_gate",
+  "hypothesis": "The current additive previous-token embedding shortcut preserves lexical context, but it cannot represent token-pair interactions directly. Adding a zero-initialized per-channel bigram feature from the elementwise product of the current and previous raw embeddings should give the small model a cheap explicit lexical bigram signal across depth while preserving exact baseline behavior at initialization.",
+  "novelty_vs_prior_art": "This is not just another residual or additive token-shift path: it introduces a multiplicative lexical bigram feature, distinct from the existing causal shift mix and additive embed_shift_lexical shortcut, and remains a bounded non-recurrent architecture change.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024"
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.98512113,
+    "artifact_bytes": 7312931,
+    "log_path": "autoresearch/logs/mlx_20260321t000751z.log"
+  },
+  "artifact_limit_bytes": 16000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}

@@ -1,0 +1,31 @@
+{
+  "iteration": 1,
+  "idea_family": "evaluation",
+  "research_summary": "I inspected local prior art first: `autoresearch/results.tsv`, the record READMEs for `records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md`, `records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md`, and `records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md`, plus the live MLX eval path around `eval_val` and `apply_continuous_cache_nlls`. Local evidence said eval-time memory is the current frontier, with `cont_cache_topk16` as the best run, while diagnostics still cluster on byte/non-alpha/punct/digit and fragment-continuation contexts. I also did a short targeted web pass on neural-cache / kNN-LM style selective interpolation; the useful takeaway was that retrieval helps most when interpolation is sparse and context-sensitive rather than uniformly diffused. That pushed this iteration toward a bounded variant of the current best: keep dense continuous-cache smoothing on easy spans, but switch to a sharper top-k shortlist only when the predecessor token looks hard by tokenizer metadata. I implemented that in `train_gpt_mlx.py` and verified the file still parses with `python3 -m py_compile train_gpt_mlx.py`.",
+  "research_queries": [
+    "local: autoresearch/results.tsv current best row and recent cache attempts",
+    "local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md",
+    "local: records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md",
+    "local: train_gpt_mlx.py eval_val / apply_continuous_cache_nlls / build_sentencepiece_luts",
+    "web: \"Khandelwal kNN-LM adaptive interpolation language model\"",
+    "web: \"Grave neural cache model language model interpolation\"",
+    "web: \"adaptive semiparametric language models retrieval interpolation\""
+  ],
+  "description": "loop:loop:loop:cont_cache_hardctx_topk8",
+  "hypothesis": "The fixed top-k continuous cache already helps, but hard failures are concentrated in predecessor contexts that are byte-like, non-alpha, punct-heavy, digit-heavy, or continuation fragments. Restricting retrieval to a smaller top-k only for those hard contexts should preserve broad smoothing on easy tokens while making cache interpolation sharper where the diagnostics say the model is still weak.",
+  "novelty_vs_prior_art": "This is not a repeat of the global `cont_cache_topk16` change and not the failed locality-bias variant. It is a context-conditional retrieval policy: the cache now uses tokenizer-derived predecessor difficulty to decide when to behave like a sparse kNN retriever versus the existing dense local smoother.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "parent_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "child_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "result": {
+    "status": "protected_region_modified",
+    "val_bpb": 0.0,
+    "artifact_bytes": 0,
+    "log_path": ""
+  },
+  "diagnostics_headline": "",
+  "decision": "revert"
+}

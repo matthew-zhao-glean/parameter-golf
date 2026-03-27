@@ -1,0 +1,2168 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d1e8a-f62a-7d62-91cc-0c11802ab8a6
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+One especially important current SOTA stack combines:
+
+- per-row int6 quantization with strong compression
+- larger MLP expansion enabled by compression savings
+- lightweight lexical/bigram features near the embedding layer
+- orthogonal initialization and scaled output projections
+- Muon plus weight decay chosen partly to improve quantization behavior
+- stochastic weight averaging to smooth the final quantized model
+
+Treat this as high-value inspiration, especially for compression-aware training and cheap lexical features, but do not merely clone it. Favor adjacent or more principled variants over direct imitation.
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Exploration Rule
+
+Do not get trapped in a local minimum around one idea family.
+
+- If the last two attempts were recurrence-focused, the next attempt must come from a different family.
+- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+- Incremental tweaks to an already-winning mechanism are lower priority than exploring a new mechanism with comparable upside.
+- Recurrence refinements are allowed only when fixing a concrete bug or when the controller explicitly permits that family.
+
+## Research Step
+
+Before proposing an edit, do a brief literature and prior-art pass.
+
+- Always inspect relevant local `records/` READMEs or current loop history first.
+- If web search is available, use it selectively for adjacent ideas, especially for `compression_tokenizer`, `test_time_compute`, and unusual architecture proposals.
+- Prefer a short targeted search over a broad unfocused survey.
+- In your final structured output, report what you checked and how it affected the proposed idea.
+
+## Diagnostics
+
+Use the controller-provided diagnostics summary from the current best run.
+
+- Treat the diagnostics as a failure profile, not just extra metadata.
+- Prefer ideas that target one or two concrete weak buckets rather than generic changes with no linkage to observed errors.
+- Examples of useful targets include long-context position buckets, token-class weaknesses, high-entropy tokens, repeat/copy behavior, or byte-length/tokenizer fragmentation effects.
+- When concrete hard examples are available, use them to reason about the exact local contexts and token transitions the model is still missing.
+
+## Ablation Compatibility
+
+When you add a substantial new mechanism, prefer to make it ablation-friendly.
+
+- If practical, put the mechanism behind a small env-controlled gate or toggle so the controller can test it in isolation later.
+- Prefer zero-init residual paths, scalar gates, or simple `ENABLE_*` switches over hard-wiring a feature that cannot be disabled.
+- Do not spend many lines on toggle plumbing for a tiny tweak, but major additions should usually be easy to disable.
+- When proposing a mechanism, consider whether it is likely to interact nonlinearly with the current stack and make it removable if so.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+- Do not modify diagnostics, hard-example extraction, feature-toggle plumbing, early-pruning logic, diagnostics logging, metric-reporting lines, or wrapper-visible output formats inside [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 1/8
+- Current best local result: val_bpb=1.84435139 description=loop:tune_scalar_lr_0p052432 artifact_bytes=7287746.
+
+Recent local results:
+- 2026-03-24T04:41:28+00:00 desc=loop:tune_qk_gain_init_1p75 val_bpb=1.844965 status=keep artifact=7297689
+- 2026-03-24T05:01:14+00:00 desc=loop:loop:edge_nextbyte_transition val_bpb=1.845488 status=keep artifact=7298789
+- 2026-03-24T05:40:38+00:00 desc=loop:tune_logit_softcap_24 val_bpb=1.848910 status=keep artifact=7309425
+- 2026-03-24T06:00:12+00:00 desc=loop:loop:edge_pair_compose val_bpb=1.847217 status=keep artifact=7299988
+- 2026-03-24T06:22:28+00:00 desc=loop:tune_muon_backend_steps_8 val_bpb=1.847202 status=keep artifact=7338337
+
+Prior loop attempts:
+- family=compression_tokenizer desc=loop:loop:quote_frag_meta decision=revert status=keep val_bpb=1.849683 hypothesis=The current tokenizer metadata is still too coarse for the hardest boundary-sensitive pieces. Adding fixed features for quote-like tokens, dot/repeated-punctuation pieces, all-punctuation tokens, and short lowercase continuation fragments should let the existing metadata adapters and bilinear logit path target tokens like `..`, `”`, `▁“`, and `ov` more directly, improving BPB with negligible train-time and artifact overhead. diagnostics=boundary_context:boundary_context avg_bpb=66992101.525; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_qk_gain_init_1p75 decision=revert status=keep val_bpb=1.846530 hypothesis=Mutate QK_GAIN_INIT from 1.5 to 1.75 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66791574.750; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=test_time_compute desc=loop:loop:surprisal_cache_selective decision=revert status=keep val_bpb=1.844519 hypothesis=The current continuous cache spends equal budget on many easy recent states, which likely pushes out the rarer punctuation/fragment contexts highlighted by diagnostics. Preserving a small exact recency tail while reusing the remaining cache slots for earlier high-surprisal states should improve retrieval of hard boundary tokens without fully giving up the short-range reuse that already works. diagnostics=boundary_context:boundary_context avg_bpb=66618148.575; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_logit_softcap_24 decision=revert status=keep val_bpb=1.848097 hypothesis=Mutate LOGIT_SOFTCAP from 30.0 to 24 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66830915.257; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=compression_tokenizer desc=loop:loop:edge_byte_adapter12 decision=keep status=keep val_bpb=1.845364 hypothesis=Boundary-sensitive punctuation and quote pieces are often distinguished by edge bytes, while short continuation fragments like `ov` share useful prefix/suffix byte regularities with related subwords. A zero-init low-rank edge-byte adapter should let the model exploit those regularities with much less brittleness than manual quote/dot buckets, improving the diagnostics buckets that currently dominate error. diagnostics=boundary_context:boundary_context avg_bpb=66634011.329; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_muon_backend_steps_8 decision=revert status=keep val_bpb=1.846808 hypothesis=Mutate MUON_BACKEND_STEPS from 5 to 8 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66822209.580; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=architecture_non_recurrent desc=loop:loop:edge_logit_bilinear decision=revert status=keep val_bpb=1.844809 hypothesis=The current byte-edge path only nudges hidden states, so hard boundary fragments may lose that signal by the tied output projection. A tiny zero-init bilinear that maps current+previous edge features directly into edge-aware logit bias should target punctuation and continuation fragments more precisely, improving the boundary-context bucket with minimal parameter and compression cost. diagnostics=boundary_context:boundary_context avg_bpb=66613514.407; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, .”; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_qk_gain_init_1p75 decision=keep status=keep val_bpb=1.844965 hypothesis=Mutate QK_GAIN_INIT from 1.5 to 1.75 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66732945.483; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=compression_tokenizer desc=loop:loop:edge_nextbyte_transition decision=keep status=keep val_bpb=1.845488 hypothesis=The remaining hard cases look like cross-token boundary transitions: punctuation followed by quotes, repeated dots, and short continuation fragments. A tiny zero-init bias from the current token's last-byte embedding into candidate tokens' first-byte embeddings should model exactly those transitions more directly than the existing independent edge adapters, improving the `boundary_context` bucket with minimal parameter and artifact cost. diagnostics=boundary_context:boundary_context avg_bpb=66733390.891; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_logit_softcap_24 decision=revert status=keep val_bpb=1.848910 hypothesis=Mutate LOGIT_SOFTCAP from 30.0 to 24 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=67027183.298; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=compression_tokenizer desc=loop:loop:edge_pair_compose decision=revert status=keep val_bpb=1.847217 hypothesis=The current boundary path only sees one byte on each side, which is too coarse for the dominant hard cases in diagnostics (`..`, `”`, `▁“`, `ov`). Composing first+second and penultimate+last byte embeddings should let the tiny edge adapter distinguish short punctuation and continuation fragments much more precisely, improving the `boundary_context` bucket with only a small parameter increase. diagnostics=boundary_context:boundary_context avg_bpb=66842633.570; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_muon_backend_steps_8 decision=revert status=keep val_bpb=1.847202 hypothesis=Mutate MUON_BACKEND_STEPS from 5 to 8 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66914479.175; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+
+Family constraint:
+No family is blocked this iteration, but prefer exploration over local hill-climbing.
+
+Current best diagnostics:
+boundary_context:boundary_context avg_bpb=66604401.027; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+
+Current active feature stack:
+- decoder_recurrence: on (1) :: Shared decoder-tail recurrence
+- shift_mix: on (1) :: Causal hidden-state shift mixing
+- embed_shift: on (1) :: Previous-embedding lexical shortcut
+- skip_gates: on (1) :: Token-conditioned encoder/decoder skip routing
+- token_features: on (1) :: Input-side tokenizer metadata features
+- output_token_features: on (1) :: Output-side token metadata projection
+- logit_token_features: on (1) :: Metadata-conditioned logit biases
+- context_token_logits: on (1) :: Context-conditioned token logit adapter
+- prev_token_cache: on (1) :: Eval-time symbolic previous-token cache
+- continuous_cache: on (1) :: Eval-time continuous hidden-state cache
+
+Instructions for this iteration:
+1. Inspect the target file, current results, and local prior-art notes before deciding on a change.
+2. If search is available, do a short targeted literature search for the chosen idea family before editing.
+3. Make exactly one coherent improvement attempt in the target file.
+4. Do not run training yourself. The controller will run the experiment after you finish editing.
+5. Do not modify files outside the target file.
+6. Do not edit the autoresearch scripts or prompt files.
+7. Use the diagnostics to target a concrete weakness when possible instead of only optimizing the aggregate score.
+8. Keep the change bounded and explain why it is novel relative to existing prior art.
+9. Avoid repeating prior failed ideas unless you are explicitly fixing the failure mode and can state how.
+10. Your chosen `idea_family` must respect the family constraint.
+11. If you add a substantial new mechanism, prefer to make it ablation-friendly via a small env-controlled toggle or zero-init gate when practical.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment and fill in `research_summary` plus `research_queries`.
+
+mcp: glean_default starting
+2026-03-24T06:31:57.369117Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer resource_metadata=\"https://scio-prod-be.glean.com/.well-known/oauth-protected-resource/mcp/default\", error=\"invalid_token\", error_description=\"Authentication required\"" })
+mcp: glean_default failed: The glean_default MCP server is not logged in. Run `codex mcp login glean_default`.
+mcp startup: failed: glean_default
+exec
+/bin/zsh -lc 'rg -n "continuous_cache|prev_token_cache|edge_|token_features|recurr|skip_gates|logit_token_features|context_token_logits|ENABLE_|os.getenv|environ" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "pwd && rg --files records autoresearch | sed 's#"'^#./#'"' | sort" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "rg -n \"loop:tune_scalar_lr_0p052432|Current best|val_bpb|family=|description=\" autoresearch/results.tsv records -g 'README*'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 6ms:
+46:    data_path: str = os.environ.get("DATA_PATH", "./data/datasets/fineweb10B_sp1024")
+47:    tokenizer_path: str = os.environ.get("TOKENIZER_PATH", "./data/tokenizers/fineweb_1024_bpe.model")
+48:    run_id: str = os.environ.get("RUN_ID", str(uuid.uuid4()))
+49:    seed: int = int(os.environ.get("SEED", 1337))
+52:    iterations: int = int(os.environ.get("ITERATIONS", 20_000))
+53:    val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+55:    val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
+56:    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
+57:    diagnostic_max_batches: int = int(os.environ.get("DIAGNOSTIC_MAX_BATCHES", 16))
+58:    diagnostic_top_tokens: int = int(os.environ.get("DIAGNOSTIC_TOP_TOKENS", 12))
+59:    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+60:    eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
+61:    eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
+62:    eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+63:    eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+64:    eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
+65:    enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
+66:    enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
+67:    train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+68:    train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+ succeeded in 6ms:
+autoresearch/results.tsv:1:timestamp	commit	backend	script	run_id	metric_name	val_bpb	artifact_bytes	status	description	log_path
+autoresearch/results.tsv:66:2026-03-23T20:33:18+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t201612z	final_int8_zlib_roundtrip_exact	1.84435139	7287746	keep	loop:tune_scalar_lr_0p052432	autoresearch/logs/mlx_20260323t201612z.log
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md:40:- Best pre-quant eval at stop: `val_loss:1.9837`, `val_bpb:1.1749`
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md:41:- Post-quant roundtrip eval: `val_loss:2.0386`, `val_bpb:1.2074`
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md:42:- Exact printed metric: `final_int8_zlib_roundtrip_exact val_bpb:1.20737944`
+records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md:3:**Mean val_bpb: 1.1748** (3 seeds, p<0.001)
+records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md:21:| Seed | val_loss | val_bpb | Steps | ms/step |
+records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md:30:- Pre-quant eval at stop: `val_loss:2.0606`, `val_bpb:1.2172`
+records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md:31:- Post-quant roundtrip eval: `val_loss:2.0727`, `val_bpb:1.2244`
+records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md:32:- Exact printed metric: `final_int8_zlib_roundtrip_exact val_bpb:1.22436570`
+records/track_10min_16mb/2026-03-18_LongContextSeq2048/README.md:29:- Pre-quant eval at stop: `val_loss:2.0269`, `val_bpb:1.2005`
+records/track_10min_16mb/2026-03-18_LongContextSeq2048/README.md:30:- Post-quant roundtrip eval: `val_loss:2.0359`, `val_bpb:1.2058`
+records/track_10min_16mb/2026-03-18_LongContextSeq2048/README.md:31:- Exact printed metric: `final_int8_zlib_roundtrip_exact val_bpb:1.20576485`
+records/track_10min_16mb/2026-03-18_LongContextSeq2048/README.md:39:- `train.log`: canonical SXM rerun, `SEED=1337`, `val_bpb=1.20576485`
+records/track_10min_16mb/2026-03-18_LongContextSeq2048/README.md:40:- `train_seed1338.log`: SXM rerun, `SEED=1338`, `val_bpb=1.20617460`
+records/track_10min_16mb/2026-03-18_LongContextSeq2048/README.md:41:- `train_seed1339.log`: SXM rerun, `SEED=1339`, `val_bpb=1.20715923`
+records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md:29:| Condition | val_loss | val_bpb | Delta bpb |
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/README.md:25:- Pre-quant eval at stop: `val_loss:2.0227`, `val_bpb:1.1980`
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/README.md:26:- Post-quant roundtrip eval: `val_loss:2.0286`, `val_bpb:1.2014`
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/README.md:27:- Exact printed metric: `final_int8_zlib_roundtrip_exact val_bpb:1.20143417`
+ succeeded in 7ms:
+/Users/matthewzhao/workspace/parameter-golf
+./autoresearch/README.md
+./autoresearch/agent_output.schema.json
+./autoresearch/best_env_mlx_local-mlx.json
+./autoresearch/loop_logs/20260320T134833/iter_001/agent_stdout.log
+./autoresearch/loop_logs/20260320T134833/iter_001/prompt.md
+./autoresearch/loop_logs/20260320T134833/iter_002/agent_stdout.log
+./autoresearch/loop_logs/20260320T134833/iter_002/prompt.md
+./autoresearch/loop_logs/20260320T134833/iter_003/agent_stdout.log
+./autoresearch/loop_logs/20260320T134833/iter_003/prompt.md
+./autoresearch/loop_logs/20260320T134852/iter_001/agent_last_message.json
+./autoresearch/loop_logs/20260320T134852/iter_001/agent_stdout.log
+./autoresearch/loop_logs/20260320T134852/iter_001/experiment_stdout.log
+./autoresearch/loop_logs/20260320T134852/iter_001/prompt.md
+./autoresearch/loop_logs/20260320T134852/iter_001/summary.json
+./autoresearch/loop_logs/20260320T134852/iter_002/agent_last_message.json
+./autoresearch/loop_logs/20260320T134852/iter_002/agent_stdout.log
+./autoresearch/loop_logs/20260320T134852/iter_002/experiment_stdout.log
+./autoresearch/loop_logs/20260320T134852/iter_002/prompt.md
+./autoresearch/loop_logs/20260320T134852/iter_002/summary.json
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+This record captures `LoRA TTT`: the naive baseline model with document-aware LoRA test-time training at evaluation.
+
+## Method
+
+**Training** is identical to the naive baseline.
+
+**Evaluation** adds per-document LoRA test-time training (TTT). For each document in the validation set:
+1. Find document boundaries using BOS tokens
+2. Split the document into overlapping chunks (chunk_size=256 within eval_seq_len=1024 context windows)
+3. For each chunk, score it (accumulate loss/bytes for BPB), *then* train rank-8 LoRA adapters on that chunk's loss (so you only train on the context -- no leakage)
+4. Reset LoRA parameters between documents (no leakake across documents)
+
+Documents are batched (batch_size=64) and sorted by length for efficiency. The LoRA adapters target `lm_head`, `c_q`, and `c_v` projections in all transformer blocks. A single Adam optimizer with `lr=0.01, betas=(0.9, 0.95)` trains all LoRA parameters with one gradient step per chunk.
+
+## Notes
+
+This is very similar to [a record I submmited to the modded nano-gpt speedrun repo](https://samacquaviva.com/projects/nanogpt/).
+The major addition is to make the test-time training ~5x faster by using LoRAs: this let's you have per-sequence adaptation (no leaking between validation sequences) while still batching.
+
+This is not a heavily optimized run: I just wanted to plant the TTT seed.
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+This record implements sliding window evaluation, showing that eval strategies alone can provide significant improvements.
+
+**Note on `train_gpt.py`:** The included script contains some unused experimental code paths (QAT, looped architectures) that are **all disabled by default** and were not active during this run. Only the sliding window evaluation code (`eval_val_sliding`, `forward_logits`, `EVAL_STRIDE`, `EVAL_BATCH_SEQS`) is used. The command below shows the exact invocation.
+
+## Key Idea: Sliding Window Evaluation
+
+The baseline evaluates by chopping the validation set into non-overlapping 1024-token chunks. The problem is that the first token in each chunk has zero context. On average, each token gets ~512 tokens of context.
+
+Sliding window evaluation uses overlapping windows with a configurable stride. With `EVAL_STRIDE=64` and `TRAIN_SEQ_LEN=1024`, each window advances by 64 tokens, but only the rightmost 64 tokens (which have 960+ tokens of context) are scored. Every token in the validation set is scored exactly once, but with near-maximum context.
+
+## Results
+
+| Metric | Naive Baseline | This Submission |
+|---|---|---|
+| Pre-quant val_bpb | 1.2172 | 1.2196 |
+| **Post-quant val_bpb** | **1.2244** | **1.1925** |
+| **Improvement** | — | **-0.0319** |
+| Training steps | 13,780 | 13,450 |
+| Eval time (8xH100) | ~16s | 70s |
+| Artifact size | 15,863,489 bytes | 15,874,829 bytes |
+exec
+/bin/zsh -lc "sed -n '520,760p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        prev_token_features = mx.concatenate(
+            (mx.zeros_like(token_features[:, :1, :]), token_features[:, :-1, :]),
+            axis=1,
+        )
+        return token_features, prev_token_features
+
+    def flat_token_context_features(self, input_ids: mx.array, dtype) -> mx.array:
+        token_features, prev_token_features = self.token_features_with_prev(input_ids, dtype)
+        return mx.concatenate((token_features, prev_token_features), axis=-1).reshape(input_ids.size, -1)
+
+    def token_feature_logit_bias(self, flat_context_features: mx.array, dtype) -> mx.array:
+        # Zero-init factorized logit biases let fixed tokenizer metadata act directly at the
+        # vocab layer, instead of only perturbing the hidden state and hoping the tied head
+        # preserves that signal.
+        return (
+            flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+        ) @ self.output_token_feature_lut.astype(dtype).T
+
+    def token_edge_features_with_prev(self, input_ids: mx.array, dtype) -> tuple[mx.array, mx.array]:
+        if self.token_edge_dim <= 0:
+exec
+/bin/zsh -lc "sed -n '1120,1275p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        batch_hidden = None
+        if (
+            args.enable_continuous_cache
+            and args.eval_continuous_cache_size > 0
+            and args.eval_continuous_cache_mix > 0.0
+        ):
+            batch_hidden = compiled_hidden(x).astype(mx.float32)
+            mx.eval(batch_losses, batch_hidden)
+        else:
+            mx.eval(batch_losses)
+        loss_np = np.array(batch_losses, dtype=np.float32, copy=False)
+        if (
+            args.enable_prev_token_cache
+            and args.eval_prev_token_cache_size > 0
+            and args.eval_prev_token_cache_mix > 0.0
+        ):
+            loss_np = apply_prev_token_cache_nlls(
+                loss_np,
+                x_np,
+                y_np,
+🌐 Searching the web...
+🌐 Searched: cache language model generalized context features punctuation boundary token cache language modeling
+🌐 Searching the web...
+🌐 Searched: site:aclanthology.org selective cache language modeling cache retrieval paper
+🌐 Searching the web...
+🌐 Searched: site:aclanthology.org class-based cache language model adaptive language model classes
+exec
+/bin/zsh -lc "sed -n '940,1035p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        if isinstance(orig_dtype, str):
+            out[name] = mx.array(out_arr, dtype=MX_DTYPE_FROM_NAME[orig_dtype])
+        else:
+            out[name] = mx.array(out_arr)
+    return out
+
+
+def build_sentencepiece_luts(
+    sp: spm.SentencePieceProcessor, vocab_size: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    sp_vocab_size = int(sp.vocab_size())
+    table_size = max(sp_vocab_size, vocab_size)
+    base_bytes_lut = np.zeros((table_size,), dtype=np.int16)
+    has_leading_space_lut = np.zeros((table_size,), dtype=np.bool_)
+    is_boundary_token_lut = np.ones((table_size,), dtype=np.bool_)
+    is_byte_token_lut = np.zeros((table_size,), dtype=np.bool_)
+    first_byte_lut = np.zeros((table_size,), dtype=np.int16)
+    last_byte_lut = np.zeros((table_size,), dtype=np.int16)
+    piece_char_count_lut = np.zeros((table_size,), dtype=np.float32)
+    piece_has_alpha_lut = np.zeros((table_size,), dtype=np.bool_)
+exec
+/bin/zsh -lc "sed -n '1,220p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import heapq
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+exec
+/bin/zsh -lc "sed -n '1070,1165p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        loss, grads = compiled_loss_and_grad(x, y)
+        scale = float(y.size) / total_tokens
+        loss_value = loss_value + loss.astype(mx.float32) * scale
+        grad_accum = accumulate_flat_grads(grad_accum, grads, scale)
+        if args.mlx_eager_eval:
+            mx.eval(loss_value, grad_accum)  # materialize each chunk to cap peak memory
+    return loss_value, tree_unflatten(list(grad_accum.items()))
+
+
+def eval_val(
+    args: Hyperparameters,
+    compiled_token_nlls,
+    compiled_hidden,
+    val_tokens: np.ndarray,
+    base_bytes_lut: np.ndarray,
+    has_leading_space_lut: np.ndarray,
+    is_boundary_token_lut: np.ndarray,
+    log_fn: Callable[[str], None] | None = None,
+) -> tuple[float, float]:
+    # Validation computes two metrics:
+exec
+/bin/zsh -lc "rg -n \"build_sentencepiece_luts\\(|base_bytes_lut|token_feature_lut, first_byte_lut, last_byte_lut|validate_dataset_tokenizer_pair\" train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+947:def build_sentencepiece_luts(
+952:    base_bytes_lut = np.zeros((table_size,), dtype=np.int16)
+969:            base_bytes_lut[token_id] = 1
+977:        base_bytes_lut[token_id] = len(piece_bytes)
+990:            np.log1p(base_bytes_lut.astype(np.float32) + has_leading_space_lut.astype(np.float32)),
+1007:    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut
+1010:def validate_dataset_tokenizer_pair(data_path: str, tokenizer_path: str) -> tuple[str, int, int | None]:
+1084:    base_bytes_lut: np.ndarray,
+1158:        bytes_np = base_bytes_lut[tgt_ids].astype(np.int16, copy=True)
+1378:    base_bytes_lut: np.ndarray,
+1418:        bytes_np = base_bytes_lut[tgt_ids].astype(np.int16, copy=True)
+1561:    dataset_name, actual_train_files, expected_train_files = validate_dataset_tokenizer_pair(
+1567:    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut = build_sentencepiece_luts(
+1744:                base_bytes_lut,
+1833:        base_bytes_lut,
+1846:        base_bytes_lut,
+exec
+/bin/zsh -lc "sed -n '1360,1445p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        rows.append(
+            {
+                "index": int(idx),
+                "loss": float(loss),
+                "bpb_contrib": float((loss / math.log(2.0)) / max(float(byte_counts[idx]), 1.0)),
+                "prev_piece": sp.id_to_piece(int(prev_ids[idx])),
+                "target_piece": sp.id_to_piece(int(tgt_ids[idx])),
+                "left_context": " ".join(context_pieces),
+            }
+        )
+    return rows
+
+
+def eval_diagnostics(
+    args: Hyperparameters,
+    compiled_token_nlls,
+    sp: spm.SentencePieceProcessor,
+    val_tokens: np.ndarray,
+    base_bytes_lut: np.ndarray,
+    has_leading_space_lut: np.ndarray,
+exec
+/bin/zsh -lc "sed -n '1545,1595p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+    code = Path(__file__).read_text(encoding="utf-8")
+    log(code, console=False)
+    log("=" * 100, console=False)
+    log(f"Running Python {sys.version}", console=False)
+    log(f"Running MLX {mx.__version__}", console=False)
+    log("=" * 100, console=False)
+
+    if not args.tie_embeddings:
+        raise NotImplementedError("train_gpt_mlx.py only supports tied embeddings")
+    if not args.tokenizer_path.endswith(".model"):
+        raise ValueError(f"TOKENIZER_PATH must point to a SentencePiece .model file: {args.tokenizer_path}")
+    sp = spm.SentencePieceProcessor(model_file=args.tokenizer_path)
+    if int(sp.vocab_size()) != args.vocab_size:
+        raise ValueError(
+            f"VOCAB_SIZE={args.vocab_size} does not match tokenizer vocab_size={int(sp.vocab_size())}"
+        )
+    dataset_name, actual_train_files, expected_train_files = validate_dataset_tokenizer_pair(
+        args.data_path,
+        args.tokenizer_path,
+    )
+exec
+/bin/zsh -lc "sed -n '1730,1855p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+    max_wallclock_ms = 1000.0 * args.max_wallclock_seconds if args.max_wallclock_seconds > 0 else None
+    stop_after_step: int | None = None
+    t0 = time.perf_counter()
+    step = 0
+    while True:
+        last_step = step == args.iterations or (stop_after_step is not None and step >= stop_after_step)
+        if last_step or (args.val_loss_every > 0 and step % args.val_loss_every == 0):
+            train_time_ms += 1000.0 * (time.perf_counter() - t0)
+            # Validation always scans the same fixed full validation split.
+            val_loss, val_bpb = eval_val(
+                args,
+                compiled_token_nlls,
+                compiled_hidden,
+                val_tokens,
+                base_bytes_lut,
+                has_leading_space_lut,
+                is_boundary_token_lut,
+                log_fn=log,
+            )
+            if step % 25 == 0 or last_step:
+🌐 Searching the web...
+🌐 Searched: site:aclanthology.org class-based cache language model paper
+🌐 Searching the web...
+🌐 Searched: https://aclanthology.org/2023.findings-emnlp.321/
+exec
+/bin/zsh -lc "sed -n '1628,1664p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+            f"WARNING: train_loader:subset dataset:{dataset_name} "
+            f"train_shards:{actual_train_files}/{expected_train_files} "
+            f"new epochs will arrive sooner than the full dataset"
+        )
+    else:
+        log(f"train_loader:dataset:{dataset_name} train_shards:{actual_train_files}/{expected_train_files}")
+    log(f"tokenizer_path:{args.tokenizer_path}")
+    log(
+        f"model_params:{n_params} vocab_size:{args.vocab_size} layers:{args.num_layers} "
+        f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+        f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+        f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
+        f"token_edge_dim:{args.token_edge_dim} "
+        f"enable_shift_mix:{int(args.enable_shift_mix)} enable_embed_shift:{int(args.enable_embed_shift)} "
+        f"enable_skip_gates:{int(args.enable_skip_gates)} enable_token_features:{int(args.enable_token_features)} "
+        f"enable_output_token_features:{int(args.enable_output_token_features)} "
+        f"enable_logit_token_features:{int(args.enable_logit_token_features)} "
+        f"enable_context_token_logits:{int(args.enable_context_token_logits)}"
+    )
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -61,2 +61,5 @@
+     eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
++    eval_feature_token_cache_size: int = int(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_SIZE", 256))
++    eval_feature_token_cache_mix: float = float(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_MIX", 0.06))
++    eval_feature_token_cache_min_count: int = int(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_MIN_COUNT", 4))
+     eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+@@ -65,2 +68,3 @@
+     enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
++    enable_feature_token_cache: bool = bool(int(os.environ.get("ENABLE_FEATURE_TOKEN_CACHE", "1")))
+     enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
+@@ -948,3 +952,3 @@
+     sp: spm.SentencePieceProcessor, vocab_size: int
+-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
++) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+     sp_vocab_size = int(sp.vocab_size())
+@@ -1006,3 +1010,19 @@
+     token_feature_lut = np.ascontiguousarray((token_features - feature_mean) / feature_std, dtype=np.float32)
+-    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut
++    feature_cache_key_lut = np.ascontiguousarray(
++        last_byte_lut.astype(np.int16)
++        + 257 * has_leading_space_lut.astype(np.int16)
++        + (257 * 2) * is_continuation_token_lut.astype(np.int16)
++        + (257 * 4) * piece_has_punct_lut.astype(np.int16)
++        + (257 * 8) * piece_has_non_ascii_lut.astype(np.int16),
++        dtype=np.int16,
++    )
++    return (
++        base_bytes_lut,
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        token_feature_lut,
++        first_byte_lut,
++        last_byte_lut,
++        feature_cache_key_lut,
++    )
+ 
+@@ -1086,2 +1106,3 @@
+     is_boundary_token_lut: np.ndarray,
++    feature_cache_key_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+@@ -1144,2 +1165,17 @@
+             )
++        if (
++            args.enable_feature_token_cache
++            and args.eval_feature_token_cache_size > 0
++            and args.eval_feature_token_cache_mix > 0.0
++        ):
++            loss_np = apply_feature_token_cache_nlls(
++                loss_np,
++                x_np,
++                y_np,
++                feature_cache_key_lut,
++                args.vocab_size,
++                args.eval_feature_token_cache_size,
++                args.eval_feature_token_cache_mix,
++                args.eval_feature_token_cache_min_count,
++            )
+         if batch_hidden is not None:
+@@ -1221,2 +1257,54 @@
+ 
++def apply_feature_token_cache_nlls(
++    base_nlls: np.ndarray,
++    prev_ids_2d: np.ndarray,
++    tgt_ids_2d: np.ndarray,
++    feature_cache_key_lut: np.ndarray,
++    vocab_size: int,
++    window: int,
++    mix: float,
++    min_count: int,
++) -> np.ndarray:
++    mixed_nlls = np.array(base_nlls, copy=True)
++    if window <= 0 or mix <= 0.0:
++        return mixed_nlls
++    mix = min(max(mix, 0.0), 0.25)
++    min_count = max(min_count, 1)
++    num_keys = int(feature_cache_key_lut.max()) + 1
++    flat_offset = 0
++    for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
++        pair_counts = np.zeros((num_keys, vocab_size), dtype=np.int16)
++        cond_totals = np.zeros((num_keys,), dtype=np.int16)
++        recent_keys = np.zeros((window,), dtype=np.int16)
++        recent_tgt = np.zeros((window,), dtype=np.int16)
++        hist_len = 0
++        cursor = 0
++        for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
++            prev_key = int(feature_cache_key_lut[int(prev_token)])
++            tgt_i = int(tgt_token)
++            cond_total = int(cond_totals[prev_key])
++            cached_count = int(pair_counts[prev_key, tgt_i])
++            if cond_total >= min_count and cached_count > 0:
++                cached_prob = float(cached_count) / float(cond_total)
++                local_mix = mix * min(max(cached_prob * math.sqrt(cond_total), 0.0), 1.0)
++                if local_mix > 0.0:
++                    base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
++                    mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cached_prob
++                    mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
++            if hist_len == window:
++                old_key = int(recent_keys[cursor])
++                old_tgt = int(recent_tgt[cursor])
++                pair_counts[old_key, old_tgt] -= 1
++                cond_totals[old_key] -= 1
++            else:
++                hist_len += 1
++            recent_keys[cursor] = prev_key
++            recent_tgt[cursor] = tgt_i
++            pair_counts[prev_key, tgt_i] += 1
++            cond_totals[prev_key] += 1
++            cursor = (cursor + 1) % window
++        flat_offset += row_tgt_ids.size
++    return mixed_nlls
++
++
+ def apply_continuous_cache_nlls(
+@@ -1566,5 +1654,11 @@
+ 
+-    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut = build_sentencepiece_luts(
+-        sp, args.vocab_size
+-    )
++    (
++        base_bytes_lut,
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        token_feature_lut,
++        first_byte_lut,
++        last_byte_lut,
++        feature_cache_key_lut,
++    ) = build_sentencepiece_luts(sp, args.vocab_size)
+ 
+@@ -1655,2 +1749,5 @@
+         f"eval_prev_token_cache_min_count:{args.eval_prev_token_cache_min_count} "
++        f"eval_feature_token_cache_size:{args.eval_feature_token_cache_size} "
++        f"eval_feature_token_cache_mix:{args.eval_feature_token_cache_mix:.3f} "
++        f"eval_feature_token_cache_min_count:{args.eval_feature_token_cache_min_count} "
+         f"eval_continuous_cache_size:{args.eval_continuous_cache_size} "
+@@ -1659,2 +1756,3 @@
+         f"enable_prev_token_cache:{int(args.enable_prev_token_cache)} "
++        f"enable_feature_token_cache:{int(args.enable_feature_token_cache)} "
+         f"enable_continuous_cache:{int(args.enable_continuous_cache)} "
+@@ -1746,2 +1844,3 @@
+                 is_boundary_token_lut,
++                feature_cache_key_lut,
+                 log_fn=log,
+@@ -1835,2 +1934,3 @@
+         is_boundary_token_lut,
++        feature_cache_key_lut,
+         log_fn=log,
+apply_patch(auto_approved=true) exited 0 in 332ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..5736b63b7705be2f5b47867eec75e23409fd4b8a
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -59,10 +59,14 @@
+     eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+     eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
+     eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
++    eval_feature_token_cache_size: int = int(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_SIZE", 256))
++    eval_feature_token_cache_mix: float = float(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_MIX", 0.06))
++    eval_feature_token_cache_min_count: int = int(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_MIN_COUNT", 4))
+     eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+     eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+     eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
+     enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
++    enable_feature_token_cache: bool = bool(int(os.environ.get("ENABLE_FEATURE_TOKEN_CACHE", "1")))
+     enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+@@ -946,7 +950,7 @@
+ 
+ def build_sentencepiece_luts(
+     sp: spm.SentencePieceProcessor, vocab_size: int
+-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
++) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+     sp_vocab_size = int(sp.vocab_size())
+     table_size = max(sp_vocab_size, vocab_size)
+     base_bytes_lut = np.zeros((table_size,), dtype=np.int16)
+@@ -1004,7 +1008,23 @@
+     feature_mean = token_features.mean(axis=0, keepdims=True)
+     feature_std = np.maximum(token_features.std(axis=0, keepdims=True), 1e-6)
+     token_feature_lut = np.ascontiguousarray((token_features - feature_mean) / feature_std, dtype=np.float32)
+-    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut
++    feature_cache_key_lut = np.ascontiguousarray(
++        last_byte_lut.astype(np.int16)
++        + 257 * has_leading_space_lut.astype(np.int16)
++        + (257 * 2) * is_continuation_token_lut.astype(np.int16)
++        + (257 * 4) * piece_has_punct_lut.astype(np.int16)
++        + (257 * 8) * piece_has_non_ascii_lut.astype(np.int16),
++        dtype=np.int16,
++    )
++    return (
++        base_bytes_lut,
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        token_feature_lut,
++        first_byte_lut,
++        last_byte_lut,
++        feature_cache_key_lut,
++    )
+ 
+ 
+ def validate_dataset_tokenizer_pair(data_path: str, tokenizer_path: str) -> tuple[str, int, int | None]:
+@@ -1084,6 +1104,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    feature_cache_key_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1142,6 +1163,21 @@
+                 args.eval_prev_token_cache_mix,
+                 args.eval_prev_token_cache_min_count,
+             )
++        if (
++            args.enable_feature_token_cache
++            and args.eval_feature_token_cache_size > 0
++            and args.eval_feature_token_cache_mix > 0.0
++        ):
++            loss_np = apply_feature_token_cache_nlls(
++                loss_np,
++                x_np,
++                y_np,
++                feature_cache_key_lut,
++                args.vocab_size,
++                args.eval_feature_token_cache_size,
++                args.eval_feature_token_cache_mix,
++                args.eval_feature_token_cache_min_count,
++            )
+         if batch_hidden is not None:
+             loss_np = apply_continuous_cache_nlls(
+                 loss_np,
+@@ -1219,6 +1255,58 @@
+     return mixed_nlls
+ 
+ 
++def apply_feature_token_cache_nlls(
++    base_nlls: np.ndarray,
++    prev_ids_2d: np.ndarray,
++    tgt_ids_2d: np.ndarray,
++    feature_cache_key_lut: np.ndarray,
++    vocab_size: int,
++    window: int,
++    mix: float,
++    min_count: int,
++) -> np.ndarray:
++    mixed_nlls = np.array(base_nlls, copy=True)
++    if window <= 0 or mix <= 0.0:
++        return mixed_nlls
++    mix = min(max(mix, 0.0), 0.25)
++    min_count = max(min_count, 1)
++    num_keys = int(feature_cache_key_lut.max()) + 1
++    flat_offset = 0
++    for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
++        pair_counts = np.zeros((num_keys, vocab_size), dtype=np.int16)
++        cond_totals = np.zeros((num_keys,), dtype=np.int16)
++        recent_keys = np.zeros((window,), dtype=np.int16)
++        recent_tgt = np.zeros((window,), dtype=np.int16)
++        hist_len = 0
++        cursor = 0
++        for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
++            prev_key = int(feature_cache_key_lut[int(prev_token)])
++            tgt_i = int(tgt_token)
++            cond_total = int(cond_totals[prev_key])
++            cached_count = int(pair_counts[prev_key, tgt_i])
++            if cond_total >= min_count and cached_count > 0:
++                cached_prob = float(cached_count) / float(cond_total)
++                local_mix = mix * min(max(cached_prob * math.sqrt(cond_total), 0.0), 1.0)
++                if local_mix > 0.0:
++                    base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
++                    mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cached_prob
++                    mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
++            if hist_len == window:
++                old_key = int(recent_keys[cursor])
++                old_tgt = int(recent_tgt[cursor])
++                pair_counts[old_key, old_tgt] -= 1
++                cond_totals[old_key] -= 1
++            else:
++                hist_len += 1
++            recent_keys[cursor] = prev_key
++            recent_tgt[cursor] = tgt_i
++            pair_counts[prev_key, tgt_i] += 1
++            cond_totals[prev_key] += 1
++            cursor = (cursor + 1) % window
++        flat_offset += row_tgt_ids.size
++    return mixed_nlls
++
++
+ def apply_continuous_cache_nlls(
+     base_nlls: np.ndarray,
+     hidden_states: np.ndarray,
+@@ -1564,9 +1652,15 @@
+     )
+     val_tokens = load_validation_tokens(args.val_files, args.train_seq_len)
+ 
+-    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut = build_sentencepiece_luts(
+-        sp, args.vocab_size
+-    )
++    (
++        base_bytes_lut,
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        token_feature_lut,
++        first_byte_lut,
++        last_byte_lut,
++        feature_cache_key_lut,
++    ) = build_sentencepiece_luts(sp, args.vocab_size)
+ 
+     # ==============================================================================
+     # TRAINING SETUP
+@@ -1653,10 +1747,14 @@
+         f"eval_prev_token_cache_size:{args.eval_prev_token_cache_size} "
+         f"eval_prev_token_cache_mix:{args.eval_prev_token_cache_mix:.3f} "
+         f"eval_prev_token_cache_min_count:{args.eval_prev_token_cache_min_count} "
++        f"eval_feature_token_cache_size:{args.eval_feature_token_cache_size} "
++        f"eval_feature_token_cache_mix:{args.eval_feature_token_cache_mix:.3f} "
++        f"eval_feature_token_cache_min_count:{args.eval_feature_token_cache_min_count} "
+         f"eval_continuous_cache_size:{args.eval_continuous_cache_size} "
+         f"eval_continuous_cache_mix:{args.eval_continuous_cache_mix:.3f} "
+         f"eval_continuous_cache_temp:{args.eval_continuous_cache_temp:.2f} "
+         f"enable_prev_token_cache:{int(args.enable_prev_token_cache)} "
++        f"enable_feature_token_cache:{int(args.enable_feature_token_cache)} "
+         f"enable_continuous_cache:{int(args.enable_continuous_cache)} "
+         f"early_stop_step50_max_bpb:{args.early_stop_step50_max_bpb:.4f} "
+         f"early_stop_step100_max_bpb:{args.early_stop_step100_max_bpb:.4f} "
+@@ -1744,6 +1842,7 @@
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                feature_cache_key_lut,
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1833,6 +1932,7 @@
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        feature_cache_key_lut,
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..5736b63b7705be2f5b47867eec75e23409fd4b8a
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -59,10 +59,14 @@
+     eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+     eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
+     eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
++    eval_feature_token_cache_size: int = int(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_SIZE", 256))
++    eval_feature_token_cache_mix: float = float(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_MIX", 0.06))
++    eval_feature_token_cache_min_count: int = int(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_MIN_COUNT", 4))
+     eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+     eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+     eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
+     enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
++    enable_feature_token_cache: bool = bool(int(os.environ.get("ENABLE_FEATURE_TOKEN_CACHE", "1")))
+     enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+@@ -946,7 +950,7 @@
+ 
+ def build_sentencepiece_luts(
+     sp: spm.SentencePieceProcessor, vocab_size: int
+-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
++) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+     sp_vocab_size = int(sp.vocab_size())
+     table_size = max(sp_vocab_size, vocab_size)
+     base_bytes_lut = np.zeros((table_size,), dtype=np.int16)
+@@ -1004,7 +1008,23 @@
+     feature_mean = token_features.mean(axis=0, keepdims=True)
+     feature_std = np.maximum(token_features.std(axis=0, keepdims=True), 1e-6)
+     token_feature_lut = np.ascontiguousarray((token_features - feature_mean) / feature_std, dtype=np.float32)
+-    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut
++    feature_cache_key_lut = np.ascontiguousarray(
++        last_byte_lut.astype(np.int16)
++        + 257 * has_leading_space_lut.astype(np.int16)
++        + (257 * 2) * is_continuation_token_lut.astype(np.int16)
++        + (257 * 4) * piece_has_punct_lut.astype(np.int16)
++        + (257 * 8) * piece_has_non_ascii_lut.astype(np.int16),
++        dtype=np.int16,
++    )
++    return (
++        base_bytes_lut,
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        token_feature_lut,
++        first_byte_lut,
++        last_byte_lut,
++        feature_cache_key_lut,
++    )
+ 
+ 
+ def validate_dataset_tokenizer_pair(data_path: str, tokenizer_path: str) -> tuple[str, int, int | None]:
+@@ -1084,6 +1104,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    feature_cache_key_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1142,6 +1163,21 @@
+                 args.eval_prev_token_cache_mix,
+                 args.eval_prev_token_cache_min_count,
+             )
++        if (
++            args.enable_feature_token_cache
++            and args.eval_feature_token_cache_size > 0
++            and args.eval_feature_token_cache_mix > 0.0
++        ):
++            loss_np = apply_feature_token_cache_nlls(
++                loss_np,
++                x_np,
++                y_np,
++                feature_cache_key_lut,
++                args.vocab_size,
++                args.eval_feature_token_cache_size,
++                args.eval_feature_token_cache_mix,
++                args.eval_feature_token_cache_min_count,
++            )
+         if batch_hidden is not None:
+             loss_np = apply_continuous_cache_nlls(
+                 loss_np,
+@@ -1219,6 +1255,58 @@
+     return mixed_nlls
+ 
+ 
++def apply_feature_token_cache_nlls(
++    base_nlls: np.ndarray,
++    prev_ids_2d: np.ndarray,
++    tgt_ids_2d: np.ndarray,
++    feature_cache_key_lut: np.ndarray,
++    vocab_size: int,
++    window: int,
++    mix: float,
++    min_count: int,
++) -> np.ndarray:
++    mixed_nlls = np.array(base_nlls, copy=True)
++    if window <= 0 or mix <= 0.0:
++        return mixed_nlls
++    mix = min(max(mix, 0.0), 0.25)
++    min_count = max(min_count, 1)
++    num_keys = int(feature_cache_key_lut.max()) + 1
++    flat_offset = 0
++    for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
++        pair_counts = np.zeros((num_keys, vocab_size), dtype=np.int16)
++        cond_totals = np.zeros((num_keys,), dtype=np.int16)
++        recent_keys = np.zeros((window,), dtype=np.int16)
++        recent_tgt = np.zeros((window,), dtype=np.int16)
++        hist_len = 0
++        cursor = 0
++        for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
++            prev_key = int(feature_cache_key_lut[int(prev_token)])
++            tgt_i = int(tgt_token)
++            cond_total = int(cond_totals[prev_key])
++            cached_count = int(pair_counts[prev_key, tgt_i])
++            if cond_total >= min_count and cached_count > 0:
++                cached_prob = float(cached_count) / float(cond_total)
++                local_mix = mix * min(max(cached_prob * math.sqrt(cond_total), 0.0), 1.0)
++                if local_mix > 0.0:
++                    base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
++                    mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cached_prob
++                    mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
++            if hist_len == window:
++                old_key = int(recent_keys[cursor])
++                old_tgt = int(recent_tgt[cursor])
++                pair_counts[old_key, old_tgt] -= 1
++                cond_totals[old_key] -= 1
++            else:
++                hist_len += 1
++            recent_keys[cursor] = prev_key
++            recent_tgt[cursor] = tgt_i
++            pair_counts[prev_key, tgt_i] += 1
++            cond_totals[prev_key] += 1
++            cursor = (cursor + 1) % window
++        flat_offset += row_tgt_ids.size
++    return mixed_nlls
++
++
+ def apply_continuous_cache_nlls(
+     base_nlls: np.ndarray,
+     hidden_states: np.ndarray,
+@@ -1564,9 +1652,15 @@
+     )
+     val_tokens = load_validation_tokens(args.val_files, args.train_seq_len)
+ 
+-    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut = build_sentencepiece_luts(
+-        sp, args.vocab_size
+-    )
++    (
++        base_bytes_lut,
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        token_feature_lut,
++        first_byte_lut,
++        last_byte_lut,
++        feature_cache_key_lut,
++    ) = build_sentencepiece_luts(sp, args.vocab_size)
+ 
+     # ==============================================================================
+     # TRAINING SETUP
+@@ -1653,10 +1747,14 @@
+         f"eval_prev_token_cache_size:{args.eval_prev_token_cache_size} "
+         f"eval_prev_token_cache_mix:{args.eval_prev_token_cache_mix:.3f} "
+         f"eval_prev_token_cache_min_count:{args.eval_prev_token_cache_min_count} "
++        f"eval_feature_token_cache_size:{args.eval_feature_token_cache_size} "
++        f"eval_feature_token_cache_mix:{args.eval_feature_token_cache_mix:.3f} "
++        f"eval_feature_token_cache_min_count:{args.eval_feature_token_cache_min_count} "
+         f"eval_continuous_cache_size:{args.eval_continuous_cache_size} "
+         f"eval_continuous_cache_mix:{args.eval_continuous_cache_mix:.3f} "
+         f"eval_continuous_cache_temp:{args.eval_continuous_cache_temp:.2f} "
+         f"enable_prev_token_cache:{int(args.enable_prev_token_cache)} "
++        f"enable_feature_token_cache:{int(args.enable_feature_token_cache)} "
+         f"enable_continuous_cache:{int(args.enable_continuous_cache)} "
+         f"early_stop_step50_max_bpb:{args.early_stop_step50_max_bpb:.4f} "
+         f"early_stop_step100_max_bpb:{args.early_stop_step100_max_bpb:.4f} "
+@@ -1744,6 +1842,7 @@
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                feature_cache_key_lut,
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1833,6 +1932,7 @@
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        feature_cache_key_lut,
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+exec
+/bin/zsh -lc "sed -n '50,80p' train_gpt_mlx.py && sed -n '996,1028p' train_gpt_mlx.py && sed -n '1120,1268p' train_gpt_mlx.py && sed -n '1562,1664p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc 'python3 -m py_compile train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 100ms:
+
+    # Training loop. These defaults now mirror train_gpt.py on a single process.
+    iterations: int = int(os.environ.get("ITERATIONS", 20_000))
+    val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+    # Validation always uses the full fineweb_val split.
+    val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
+    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
+    diagnostic_max_batches: int = int(os.environ.get("DIAGNOSTIC_MAX_BATCHES", 16))
+    diagnostic_top_tokens: int = int(os.environ.get("DIAGNOSTIC_TOP_TOKENS", 12))
+    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+    eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
+    eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
+    eval_feature_token_cache_size: int = int(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_SIZE", 256))
+    eval_feature_token_cache_mix: float = float(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_MIX", 0.06))
+    eval_feature_token_cache_min_count: int = int(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_MIN_COUNT", 4))
+    eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+    eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+    eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
+    enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
+    enable_feature_token_cache: bool = bool(int(os.environ.get("ENABLE_FEATURE_TOKEN_CACHE", "1")))
+ succeeded in 162ms:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..5736b63b7705be2f5b47867eec75e23409fd4b8a
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -59,10 +59,14 @@
+     eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+     eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
+     eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
++    eval_feature_token_cache_size: int = int(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_SIZE", 256))
++    eval_feature_token_cache_mix: float = float(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_MIX", 0.06))
++    eval_feature_token_cache_min_count: int = int(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_MIN_COUNT", 4))
+     eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+     eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+     eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
+     enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
++    enable_feature_token_cache: bool = bool(int(os.environ.get("ENABLE_FEATURE_TOKEN_CACHE", "1")))
+     enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+@@ -946,7 +950,7 @@
+ 
+ def build_sentencepiece_luts(
+     sp: spm.SentencePieceProcessor, vocab_size: int
+-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
++) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+     sp_vocab_size = int(sp.vocab_size())
+     table_size = max(sp_vocab_size, vocab_size)
+     base_bytes_lut = np.zeros((table_size,), dtype=np.int16)
+@@ -1004,7 +1008,23 @@
+     feature_mean = token_features.mean(axis=0, keepdims=True)
+     feature_std = np.maximum(token_features.std(axis=0, keepdims=True), 1e-6)
+     token_feature_lut = np.ascontiguousarray((token_features - feature_mean) / feature_std, dtype=np.float32)
+-    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut
++    feature_cache_key_lut = np.ascontiguousarray(
++        last_byte_lut.astype(np.int16)
++        + 257 * has_leading_space_lut.astype(np.int16)
++        + (257 * 2) * is_continuation_token_lut.astype(np.int16)
++        + (257 * 4) * piece_has_punct_lut.astype(np.int16)
++        + (257 * 8) * piece_has_non_ascii_lut.astype(np.int16),
++        dtype=np.int16,
++    )
++    return (
++        base_bytes_lut,
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        token_feature_lut,
++        first_byte_lut,
++        last_byte_lut,
++        feature_cache_key_lut,
++    )
+ 
+ 
+ def validate_dataset_tokenizer_pair(data_path: str, tokenizer_path: str) -> tuple[str, int, int | None]:
+@@ -1084,6 +1104,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    feature_cache_key_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1142,6 +1163,21 @@
+                 args.eval_prev_token_cache_mix,
+                 args.eval_prev_token_cache_min_count,
+             )
++        if (
++            args.enable_feature_token_cache
++            and args.eval_feature_token_cache_size > 0
++            and args.eval_feature_token_cache_mix > 0.0
++        ):
++            loss_np = apply_feature_token_cache_nlls(
++                loss_np,
++                x_np,
++                y_np,
++                feature_cache_key_lut,
++                args.vocab_size,
++                args.eval_feature_token_cache_size,
++                args.eval_feature_token_cache_mix,
++                args.eval_feature_token_cache_min_count,
++            )
+         if batch_hidden is not None:
+             loss_np = apply_continuous_cache_nlls(
+                 loss_np,
+@@ -1219,6 +1255,58 @@
+     return mixed_nlls
+ 
+ 
++def apply_feature_token_cache_nlls(
++    base_nlls: np.ndarray,
++    prev_ids_2d: np.ndarray,
++    tgt_ids_2d: np.ndarray,
++    feature_cache_key_lut: np.ndarray,
++    vocab_size: int,
++    window: int,
++    mix: float,
++    min_count: int,
++) -> np.ndarray:
++    mixed_nlls = np.array(base_nlls, copy=True)
++    if window <= 0 or mix <= 0.0:
++        return mixed_nlls
++    mix = min(max(mix, 0.0), 0.25)
++    min_count = max(min_count, 1)
++    num_keys = int(feature_cache_key_lut.max()) + 1
++    flat_offset = 0
++    for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
++        pair_counts = np.zeros((num_keys, vocab_size), dtype=np.int16)
++        cond_totals = np.zeros((num_keys,), dtype=np.int16)
++        recent_keys = np.zeros((window,), dtype=np.int16)
++        recent_tgt = np.zeros((window,), dtype=np.int16)
++        hist_len = 0
++        cursor = 0
++        for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
++            prev_key = int(feature_cache_key_lut[int(prev_token)])
++            tgt_i = int(tgt_token)
++            cond_total = int(cond_totals[prev_key])
++            cached_count = int(pair_counts[prev_key, tgt_i])
++            if cond_total >= min_count and cached_count > 0:
++                cached_prob = float(cached_count) / float(cond_total)
++                local_mix = mix * min(max(cached_prob * math.sqrt(cond_total), 0.0), 1.0)
++                if local_mix > 0.0:
++                    base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
++                    mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cached_prob
++                    mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
++            if hist_len == window:
++                old_key = int(recent_keys[cursor])
++                old_tgt = int(recent_tgt[cursor])
++                pair_counts[old_key, old_tgt] -= 1
++                cond_totals[old_key] -= 1
++            else:
++                hist_len += 1
++            recent_keys[cursor] = prev_key
++            recent_tgt[cursor] = tgt_i
++            pair_counts[prev_key, tgt_i] += 1
++            cond_totals[prev_key] += 1
++            cursor = (cursor + 1) % window
++        flat_offset += row_tgt_ids.size
++    return mixed_nlls
++
++
+ def apply_continuous_cache_nlls(
+     base_nlls: np.ndarray,
+     hidden_states: np.ndarray,
+@@ -1564,9 +1652,15 @@
+     )
+     val_tokens = load_validation_tokens(args.val_files, args.train_seq_len)
+ 
+-    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut = build_sentencepiece_luts(
+-        sp, args.vocab_size
+-    )
++    (
++        base_bytes_lut,
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        token_feature_lut,
++        first_byte_lut,
++        last_byte_lut,
++        feature_cache_key_lut,
++    ) = build_sentencepiece_luts(sp, args.vocab_size)
+ 
+     # ==============================================================================
+     # TRAINING SETUP
+@@ -1653,10 +1747,14 @@
+         f"eval_prev_token_cache_size:{args.eval_prev_token_cache_size} "
+         f"eval_prev_token_cache_mix:{args.eval_prev_token_cache_mix:.3f} "
+         f"eval_prev_token_cache_min_count:{args.eval_prev_token_cache_min_count} "
++        f"eval_feature_token_cache_size:{args.eval_feature_token_cache_size} "
++        f"eval_feature_token_cache_mix:{args.eval_feature_token_cache_mix:.3f} "
++        f"eval_feature_token_cache_min_count:{args.eval_feature_token_cache_min_count} "
+         f"eval_continuous_cache_size:{args.eval_continuous_cache_size} "
+         f"eval_continuous_cache_mix:{args.eval_continuous_cache_mix:.3f} "
+         f"eval_continuous_cache_temp:{args.eval_continuous_cache_temp:.2f} "
+         f"enable_prev_token_cache:{int(args.enable_prev_token_cache)} "
++        f"enable_feature_token_cache:{int(args.enable_feature_token_cache)} "
+         f"enable_continuous_cache:{int(args.enable_continuous_cache)} "
+         f"early_stop_step50_max_bpb:{args.early_stop_step50_max_bpb:.4f} "
+         f"early_stop_step100_max_bpb:{args.early_stop_step100_max_bpb:.4f} "
+@@ -1744,6 +1842,7 @@
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                feature_cache_key_lut,
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1833,6 +1932,7 @@
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        feature_cache_key_lut,
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+exec
+/bin/zsh -lc "sed -n '1210,1305p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 30ms:
+def apply_prev_token_cache_nlls(
+    base_nlls: np.ndarray,
+    prev_ids_2d: np.ndarray,
+    tgt_ids_2d: np.ndarray,
+    vocab_size: int,
+    window: int,
+    mix: float,
+    min_count: int,
+) -> np.ndarray:
+    mixed_nlls = np.array(base_nlls, copy=True)
+    if window <= 0 or mix <= 0.0:
+        return mixed_nlls
+    mix = min(max(mix, 0.0), 0.95)
+    min_count = max(min_count, 1)
+    flat_offset = 0
+    for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
+        pair_counts = np.zeros((vocab_size, vocab_size), dtype=np.int16)
+        cond_totals = np.zeros((vocab_size,), dtype=np.int16)
+        recent_prev = np.zeros((window,), dtype=np.int16)
+        recent_tgt = np.zeros((window,), dtype=np.int16)
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..5736b63b7705be2f5b47867eec75e23409fd4b8a
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -59,10 +59,14 @@
+     eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+     eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
+     eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
++    eval_feature_token_cache_size: int = int(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_SIZE", 256))
++    eval_feature_token_cache_mix: float = float(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_MIX", 0.06))
++    eval_feature_token_cache_min_count: int = int(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_MIN_COUNT", 4))
+     eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+     eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+     eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
+     enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
++    enable_feature_token_cache: bool = bool(int(os.environ.get("ENABLE_FEATURE_TOKEN_CACHE", "1")))
+     enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+@@ -946,7 +950,7 @@
+ 
+ def build_sentencepiece_luts(
+     sp: spm.SentencePieceProcessor, vocab_size: int
+-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
++) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+     sp_vocab_size = int(sp.vocab_size())
+     table_size = max(sp_vocab_size, vocab_size)
+     base_bytes_lut = np.zeros((table_size,), dtype=np.int16)
+@@ -1004,7 +1008,23 @@
+     feature_mean = token_features.mean(axis=0, keepdims=True)
+     feature_std = np.maximum(token_features.std(axis=0, keepdims=True), 1e-6)
+     token_feature_lut = np.ascontiguousarray((token_features - feature_mean) / feature_std, dtype=np.float32)
+-    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut
++    feature_cache_key_lut = np.ascontiguousarray(
++        last_byte_lut.astype(np.int16)
++        + 257 * has_leading_space_lut.astype(np.int16)
++        + (257 * 2) * is_continuation_token_lut.astype(np.int16)
++        + (257 * 4) * piece_has_punct_lut.astype(np.int16)
++        + (257 * 8) * piece_has_non_ascii_lut.astype(np.int16),
++        dtype=np.int16,
++    )
++    return (
++        base_bytes_lut,
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        token_feature_lut,
++        first_byte_lut,
++        last_byte_lut,
++        feature_cache_key_lut,
++    )
+ 
+ 
+ def validate_dataset_tokenizer_pair(data_path: str, tokenizer_path: str) -> tuple[str, int, int | None]:
+@@ -1084,6 +1104,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    feature_cache_key_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1142,6 +1163,21 @@
+                 args.eval_prev_token_cache_mix,
+                 args.eval_prev_token_cache_min_count,
+             )
++        if (
++            args.enable_feature_token_cache
++            and args.eval_feature_token_cache_size > 0
++            and args.eval_feature_token_cache_mix > 0.0
++        ):
++            loss_np = apply_feature_token_cache_nlls(
++                loss_np,
++                x_np,
++                y_np,
++                feature_cache_key_lut,
++                args.vocab_size,
++                args.eval_feature_token_cache_size,
++                args.eval_feature_token_cache_mix,
++                args.eval_feature_token_cache_min_count,
++            )
+         if batch_hidden is not None:
+             loss_np = apply_continuous_cache_nlls(
+                 loss_np,
+@@ -1219,6 +1255,58 @@
+     return mixed_nlls
+ 
+ 
++def apply_feature_token_cache_nlls(
++    base_nlls: np.ndarray,
++    prev_ids_2d: np.ndarray,
++    tgt_ids_2d: np.ndarray,
++    feature_cache_key_lut: np.ndarray,
++    vocab_size: int,
++    window: int,
++    mix: float,
++    min_count: int,
++) -> np.ndarray:
++    mixed_nlls = np.array(base_nlls, copy=True)
++    if window <= 0 or mix <= 0.0:
++        return mixed_nlls
++    mix = min(max(mix, 0.0), 0.25)
++    min_count = max(min_count, 1)
++    num_keys = int(feature_cache_key_lut.max()) + 1
++    flat_offset = 0
++    for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
++        pair_counts = np.zeros((num_keys, vocab_size), dtype=np.int16)
++        cond_totals = np.zeros((num_keys,), dtype=np.int16)
++        recent_keys = np.zeros((window,), dtype=np.int16)
++        recent_tgt = np.zeros((window,), dtype=np.int16)
++        hist_len = 0
++        cursor = 0
++        for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
++            prev_key = int(feature_cache_key_lut[int(prev_token)])
++            tgt_i = int(tgt_token)
++            cond_total = int(cond_totals[prev_key])
++            cached_count = int(pair_counts[prev_key, tgt_i])
++            if cond_total >= min_count and cached_count > 0:
++                cached_prob = float(cached_count) / float(cond_total)
++                local_mix = mix * min(max(cached_prob * math.sqrt(cond_total), 0.0), 1.0)
++                if local_mix > 0.0:
++                    base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
++                    mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cached_prob
++                    mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
++            if hist_len == window:
++                old_key = int(recent_keys[cursor])
++                old_tgt = int(recent_tgt[cursor])
++                pair_counts[old_key, old_tgt] -= 1
++                cond_totals[old_key] -= 1
++            else:
++                hist_len += 1
++            recent_keys[cursor] = prev_key
++            recent_tgt[cursor] = tgt_i
++            pair_counts[prev_key, tgt_i] += 1
++            cond_totals[prev_key] += 1
++            cursor = (cursor + 1) % window
++        flat_offset += row_tgt_ids.size
++    return mixed_nlls
++
++
+ def apply_continuous_cache_nlls(
+     base_nlls: np.ndarray,
+     hidden_states: np.ndarray,
+@@ -1564,9 +1652,15 @@
+     )
+     val_tokens = load_validation_tokens(args.val_files, args.train_seq_len)
+ 
+-    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut = build_sentencepiece_luts(
+-        sp, args.vocab_size
+-    )
++    (
++        base_bytes_lut,
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        token_feature_lut,
++        first_byte_lut,
++        last_byte_lut,
++        feature_cache_key_lut,
++    ) = build_sentencepiece_luts(sp, args.vocab_size)
+ 
+     # ==============================================================================
+     # TRAINING SETUP
+@@ -1653,10 +1747,14 @@
+         f"eval_prev_token_cache_size:{args.eval_prev_token_cache_size} "
+         f"eval_prev_token_cache_mix:{args.eval_prev_token_cache_mix:.3f} "
+         f"eval_prev_token_cache_min_count:{args.eval_prev_token_cache_min_count} "
++        f"eval_feature_token_cache_size:{args.eval_feature_token_cache_size} "
++        f"eval_feature_token_cache_mix:{args.eval_feature_token_cache_mix:.3f} "
++        f"eval_feature_token_cache_min_count:{args.eval_feature_token_cache_min_count} "
+         f"eval_continuous_cache_size:{args.eval_continuous_cache_size} "
+         f"eval_continuous_cache_mix:{args.eval_continuous_cache_mix:.3f} "
+         f"eval_continuous_cache_temp:{args.eval_continuous_cache_temp:.2f} "
+         f"enable_prev_token_cache:{int(args.enable_prev_token_cache)} "
++        f"enable_feature_token_cache:{int(args.enable_feature_token_cache)} "
+         f"enable_continuous_cache:{int(args.enable_continuous_cache)} "
+         f"early_stop_step50_max_bpb:{args.early_stop_step50_max_bpb:.4f} "
+         f"early_stop_step100_max_bpb:{args.early_stop_step100_max_bpb:.4f} "
+@@ -1744,6 +1842,7 @@
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                feature_cache_key_lut,
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1833,6 +1932,7 @@
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        feature_cache_key_lut,
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+exec
+/bin/zsh -lc "sed -n '1305,1335p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+            cursor = (cursor + 1) % window
+        flat_offset += row_tgt_ids.size
+    return mixed_nlls
+
+
+def apply_continuous_cache_nlls(
+    base_nlls: np.ndarray,
+    hidden_states: np.ndarray,
+    tgt_ids_2d: np.ndarray,
+    window: int,
+    mix: float,
+    temperature: float,
+) -> np.ndarray:
+    mixed_nlls = np.array(base_nlls, copy=True)
+    if window <= 0 or mix <= 0.0:
+        return mixed_nlls
+    mix = min(max(mix, 0.0), 0.5)
+    temperature = max(temperature, 1e-3)
+    flat_offset = 0
+    for row_hidden, row_tgt_ids in zip(hidden_states, tgt_ids_2d, strict=False):
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..5736b63b7705be2f5b47867eec75e23409fd4b8a
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -59,10 +59,14 @@
+     eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+     eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
+     eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
++    eval_feature_token_cache_size: int = int(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_SIZE", 256))
++    eval_feature_token_cache_mix: float = float(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_MIX", 0.06))
++    eval_feature_token_cache_min_count: int = int(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_MIN_COUNT", 4))
+     eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+     eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+     eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
+     enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
++    enable_feature_token_cache: bool = bool(int(os.environ.get("ENABLE_FEATURE_TOKEN_CACHE", "1")))
+     enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+@@ -946,7 +950,7 @@
+ 
+ def build_sentencepiece_luts(
+     sp: spm.SentencePieceProcessor, vocab_size: int
+-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
++) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+     sp_vocab_size = int(sp.vocab_size())
+     table_size = max(sp_vocab_size, vocab_size)
+     base_bytes_lut = np.zeros((table_size,), dtype=np.int16)
+@@ -1004,7 +1008,23 @@
+     feature_mean = token_features.mean(axis=0, keepdims=True)
+     feature_std = np.maximum(token_features.std(axis=0, keepdims=True), 1e-6)
+     token_feature_lut = np.ascontiguousarray((token_features - feature_mean) / feature_std, dtype=np.float32)
+-    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut
++    feature_cache_key_lut = np.ascontiguousarray(
++        last_byte_lut.astype(np.int16)
++        + 257 * has_leading_space_lut.astype(np.int16)
++        + (257 * 2) * is_continuation_token_lut.astype(np.int16)
++        + (257 * 4) * piece_has_punct_lut.astype(np.int16)
++        + (257 * 8) * piece_has_non_ascii_lut.astype(np.int16),
++        dtype=np.int16,
++    )
++    return (
++        base_bytes_lut,
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        token_feature_lut,
++        first_byte_lut,
++        last_byte_lut,
++        feature_cache_key_lut,
++    )
+ 
+ 
+ def validate_dataset_tokenizer_pair(data_path: str, tokenizer_path: str) -> tuple[str, int, int | None]:
+@@ -1084,6 +1104,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    feature_cache_key_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1142,6 +1163,21 @@
+                 args.eval_prev_token_cache_mix,
+                 args.eval_prev_token_cache_min_count,
+             )
++        if (
++            args.enable_feature_token_cache
++            and args.eval_feature_token_cache_size > 0
++            and args.eval_feature_token_cache_mix > 0.0
++        ):
++            loss_np = apply_feature_token_cache_nlls(
++                loss_np,
++                x_np,
++                y_np,
++                feature_cache_key_lut,
++                args.vocab_size,
++                args.eval_feature_token_cache_size,
++                args.eval_feature_token_cache_mix,
++                args.eval_feature_token_cache_min_count,
++            )
+         if batch_hidden is not None:
+             loss_np = apply_continuous_cache_nlls(
+                 loss_np,
+@@ -1219,6 +1255,58 @@
+     return mixed_nlls
+ 
+ 
++def apply_feature_token_cache_nlls(
++    base_nlls: np.ndarray,
++    prev_ids_2d: np.ndarray,
++    tgt_ids_2d: np.ndarray,
++    feature_cache_key_lut: np.ndarray,
++    vocab_size: int,
++    window: int,
++    mix: float,
++    min_count: int,
++) -> np.ndarray:
++    mixed_nlls = np.array(base_nlls, copy=True)
++    if window <= 0 or mix <= 0.0:
++        return mixed_nlls
++    mix = min(max(mix, 0.0), 0.25)
++    min_count = max(min_count, 1)
++    num_keys = int(feature_cache_key_lut.max()) + 1
++    flat_offset = 0
++    for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
++        pair_counts = np.zeros((num_keys, vocab_size), dtype=np.int16)
++        cond_totals = np.zeros((num_keys,), dtype=np.int16)
++        recent_keys = np.zeros((window,), dtype=np.int16)
++        recent_tgt = np.zeros((window,), dtype=np.int16)
++        hist_len = 0
++        cursor = 0
++        for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
++            prev_key = int(feature_cache_key_lut[int(prev_token)])
++            tgt_i = int(tgt_token)
++            cond_total = int(cond_totals[prev_key])
++            cached_count = int(pair_counts[prev_key, tgt_i])
++            if cond_total >= min_count and cached_count > 0:
++                cached_prob = float(cached_count) / float(cond_total)
++                local_mix = mix * min(max(cached_prob * math.sqrt(cond_total), 0.0), 1.0)
++                if local_mix > 0.0:
++                    base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
++                    mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cached_prob
++                    mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
++            if hist_len == window:
++                old_key = int(recent_keys[cursor])
++                old_tgt = int(recent_tgt[cursor])
++                pair_counts[old_key, old_tgt] -= 1
++                cond_totals[old_key] -= 1
++            else:
++                hist_len += 1
++            recent_keys[cursor] = prev_key
++            recent_tgt[cursor] = tgt_i
++            pair_counts[prev_key, tgt_i] += 1
++            cond_totals[prev_key] += 1
++            cursor = (cursor + 1) % window
++        flat_offset += row_tgt_ids.size
++    return mixed_nlls
++
++
+ def apply_continuous_cache_nlls(
+     base_nlls: np.ndarray,
+     hidden_states: np.ndarray,
+@@ -1564,9 +1652,15 @@
+     )
+     val_tokens = load_validation_tokens(args.val_files, args.train_seq_len)
+ 
+-    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut = build_sentencepiece_luts(
+-        sp, args.vocab_size
+-    )
++    (
++        base_bytes_lut,
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        token_feature_lut,
++        first_byte_lut,
++        last_byte_lut,
++        feature_cache_key_lut,
++    ) = build_sentencepiece_luts(sp, args.vocab_size)
+ 
+     # ==============================================================================
+     # TRAINING SETUP
+@@ -1653,10 +1747,14 @@
+         f"eval_prev_token_cache_size:{args.eval_prev_token_cache_size} "
+         f"eval_prev_token_cache_mix:{args.eval_prev_token_cache_mix:.3f} "
+         f"eval_prev_token_cache_min_count:{args.eval_prev_token_cache_min_count} "
++        f"eval_feature_token_cache_size:{args.eval_feature_token_cache_size} "
++        f"eval_feature_token_cache_mix:{args.eval_feature_token_cache_mix:.3f} "
++        f"eval_feature_token_cache_min_count:{args.eval_feature_token_cache_min_count} "
+         f"eval_continuous_cache_size:{args.eval_continuous_cache_size} "
+         f"eval_continuous_cache_mix:{args.eval_continuous_cache_mix:.3f} "
+         f"eval_continuous_cache_temp:{args.eval_continuous_cache_temp:.2f} "
+         f"enable_prev_token_cache:{int(args.enable_prev_token_cache)} "
++        f"enable_feature_token_cache:{int(args.enable_feature_token_cache)} "
+         f"enable_continuous_cache:{int(args.enable_continuous_cache)} "
+         f"early_stop_step50_max_bpb:{args.early_stop_step50_max_bpb:.4f} "
+         f"early_stop_step100_max_bpb:{args.early_stop_step100_max_bpb:.4f} "
+@@ -1744,6 +1842,7 @@
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                feature_cache_key_lut,
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1833,6 +1932,7 @@
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        feature_cache_key_lut,
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+exec
+/bin/zsh -lc 'git diff -- train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 108ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..5736b63 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -7,6 +7,7 @@ Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `t
+ from __future__ import annotations
+ 
+ import glob
++import heapq
+ import json
+ import math
+ import os
+@@ -52,6 +53,21 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    diagnostic_max_batches: int = int(os.environ.get("DIAGNOSTIC_MAX_BATCHES", 16))
++    diagnostic_top_tokens: int = int(os.environ.get("DIAGNOSTIC_TOP_TOKENS", 12))
++    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..5736b63b7705be2f5b47867eec75e23409fd4b8a
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -59,10 +59,14 @@
+     eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+     eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
+     eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
++    eval_feature_token_cache_size: int = int(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_SIZE", 256))
++    eval_feature_token_cache_mix: float = float(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_MIX", 0.06))
++    eval_feature_token_cache_min_count: int = int(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_MIN_COUNT", 4))
+     eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+     eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+     eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
+     enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
++    enable_feature_token_cache: bool = bool(int(os.environ.get("ENABLE_FEATURE_TOKEN_CACHE", "1")))
+     enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+@@ -946,7 +950,7 @@
+ 
+ def build_sentencepiece_luts(
+     sp: spm.SentencePieceProcessor, vocab_size: int
+-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
++) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+     sp_vocab_size = int(sp.vocab_size())
+     table_size = max(sp_vocab_size, vocab_size)
+     base_bytes_lut = np.zeros((table_size,), dtype=np.int16)
+@@ -1004,7 +1008,23 @@
+     feature_mean = token_features.mean(axis=0, keepdims=True)
+     feature_std = np.maximum(token_features.std(axis=0, keepdims=True), 1e-6)
+     token_feature_lut = np.ascontiguousarray((token_features - feature_mean) / feature_std, dtype=np.float32)
+-    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut
++    feature_cache_key_lut = np.ascontiguousarray(
++        last_byte_lut.astype(np.int16)
++        + 257 * has_leading_space_lut.astype(np.int16)
++        + (257 * 2) * is_continuation_token_lut.astype(np.int16)
++        + (257 * 4) * piece_has_punct_lut.astype(np.int16)
++        + (257 * 8) * piece_has_non_ascii_lut.astype(np.int16),
++        dtype=np.int16,
++    )
++    return (
++        base_bytes_lut,
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        token_feature_lut,
++        first_byte_lut,
++        last_byte_lut,
++        feature_cache_key_lut,
++    )
+ 
+ 
+ def validate_dataset_tokenizer_pair(data_path: str, tokenizer_path: str) -> tuple[str, int, int | None]:
+@@ -1084,6 +1104,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    feature_cache_key_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1142,6 +1163,21 @@
+                 args.eval_prev_token_cache_mix,
+                 args.eval_prev_token_cache_min_count,
+             )
++        if (
++            args.enable_feature_token_cache
++            and args.eval_feature_token_cache_size > 0
++            and args.eval_feature_token_cache_mix > 0.0
++        ):
++            loss_np = apply_feature_token_cache_nlls(
++                loss_np,
++                x_np,
++                y_np,
++                feature_cache_key_lut,
++                args.vocab_size,
++                args.eval_feature_token_cache_size,
++                args.eval_feature_token_cache_mix,
++                args.eval_feature_token_cache_min_count,
++            )
+         if batch_hidden is not None:
+             loss_np = apply_continuous_cache_nlls(
+                 loss_np,
+@@ -1219,6 +1255,58 @@
+     return mixed_nlls
+ 
+ 
++def apply_feature_token_cache_nlls(
++    base_nlls: np.ndarray,
++    prev_ids_2d: np.ndarray,
++    tgt_ids_2d: np.ndarray,
++    feature_cache_key_lut: np.ndarray,
++    vocab_size: int,
++    window: int,
++    mix: float,
++    min_count: int,
++) -> np.ndarray:
++    mixed_nlls = np.array(base_nlls, copy=True)
++    if window <= 0 or mix <= 0.0:
++        return mixed_nlls
++    mix = min(max(mix, 0.0), 0.25)
++    min_count = max(min_count, 1)
++    num_keys = int(feature_cache_key_lut.max()) + 1
++    flat_offset = 0
++    for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
++        pair_counts = np.zeros((num_keys, vocab_size), dtype=np.int16)
++        cond_totals = np.zeros((num_keys,), dtype=np.int16)
++        recent_keys = np.zeros((window,), dtype=np.int16)
++        recent_tgt = np.zeros((window,), dtype=np.int16)
++        hist_len = 0
++        cursor = 0
++        for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
++            prev_key = int(feature_cache_key_lut[int(prev_token)])
++            tgt_i = int(tgt_token)
++            cond_total = int(cond_totals[prev_key])
++            cached_count = int(pair_counts[prev_key, tgt_i])
++            if cond_total >= min_count and cached_count > 0:
++                cached_prob = float(cached_count) / float(cond_total)
++                local_mix = mix * min(max(cached_prob * math.sqrt(cond_total), 0.0), 1.0)
++                if local_mix > 0.0:
++                    base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
++                    mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cached_prob
++                    mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
++            if hist_len == window:
++                old_key = int(recent_keys[cursor])
++                old_tgt = int(recent_tgt[cursor])
++                pair_counts[old_key, old_tgt] -= 1
++                cond_totals[old_key] -= 1
++            else:
++                hist_len += 1
++            recent_keys[cursor] = prev_key
++            recent_tgt[cursor] = tgt_i
++            pair_counts[prev_key, tgt_i] += 1
++            cond_totals[prev_key] += 1
++            cursor = (cursor + 1) % window
++        flat_offset += row_tgt_ids.size
++    return mixed_nlls
++
++
+ def apply_continuous_cache_nlls(
+     base_nlls: np.ndarray,
+     hidden_states: np.ndarray,
+@@ -1564,9 +1652,15 @@
+     )
+     val_tokens = load_validation_tokens(args.val_files, args.train_seq_len)
+ 
+-    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut = build_sentencepiece_luts(
+-        sp, args.vocab_size
+-    )
++    (
++        base_bytes_lut,
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        token_feature_lut,
++        first_byte_lut,
++        last_byte_lut,
++        feature_cache_key_lut,
++    ) = build_sentencepiece_luts(sp, args.vocab_size)
+ 
+     # ==============================================================================
+     # TRAINING SETUP
+@@ -1653,10 +1747,14 @@
+         f"eval_prev_token_cache_size:{args.eval_prev_token_cache_size} "
+         f"eval_prev_token_cache_mix:{args.eval_prev_token_cache_mix:.3f} "
+         f"eval_prev_token_cache_min_count:{args.eval_prev_token_cache_min_count} "
++        f"eval_feature_token_cache_size:{args.eval_feature_token_cache_size} "
++        f"eval_feature_token_cache_mix:{args.eval_feature_token_cache_mix:.3f} "
++        f"eval_feature_token_cache_min_count:{args.eval_feature_token_cache_min_count} "
+         f"eval_continuous_cache_size:{args.eval_continuous_cache_size} "
+         f"eval_continuous_cache_mix:{args.eval_continuous_cache_mix:.3f} "
+         f"eval_continuous_cache_temp:{args.eval_continuous_cache_temp:.2f} "
+         f"enable_prev_token_cache:{int(args.enable_prev_token_cache)} "
++        f"enable_feature_token_cache:{int(args.enable_feature_token_cache)} "
+         f"enable_continuous_cache:{int(args.enable_continuous_cache)} "
+         f"early_stop_step50_max_bpb:{args.early_stop_step50_max_bpb:.4f} "
+         f"early_stop_step100_max_bpb:{args.early_stop_step100_max_bpb:.4f} "
+@@ -1744,6 +1842,7 @@
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                feature_cache_key_lut,
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1833,6 +1932,7 @@
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        feature_cache_key_lut,
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+codex
+{"idea_family":"test_time_compute","research_summary":"Checked local loop history in `autoresearch/results.tsv` and the record READMEs for LoRA TTT and sliding-window eval. The current stack already has an exact previous-token cache and a continuous hidden-state cache, while recent failed local ideas mostly attacked boundary errors through train-time byte/edge adapters. I then did a short targeted prior-art pass on adaptive/cache LMs: Khandelwal et al., 'Sharp Nearby, Fuzzy Far Away' (ACL 2018, https://aclanthology.org/P18-1027/) supports the value of short-range cache-style adaptation, and Lau et al., 'Adaptive Language Modeling Using the Maximum Entropy Principle' (HLT 1993, https://aclanthology.org/H93-1021.pdf) is useful precedent for non-exact adaptive caches. That pushed this iteration toward a generalized eval-time cache that backs off from exact previous-token identity to compact tokenizer-edge classes, instead of repeating another train-time edge-feature variant.","research_queries":["local: autoresearch/results.tsv current best + recent loop attempts","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","local: train_gpt_mlx.py eval caches and tokenizer LUT paths","web: site:aclanthology.org selective cache language modeling cache retrieval paper","web: site:aclanthology.org class-based cache language model adaptive language model classes","web: site:aclanthology.org neural cache language model paper grave 2017"],"description":"loop:edgeclass_prev_cache","hypothesis":"The current exact previous-token cache is too sparse for the boundary-sensitive rare pieces dominating diagnostics (`..`, `”`, `▁“`, `ov`). An additional conservative eval-time cache keyed by compact previous-token edge classes should share evidence across punctuation, quote, non-ASCII, and continuation fragments, improving boundary-context BPB without changing training cost or artifact size.","novelty_vs_prior_art":"This is not the existing exact prev-token cache, not the continuous hidden-state cache, and not another train-time byte-edge adapter. It adds a class-generalized symbolic cache keyed by last-byte plus a few tokenizer-boundary flags, so rare boundary pieces can borrow counts from similar predecessors while staying ablation-friendly behind small eval-only env toggles.","files_touched":["train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..5736b63b7705be2f5b47867eec75e23409fd4b8a
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -59,10 +59,14 @@
+     eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+     eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
+     eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
++    eval_feature_token_cache_size: int = int(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_SIZE", 256))
++    eval_feature_token_cache_mix: float = float(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_MIX", 0.06))
++    eval_feature_token_cache_min_count: int = int(os.environ.get("EVAL_FEATURE_TOKEN_CACHE_MIN_COUNT", 4))
+     eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+     eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+     eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
+     enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
++    enable_feature_token_cache: bool = bool(int(os.environ.get("ENABLE_FEATURE_TOKEN_CACHE", "1")))
+     enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
+     train_log_every: int = int(os.environ.get("TRAIN_LOG_EVERY", 200))
+     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
+@@ -946,7 +950,7 @@
+ 
+ def build_sentencepiece_luts(
+     sp: spm.SentencePieceProcessor, vocab_size: int
+-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
++) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+     sp_vocab_size = int(sp.vocab_size())
+     table_size = max(sp_vocab_size, vocab_size)
+     base_bytes_lut = np.zeros((table_size,), dtype=np.int16)
+@@ -1004,7 +1008,23 @@
+     feature_mean = token_features.mean(axis=0, keepdims=True)
+     feature_std = np.maximum(token_features.std(axis=0, keepdims=True), 1e-6)
+     token_feature_lut = np.ascontiguousarray((token_features - feature_mean) / feature_std, dtype=np.float32)
+-    return base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut
++    feature_cache_key_lut = np.ascontiguousarray(
++        last_byte_lut.astype(np.int16)
++        + 257 * has_leading_space_lut.astype(np.int16)
++        + (257 * 2) * is_continuation_token_lut.astype(np.int16)
++        + (257 * 4) * piece_has_punct_lut.astype(np.int16)
++        + (257 * 8) * piece_has_non_ascii_lut.astype(np.int16),
++        dtype=np.int16,
++    )
++    return (
++        base_bytes_lut,
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        token_feature_lut,
++        first_byte_lut,
++        last_byte_lut,
++        feature_cache_key_lut,
++    )
+ 
+ 
+ def validate_dataset_tokenizer_pair(data_path: str, tokenizer_path: str) -> tuple[str, int, int | None]:
+@@ -1084,6 +1104,7 @@
+     base_bytes_lut: np.ndarray,
+     has_leading_space_lut: np.ndarray,
+     is_boundary_token_lut: np.ndarray,
++    feature_cache_key_lut: np.ndarray,
+     log_fn: Callable[[str], None] | None = None,
+ ) -> tuple[float, float]:
+     # Validation computes two metrics:
+@@ -1142,6 +1163,21 @@
+                 args.eval_prev_token_cache_mix,
+                 args.eval_prev_token_cache_min_count,
+             )
++        if (
++            args.enable_feature_token_cache
++            and args.eval_feature_token_cache_size > 0
++            and args.eval_feature_token_cache_mix > 0.0
++        ):
++            loss_np = apply_feature_token_cache_nlls(
++                loss_np,
++                x_np,
++                y_np,
++                feature_cache_key_lut,
++                args.vocab_size,
++                args.eval_feature_token_cache_size,
++                args.eval_feature_token_cache_mix,
++                args.eval_feature_token_cache_min_count,
++            )
+         if batch_hidden is not None:
+             loss_np = apply_continuous_cache_nlls(
+                 loss_np,
+@@ -1219,6 +1255,58 @@
+     return mixed_nlls
+ 
+ 
++def apply_feature_token_cache_nlls(
++    base_nlls: np.ndarray,
++    prev_ids_2d: np.ndarray,
++    tgt_ids_2d: np.ndarray,
++    feature_cache_key_lut: np.ndarray,
++    vocab_size: int,
++    window: int,
++    mix: float,
++    min_count: int,
++) -> np.ndarray:
++    mixed_nlls = np.array(base_nlls, copy=True)
++    if window <= 0 or mix <= 0.0:
++        return mixed_nlls
++    mix = min(max(mix, 0.0), 0.25)
++    min_count = max(min_count, 1)
++    num_keys = int(feature_cache_key_lut.max()) + 1
++    flat_offset = 0
++    for row_prev_ids, row_tgt_ids in zip(prev_ids_2d, tgt_ids_2d, strict=False):
++        pair_counts = np.zeros((num_keys, vocab_size), dtype=np.int16)
++        cond_totals = np.zeros((num_keys,), dtype=np.int16)
++        recent_keys = np.zeros((window,), dtype=np.int16)
++        recent_tgt = np.zeros((window,), dtype=np.int16)
++        hist_len = 0
++        cursor = 0
++        for pos, (prev_token, tgt_token) in enumerate(zip(row_prev_ids, row_tgt_ids, strict=False)):
++            prev_key = int(feature_cache_key_lut[int(prev_token)])
++            tgt_i = int(tgt_token)
++            cond_total = int(cond_totals[prev_key])
++            cached_count = int(pair_counts[prev_key, tgt_i])
++            if cond_total >= min_count and cached_count > 0:
++                cached_prob = float(cached_count) / float(cond_total)
++                local_mix = mix * min(max(cached_prob * math.sqrt(cond_total), 0.0), 1.0)
++                if local_mix > 0.0:
++                    base_prob = math.exp(-float(mixed_nlls[flat_offset + pos]))
++                    mixed_prob = (1.0 - local_mix) * base_prob + local_mix * cached_prob
++                    mixed_nlls[flat_offset + pos] = -math.log(max(mixed_prob, 1e-12))
++            if hist_len == window:
++                old_key = int(recent_keys[cursor])
++                old_tgt = int(recent_tgt[cursor])
++                pair_counts[old_key, old_tgt] -= 1
++                cond_totals[old_key] -= 1
++            else:
++                hist_len += 1
++            recent_keys[cursor] = prev_key
++            recent_tgt[cursor] = tgt_i
++            pair_counts[prev_key, tgt_i] += 1
++            cond_totals[prev_key] += 1
++            cursor = (cursor + 1) % window
++        flat_offset += row_tgt_ids.size
++    return mixed_nlls
++
++
+ def apply_continuous_cache_nlls(
+     base_nlls: np.ndarray,
+     hidden_states: np.ndarray,
+@@ -1564,9 +1652,15 @@
+     )
+     val_tokens = load_validation_tokens(args.val_files, args.train_seq_len)
+ 
+-    base_bytes_lut, has_leading_space_lut, is_boundary_token_lut, token_feature_lut, first_byte_lut, last_byte_lut = build_sentencepiece_luts(
+-        sp, args.vocab_size
+-    )
++    (
++        base_bytes_lut,
++        has_leading_space_lut,
++        is_boundary_token_lut,
++        token_feature_lut,
++        first_byte_lut,
++        last_byte_lut,
++        feature_cache_key_lut,
++    ) = build_sentencepiece_luts(sp, args.vocab_size)
+ 
+     # ==============================================================================
+     # TRAINING SETUP
+@@ -1653,10 +1747,14 @@
+         f"eval_prev_token_cache_size:{args.eval_prev_token_cache_size} "
+         f"eval_prev_token_cache_mix:{args.eval_prev_token_cache_mix:.3f} "
+         f"eval_prev_token_cache_min_count:{args.eval_prev_token_cache_min_count} "
++        f"eval_feature_token_cache_size:{args.eval_feature_token_cache_size} "
++        f"eval_feature_token_cache_mix:{args.eval_feature_token_cache_mix:.3f} "
++        f"eval_feature_token_cache_min_count:{args.eval_feature_token_cache_min_count} "
+         f"eval_continuous_cache_size:{args.eval_continuous_cache_size} "
+         f"eval_continuous_cache_mix:{args.eval_continuous_cache_mix:.3f} "
+         f"eval_continuous_cache_temp:{args.eval_continuous_cache_temp:.2f} "
+         f"enable_prev_token_cache:{int(args.enable_prev_token_cache)} "
++        f"enable_feature_token_cache:{int(args.enable_feature_token_cache)} "
+         f"enable_continuous_cache:{int(args.enable_continuous_cache)} "
+         f"early_stop_step50_max_bpb:{args.early_stop_step50_max_bpb:.4f} "
+         f"early_stop_step100_max_bpb:{args.early_stop_step100_max_bpb:.4f} "
+@@ -1744,6 +1842,7 @@
+                 base_bytes_lut,
+                 has_leading_space_lut,
+                 is_boundary_token_lut,
++                feature_cache_key_lut,
+                 log_fn=log,
+             )
+             if step % 25 == 0 or last_step:
+@@ -1833,6 +1932,7 @@
+         base_bytes_lut,
+         has_leading_space_lut,
+         is_boundary_token_lut,
++        feature_cache_key_lut,
+         log_fn=log,
+     )
+     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+
+tokens used
+87,828
+{"idea_family":"test_time_compute","research_summary":"Checked local loop history in `autoresearch/results.tsv` and the record READMEs for LoRA TTT and sliding-window eval. The current stack already has an exact previous-token cache and a continuous hidden-state cache, while recent failed local ideas mostly attacked boundary errors through train-time byte/edge adapters. I then did a short targeted prior-art pass on adaptive/cache LMs: Khandelwal et al., 'Sharp Nearby, Fuzzy Far Away' (ACL 2018, https://aclanthology.org/P18-1027/) supports the value of short-range cache-style adaptation, and Lau et al., 'Adaptive Language Modeling Using the Maximum Entropy Principle' (HLT 1993, https://aclanthology.org/H93-1021.pdf) is useful precedent for non-exact adaptive caches. That pushed this iteration toward a generalized eval-time cache that backs off from exact previous-token identity to compact tokenizer-edge classes, instead of repeating another train-time edge-feature variant.","research_queries":["local: autoresearch/results.tsv current best + recent loop attempts","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","local: train_gpt_mlx.py eval caches and tokenizer LUT paths","web: site:aclanthology.org selective cache language modeling cache retrieval paper","web: site:aclanthology.org class-based cache language model adaptive language model classes","web: site:aclanthology.org neural cache language model paper grave 2017"],"description":"loop:edgeclass_prev_cache","hypothesis":"The current exact previous-token cache is too sparse for the boundary-sensitive rare pieces dominating diagnostics (`..`, `”`, `▁“`, `ov`). An additional conservative eval-time cache keyed by compact previous-token edge classes should share evidence across punctuation, quote, non-ASCII, and continuation fragments, improving boundary-context BPB without changing training cost or artifact size.","novelty_vs_prior_art":"This is not the existing exact prev-token cache, not the continuous hidden-state cache, and not another train-time byte-edge adapter. It adds a class-generalized symbolic cache keyed by last-byte plus a few tokenizer-boundary flags, so rare boundary pieces can borrow counts from similar predecessors while staying ablation-friendly behind small eval-only env toggles.","files_touched":["train_gpt_mlx.py"]}

@@ -1,0 +1,1177 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d21f7-92bd-7d50-8ecd-e9f7a9fca4a9
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+One especially important current SOTA stack combines:
+
+- per-row int6 quantization with strong compression
+- larger MLP expansion enabled by compression savings
+- lightweight lexical/bigram features near the embedding layer
+- orthogonal initialization and scaled output projections
+- Muon plus weight decay chosen partly to improve quantization behavior
+- stochastic weight averaging to smooth the final quantized model
+
+Treat this as high-value inspiration, especially for compression-aware training and cheap lexical features, but do not merely clone it. Favor adjacent or more principled variants over direct imitation.
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Current Plateau Guidance
+
+The current local search has already found many small architectural wins. If the incumbent is stuck in roughly the `1.84-1.87` local-MLX band, prefer high-leverage adjacent ideas over more tiny local refinements.
+
+Prioritize these near-frontier moves:
+
+- very small but proven activation changes, especially `LeakyReLU(slope=0.5)^2` as a replacement or toggleable variant of `relu^2`
+- eval-time methods, since recent local gains have been disproportionately driven by cache / evaluation logic rather than by deeper architectural tweaks
+- lightweight score-first test-time adaptation proxies that preserve legality of scoring and can act as a local filter before any full CUDA implementation
+- compression-aware changes that may slightly worsen local proxy loss but improve artifact headroom or compatibility with stronger quantization / compression later
+- larger MLP expansion only when paired with a plausible artifact-budget story
+
+De-prioritize these unless diagnostics or prior-art review strongly justify them:
+
+- more tiny recurrence-gate tweaks
+- more small skip-routing tweaks
+- generic optimizer fiddling with no clear connection to compression quality or eval-time behavior
+
+When choosing among ideas, prefer the cheapest change with credible upside first. A one-line activation swap or bounded eval-time backoff change is often a better local bet than a large architectural rewrite.
+
+## Exploration Rule
+
+Do not get trapped in a local minimum around one idea family.
+
+- If the last two attempts were recurrence-focused, the next attempt must come from a different family.
+- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+- Incremental tweaks to an already-winning mechanism are lower priority than exploring a new mechanism with comparable upside.
+- Recurrence refinements are allowed only when fixing a concrete bug or when the controller explicitly permits that family.
+
+## Research Step
+
+Before proposing an edit, do a brief literature and prior-art pass.
+
+- Always inspect relevant local `records/` READMEs or current loop history first.
+- If web search is available, use it selectively for adjacent ideas, especially for `compression_tokenizer`, `test_time_compute`, and unusual architecture proposals.
+- Prefer a short targeted search over a broad unfocused survey.
+- In your final structured output, report what you checked and how it affected the proposed idea.
+
+## Diagnostics
+
+Use the controller-provided diagnostics summary from the current best run.
+
+- Treat the diagnostics as a failure profile, not just extra metadata.
+- Prefer ideas that target one or two concrete weak buckets rather than generic changes with no linkage to observed errors.
+- Examples of useful targets include long-context position buckets, token-class weaknesses, high-entropy tokens, repeat/copy behavior, or byte-length/tokenizer fragmentation effects.
+- When concrete hard examples are available, use them to reason about the exact local contexts and token transitions the model is still missing.
+
+## Ablation Compatibility
+
+When you add a substantial new mechanism, prefer to make it ablation-friendly.
+
+- If practical, put the mechanism behind a small env-controlled gate or toggle so the controller can test it in isolation later.
+- Prefer zero-init residual paths, scalar gates, or simple `ENABLE_*` switches over hard-wiring a feature that cannot be disabled.
+- Do not spend many lines on toggle plumbing for a tiny tweak, but major additions should usually be easy to disable.
+- When proposing a mechanism, consider whether it is likely to interact nonlinearly with the current stack and make it removable if so.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+- Do not modify diagnostics, hard-example extraction, feature-toggle plumbing, early-pruning logic, diagnostics logging, metric-reporting lines, or wrapper-visible output formats inside [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 1/8
+- Current best local result: val_bpb=1.83836139 description=loop:loop:cont_cache_topk16 artifact_bytes=7300366.
+
+Recent local results:
+- 2026-03-24T21:10:46+00:00 desc=loop:tune_qk_gain_init_1p75 val_bpb=1.845339 status=keep artifact=7304452
+- 2026-03-24T21:28:27+00:00 desc=loop:ablate_shift_mix val_bpb=1.867812 status=keep artifact=7287666
+- 2026-03-24T21:48:27+00:00 desc=loop:tune_muon_backend_steps_8 val_bpb=1.847461 status=keep artifact=7346549
+- 2026-03-24T22:08:27+00:00 desc=loop:loop:cont_cache_locality_bias val_bpb=1.847485 status=keep artifact=7305394
+- 2026-03-24T22:25:17+00:00 desc=loop:ablate_token_features val_bpb=1.846904 status=keep artifact=7247485
+
+Prior loop attempts:
+- family=architecture_non_recurrent desc=loop:loop:feature_shift_gates decision=revert status=protected_region_modified val_bpb=0.000000 parent=? child=? hypothesis=The current model already has useful causal lexical shortcuts (`shift_mix` and `embed_shift`), but they are applied with the same strength for every token. A tiny zero-init tokenizer-feature gate should let boundary and continuation contexts selectively increase or decrease those shortcuts, improving the dominant `boundary_context` bucket with negligible artifact cost and no eval-time complexity.
+- family=optimizer_schedule desc=loop:tune_logit_softcap_24 decision=revert status=keep val_bpb=1.848757 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=Mutate LOGIT_SOFTCAP from 30.0 to 24 to improve local proxy optimization dynamics without changing the architecture. diagnostics=byte_token:byte_token avg_bpb=5.328; alpha_feature:no_alpha avg_bpb=3.540; punct_feature:has_punct avg_bpb=3.373; digit_feature:has_digit avg_bpb=3.349; token_byte_length:0 avg_bpb=2.665; hard_tokens=▁kn, ▁Ne, ▁design, ▁tra; avg_entropy=0.000
+- family=test_time_compute desc=loop:loop:prevcache_edge_backoff decision=revert status=keep val_bpb=1.852762 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=The exact previous-token cache is too sparse on quote, punctuation, and fragment transitions, which align with the dominant boundary-heavy diagnostics. A tiny morphology-conditioned backoff distribution should preserve exact-cache wins while improving retrieval quality in sparse boundary-like contexts at zero train-time cost. diagnostics=byte_token:byte_token avg_bpb=5.073; alpha_feature:no_alpha avg_bpb=3.521; punct_feature:has_punct avg_bpb=3.347; digit_feature:has_digit avg_bpb=3.247; token_byte_length:0 avg_bpb=2.681; hard_tokens=▁Ne, ▁pe, ▁kn, ▁set; avg_entropy=0.000
+- family=ablation desc=loop:ablate_skip_gates decision=revert status=keep val_bpb=1.875802 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+token_features hypothesis=Disable skip gating to test whether adaptive encoder-decoder routing is still improving the current stack. diagnostics=byte_token:byte_token avg_bpb=5.362; alpha_feature:no_alpha avg_bpb=3.596; digit_feature:has_digit avg_bpb=3.447; punct_feature:has_punct avg_bpb=3.420; token_byte_length:0 avg_bpb=2.751; hard_tokens=<0xC3>, ▁kn, ▁design, ▁pe; avg_entropy=0.000
+- family=evaluation desc=loop:loop:cont_cache_topk16 decision=revert status=keep val_bpb=1.838361 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=The current continuous cache mixes over every state in its local window, which can let many mediocre neighbors wash out the few retrievals that matter for rare boundary transitions. Restricting the cache to the top-k hidden-state matches should make eval-time interpolation more selective for quote, punctuation, and short-fragment contexts, improving the dominant boundary-context failures without changing train-time cost or artifact size much. diagnostics=byte_token:byte_token avg_bpb=5.090; alpha_feature:no_alpha avg_bpb=3.539; punct_feature:has_punct avg_bpb=3.388; digit_feature:has_digit avg_bpb=3.282; token_byte_length:0 avg_bpb=2.672; hard_tokens=▁pe, ▁Ne, ▁kn, ▁set; avg_entropy=0.000
+- family=architecture_non_recurrent desc=loop:loop:ctx_token_logits_live decision=revert status=protected_region_modified val_bpb=0.000000 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=The current stack already has static tokenizer-feature logit biases, but it still cannot let the hidden state directly increase mass on boundary, continuation, punctuation-heavy, or byte-like next-token classes. A zero-init hidden-to-token-feature output adapter should target the boundary-context failures more directly with very small artifact cost while preserving baseline behavior at initialization.
+- family=optimizer_schedule desc=loop:tune_qk_gain_init_1p75 decision=keep status=keep val_bpb=1.845339 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=Mutate QK_GAIN_INIT from 1.5 to 1.75 to improve local proxy optimization dynamics without changing the architecture. diagnostics=byte_token:byte_token avg_bpb=5.235; alpha_feature:no_alpha avg_bpb=3.568; punct_feature:has_punct avg_bpb=3.410; digit_feature:has_digit avg_bpb=3.288; token_byte_length:0 avg_bpb=2.688; hard_tokens=▁Ne, ▁kn, ▁pe, <0xC3>; avg_entropy=0.000
+- family=ablation desc=loop:ablate_shift_mix decision=revert status=keep val_bpb=1.867812 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+skip_gates+token_features hypothesis=Disable causal hidden-state shift mixing to test whether the current stack still benefits from this lexical path. diagnostics=byte_token:byte_token avg_bpb=5.182; alpha_feature:no_alpha avg_bpb=3.594; punct_feature:has_punct avg_bpb=3.429; digit_feature:has_digit avg_bpb=3.342; token_byte_length:0 avg_bpb=2.716; hard_tokens=▁kn, <0xC3>, ▁pe, ▁ac; avg_entropy=0.000
+- family=architecture_non_recurrent desc=loop:loop:ctx_token_logits_live decision=revert status=protected_region_modified val_bpb=0.000000 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=The current stack already has fixed tokenizer-feature biases, but it still cannot let the hidden state directly decide when the next token should come from coarse classes like boundary, punctuation-heavy, byte, or non-alpha pieces. A zero-init hidden-to-token-feature output adapter should target the dominant boundary/byte diagnostics with very small artifact cost while preserving initialization behavior.
+- family=optimizer_schedule desc=loop:tune_muon_backend_steps_8 decision=revert status=keep val_bpb=1.847461 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=Mutate MUON_BACKEND_STEPS from 5 to 8 to improve local proxy optimization dynamics without changing the architecture. diagnostics=byte_token:byte_token avg_bpb=5.205; alpha_feature:no_alpha avg_bpb=3.543; punct_feature:has_punct avg_bpb=3.359; digit_feature:has_digit avg_bpb=3.302; token_byte_length:0 avg_bpb=2.694; hard_tokens=▁kn, ▁pe, <0xC3>, ▁Ne; avg_entropy=0.000
+- family=evaluation desc=loop:loop:cont_cache_locality_bias decision=revert status=keep val_bpb=1.847485 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=The current continuous cache still treats all positions in its local window too uniformly. Adding a recency bias, and strengthening it specifically for short or boundary-like predecessor tokens, should help the byte/punctuation-heavy boundary cases where useful reuse is highly local, improving val_bpb without changing training cost or artifact size much. diagnostics=byte_token:byte_token avg_bpb=5.231; alpha_feature:no_alpha avg_bpb=3.586; punct_feature:has_punct avg_bpb=3.440; digit_feature:has_digit avg_bpb=3.298; token_byte_length:0 avg_bpb=2.690; hard_tokens=▁kn, ▁pe, ▁Ne, <0xC3>; avg_entropy=0.000
+- family=ablation desc=loop:ablate_token_features decision=revert status=keep val_bpb=1.846904 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+prev_token_cache+shift_mix+skip_gates hypothesis=Disable tokenizer-derived feature paths to measure how much of the current gain depends on explicit token metadata. diagnostics=byte_token:byte_token avg_bpb=5.124; alpha_feature:no_alpha avg_bpb=3.598; punct_feature:has_punct avg_bpb=3.436; digit_feature:has_digit avg_bpb=3.385; token_byte_length:0 avg_bpb=2.713; hard_tokens=▁kn, ▁pe, ▁Ne, ▁design; avg_entropy=0.000
+
+Family constraint:
+No family is blocked this iteration, but prefer exploration over local hill-climbing.
+
+Current best diagnostics:
+byte_token:byte_token avg_bpb=5.090; alpha_feature:no_alpha avg_bpb=3.539; punct_feature:has_punct avg_bpb=3.388; digit_feature:has_digit avg_bpb=3.282; token_byte_length:0 avg_bpb=2.672; hard_tokens=▁pe, ▁Ne, ▁kn, ▁set; avg_entropy=0.000
+
+Current active feature stack:
+- decoder_recurrence: on (1) :: Shared decoder-tail recurrence
+- shift_mix: on (1) :: Causal hidden-state shift mixing
+- embed_shift: on (1) :: Previous-embedding lexical shortcut
+- skip_gates: on (1) :: Token-conditioned encoder/decoder skip routing
+- token_features: on (1) :: Input-side tokenizer metadata features
+- output_token_features: on (1) :: Output-side token metadata projection
+- logit_token_features: on (1) :: Metadata-conditioned logit biases
+- context_token_logits: on (1) :: Context-conditioned token logit adapter
+- prev_token_cache: on (1) :: Eval-time symbolic previous-token cache
+- continuous_cache: on (1) :: Eval-time continuous hidden-state cache
+
+Current feature signature:
+context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features
+
+Rejected ideas that may be worth retrying because the stack has changed:
+- desc=loop:ablate_token_features family=ablation prior_parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features prior_val_bpb=1.846904 why_failed_then=Disable tokenizer-derived feature paths to measure how much of the current gain depends on explicit token metadata.
+
+Instructions for this iteration:
+1. Inspect the target file, current results, and local prior-art notes before deciding on a change.
+2. If search is available, do a short targeted literature search for the chosen idea family before editing.
+3. Make exactly one coherent improvement attempt in the target file.
+4. Do not run training yourself. The controller will run the experiment after you finish editing.
+5. Do not modify files outside the target file.
+6. Do not edit the autoresearch scripts or prompt files.
+7. Use the diagnostics to target a concrete weakness when possible instead of only optimizing the aggregate score.
+8. Keep the change bounded and explain why it is novel relative to existing prior art.
+9. Avoid repeating prior failed ideas unless you are explicitly fixing the failure mode or the parent stack has materially changed and you can state why that changes the interaction.
+10. Your chosen `idea_family` must respect the family constraint.
+11. If you add a substantial new mechanism, prefer to make it ablation-friendly via a small env-controlled toggle or zero-init gate when practical.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment and fill in `research_summary` plus `research_queries`.
+
+mcp: glean_default starting
+2026-03-24T22:29:26.761688Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer resource_metadata=\"https://scio-prod-be.glean.com/.well-known/oauth-protected-resource/mcp/default\", error=\"invalid_token\", error_description=\"Authentication required\"" })
+mcp: glean_default failed: The glean_default MCP server is not logged in. Run `codex mcp login glean_default`.
+mcp startup: failed: glean_default
+exec
+/bin/zsh -lc "sed -n '1,220p' autoresearch/results.tsv" in /Users/matthewzhao/workspace/parameter-golf succeeded in 1ms:
+timestamp	commit	backend	script	run_id	metric_name	val_bpb	artifact_bytes	status	description	log_path
+2026-03-20T06:50:02+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065002z	missing	0.00000000	50195	crash	baseline local mlx	autoresearch/logs/mlx_20260320t065002z.log
+2026-03-20T10:32:57+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065032z	final_int8_zlib_roundtrip_exact	8.28069876	5141583	keep	baseline local mlx	autoresearch/logs/mlx_20260320t065032z.log
+2026-03-20T19:50:51+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t193451z	final_int8_zlib_roundtrip_exact	2.17165901	7077574	keep	baseline local mlx fast	autoresearch/logs/mlx_20260320t193451z.log
+2026-03-20T21:03:20+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t205111z	missing	0.00000000	51688	crash	loop:recur6_shared_core	autoresearch/logs/mlx_20260320t205111z.log
+2026-03-20T21:18:06+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t210452z	final_int8_zlib_roundtrip_exact	2.18645483	7090798	keep	loop:skip_rms_norm	autoresearch/logs/mlx_20260320t210452z.log
+2026-03-20T21:34:12+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t211952z	final_int8_zlib_roundtrip_exact	2.16991185	7078014	keep	loop:loop:last_block_recur1	autoresearch/logs/mlx_20260320t211952z.log
+2026-03-20T22:07:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t215243z	final_int8_zlib_roundtrip_exact	2.16868237	7079932	keep	loop:loop:train_recur_scale	autoresearch/logs/mlx_20260320t215243z.log
+2026-03-20T22:22:28+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t220834z	final_int8_zlib_roundtrip_exact	2.16808440	7089741	keep	loop:loop:token_recur_gate	autoresearch/logs/mlx_20260320t220834z.log
+2026-03-20T22:37:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t222334z	final_int8_zlib_roundtrip_exact	2.16719703	7092596	keep	loop:loop:delta_recur_gate	autoresearch/logs/mlx_20260320t222334z.log
+2026-03-20T22:54:10+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t224002z	final_int8_zlib_roundtrip_exact	2.03463047	7206334	keep	loop:loop:causal_shift_mix	autoresearch/logs/mlx_20260320t224002z.log
+2026-03-20T23:09:59+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t225541z	final_int8_zlib_roundtrip_exact	1.99124863	7201940	keep	loop:loop:control_lr_boost	autoresearch/logs/mlx_20260320t225541z.log
+2026-03-20T23:26:08+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t231055z	final_int8_zlib_roundtrip_exact	1.98093028	7256851	keep	loop:loop:loop:embed_shift_lexical	autoresearch/logs/mlx_20260320t231055z.log
+2026-03-20T23:46:39+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t233132z	final_int8_zlib_roundtrip_exact	1.99274353	7258629	keep	loop:loop:eval_adaptive_recur	autoresearch/logs/mlx_20260320t233132z.log
+2026-03-21T00:07:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t234639z	final_int8_zlib_roundtrip_exact	2.02974263	6936520	keep	loop:tune_warmdown_iters_1500	autoresearch/logs/mlx_20260320t234639z.log
+2026-03-21T07:14:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t000751z	final_int8_zlib_roundtrip_exact	1.98512113	7312931	keep	loop:loop:embed_bigram_gate	autoresearch/logs/mlx_20260321t000751z.log
+2026-03-21T07:28:45+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t071438z	final_int8_zlib_roundtrip_exact	1.97881493	7254765	keep	loop:tune_scalar_lr_0p0428	autoresearch/logs/mlx_20260321t071438z.log
+2026-03-21T10:41:22+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t085610z	final_int8_zlib_roundtrip_exact	1.97398075	7251364	keep	loop:loop:decoder_tail_recur2	autoresearch/logs/mlx_20260321t085610z.log
+2026-03-21T13:07:23+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t104122z	final_int8_zlib_roundtrip_exact	1.97621268	7229225	keep	loop:tune_muon_momentum_warmup_steps_625	autoresearch/logs/mlx_20260321t104122z.log
+2026-03-21T19:22:47+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t190703z	final_int8_zlib_roundtrip_exact	1.93317974	7219766	keep	loop:loop:skip_token_gate	autoresearch/logs/mlx_20260321t190703z.log
+exec
+/bin/zsh -lc 'git status --short --branch' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+## main...origin/main
+ M train_gpt_mlx.py
+?? autoresearch/
+?? tools/
+exec
+/bin/zsh -lc "pwd && rg --files records autoresearch | sed -n '1,200p'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+/Users/matthewzhao/workspace/parameter-golf
+autoresearch/best_env_mlx_local-mlx.json
+autoresearch/run_experiment.py
+autoresearch/README.md
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train.log
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/submission.json
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train_gpt.py
+autoresearch/loop_logs/20260323T095522/iter_001/agent_stdout.log
+autoresearch/loop_logs/20260323T095522/iter_001/agent_last_message.json
+autoresearch/loop_logs/20260323T095522/iter_001/experiment_stdout.log
+autoresearch/loop_logs/20260323T095522/iter_001/prompt.md
+autoresearch/loop_logs/20260323T095522/iter_001/summary.json
+autoresearch/program_cuda.md
+autoresearch/results.tsv
+autoresearch/program_mlx.md
+autoresearch/run_loop.py
+autoresearch/agent_output.schema.json
+records/track_10min_16mb/2026-03-17_NaiveBaseline/train.log
+records/track_10min_16mb/2026-03-17_NaiveBaseline/submission.json
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '1,260p' records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+This record captures `LoRA TTT`: the naive baseline model with document-aware LoRA test-time training at evaluation.
+
+## Method
+
+**Training** is identical to the naive baseline.
+
+**Evaluation** adds per-document LoRA test-time training (TTT). For each document in the validation set:
+1. Find document boundaries using BOS tokens
+2. Split the document into overlapping chunks (chunk_size=256 within eval_seq_len=1024 context windows)
+3. For each chunk, score it (accumulate loss/bytes for BPB), *then* train rank-8 LoRA adapters on that chunk's loss (so you only train on the context -- no leakage)
+4. Reset LoRA parameters between documents (no leakake across documents)
+
+Documents are batched (batch_size=64) and sorted by length for efficiency. The LoRA adapters target `lm_head`, `c_q`, and `c_v` projections in all transformer blocks. A single Adam optimizer with `lr=0.01, betas=(0.9, 0.95)` trains all LoRA parameters with one gradient step per chunk.
+
+## Notes
+
+This is very similar to [a record I submmited to the modded nano-gpt speedrun repo](https://samacquaviva.com/projects/nanogpt/).
+The major addition is to make the test-time training ~5x faster by using LoRAs: this let's you have per-sequence adaptation (no leaking between validation sequences) while still batching.
+
+This is not a heavily optimized run: I just wanted to plant the TTT seed.
+ succeeded in 0ms:
+This record implements sliding window evaluation, showing that eval strategies alone can provide significant improvements.
+
+**Note on `train_gpt.py`:** The included script contains some unused experimental code paths (QAT, looped architectures) that are **all disabled by default** and were not active during this run. Only the sliding window evaluation code (`eval_val_sliding`, `forward_logits`, `EVAL_STRIDE`, `EVAL_BATCH_SEQS`) is used. The command below shows the exact invocation.
+
+## Key Idea: Sliding Window Evaluation
+
+The baseline evaluates by chopping the validation set into non-overlapping 1024-token chunks. The problem is that the first token in each chunk has zero context. On average, each token gets ~512 tokens of context.
+
+Sliding window evaluation uses overlapping windows with a configurable stride. With `EVAL_STRIDE=64` and `TRAIN_SEQ_LEN=1024`, each window advances by 64 tokens, but only the rightmost 64 tokens (which have 960+ tokens of context) are scored. Every token in the validation set is scored exactly once, but with near-maximum context.
+
+## Results
+
+| Metric | Naive Baseline | This Submission |
+|---|---|---|
+| Pre-quant val_bpb | 1.2172 | 1.2196 |
+| **Post-quant val_bpb** | **1.2244** | **1.1925** |
+| **Improvement** | — | **-0.0319** |
+| Training steps | 13,780 | 13,450 |
+| Eval time (8xH100) | ~16s | 70s |
+| Artifact size | 15,863,489 bytes | 15,874,829 bytes |
+ succeeded in 0ms:
+This record captures an unlimited-compute non-record submission built from the current root `train_gpt.py`.
+
+This run is not intended to satisfy the 10-minute cutoff for the main leaderboard. It uses the same 9x512 SP-1024 tied-embedding baseline layout, but extends training to a 4-hour wallclock cap on `pgut3` while evaluating against the full 50k-document validation split every 20k steps.
+
+Configuration:
+- Track: `non-record`, unlimited compute, still under the `16,000,000` byte artifact cap
+- Layout: `VOCAB_SIZE=1024 NUM_LAYERS=9 MODEL_DIM=512 NUM_HEADS=8 NUM_KV_HEADS=4 MLP_MULT=2`
+- Tied output/input embeddings: `TIE_EMBEDDINGS=1`
+- Tied embedding LR: `TIED_EMBED_LR=0.05`
+- Batching: `TRAIN_BATCH_TOKENS=524288 TRAIN_SEQ_LEN=1024`
+- Validation cadence: `VAL_LOSS_EVERY=20000` on the full `fineweb_val_*` split
+
+Command (track-relevant params):
+```bash
+OMP_NUM_THREADS=1 \
+TORCH_NCCL_ASYNC_ERROR_HANDLING=1 \
+RUN_ID=train_gpt_pgut3_quasi10b_sp1024_4h_20260318_075102 \
+DATA_PATH=/tmp/fineweb_quasi10Bfrom50B_50keval_sp1024_v0/datasets/fineweb10B_sp1024 \
+TOKENIZER_PATH=/tmp/fineweb_quasi10Bfrom50B_50keval_sp1024_v0/tokenizers/fineweb_1024_bpe.model \
+VOCAB_SIZE=1024 \
+exec
+/bin/zsh -lc "sed -n '1,260p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import heapq
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+exec
+/bin/zsh -lc 'rg -n "relu|Leaky|continuous_cache|prev_token_cache|topk|cache" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+59:    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+60:    eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
+61:    eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
+62:    eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+63:    eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+64:    eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
+65:    enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
+66:    enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
+379:    # Baseline MLP uses relu^2 instead of GELU/SiLU. It is cheap and works well in this setup.
+387:        x = nn.relu(self.fc(x))
+1122:            args.enable_continuous_cache
+1123:            and args.eval_continuous_cache_size > 0
+1124:            and args.eval_continuous_cache_mix > 0.0
+1132:            args.enable_prev_token_cache
+1133:            and args.eval_prev_token_cache_size > 0
+1134:            and args.eval_prev_token_cache_mix > 0.0
+1136:            loss_np = apply_prev_token_cache_nlls(
+1141:                args.eval_prev_token_cache_size,
+1142:                args.eval_prev_token_cache_mix,
+1143:                args.eval_prev_token_cache_min_count,
+exec
+/bin/zsh -lc 'git diff -- train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..65451c1 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -7,6 +7,7 @@ Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `t
+ from __future__ import annotations
+ 
+ import glob
++import heapq
+ import json
+ import math
+ import os
+@@ -52,6 +53,17 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    diagnostic_max_batches: int = int(os.environ.get("DIAGNOSTIC_MAX_BATCHES", 16))
++    diagnostic_top_tokens: int = int(os.environ.get("DIAGNOSTIC_TOP_TOKENS", 12))
++    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+exec
+/bin/zsh -lc "sed -n '340,430p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        num_heads: int,
+        num_kv_heads: int,
+        rope_base: float,
+        qk_gain_init: float,
+    ):
+        super().__init__()
+        if dim % num_heads != 0:
+            raise ValueError("model_dim must be divisible by num_heads")
+        if num_heads % num_kv_heads != 0:
+            raise ValueError("num_heads must be divisible by num_kv_heads")
+        self.num_heads = num_heads
+        self.num_kv_heads = num_kv_heads
+        self.head_dim = dim // num_heads
+        if self.head_dim % 2 != 0:
+            raise ValueError("head_dim must be even for RoPE")
+        kv_dim = self.num_kv_heads * self.head_dim
+        self.c_q = CastedLinear(dim, dim)
+        self.c_k = CastedLinear(dim, kv_dim)
+        self.c_v = CastedLinear(dim, kv_dim)
+        self.proj = CastedLinear(dim, dim)
+exec
+/bin/zsh -lc "rg -n \"LeakyReLU|squared|relu\\"'^2|activation" records train_gpt_mlx.py autoresearch -g '"'"'!autoresearch/logs/**'"'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+train_gpt_mlx.py:379:    # Baseline MLP uses relu^2 instead of GELU/SiLU. It is cheap and works well in this setup.
+autoresearch/program_mlx.md:65:- very small but proven activation changes, especially `LeakyReLU(slope=0.5)^2` as a replacement or toggleable variant of `relu^2`
+autoresearch/program_mlx.md:77:When choosing among ideas, prefer the cheapest change with credible upside first. A one-line activation swap or bounded eval-time backoff change is often a better local bet than a large architectural rewrite.
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train_gpt.py:607:    # relu^2 MLP from the original modded-nanogpt setup
+records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train.log:607:    # relu^2 MLP from the original modded-nanogpt setup
+records/track_10min_16mb/2026-03-17_LoRA_TTT/train_gpt.py:617:    # relu^2 MLP from the original modded-nanogpt setup
+records/track_10min_16mb/2026-03-19_SlidingWindowEval/train_gpt.py:665:    # relu^2 MLP from the original modded-nanogpt setup
+autoresearch/loop_logs/20260320T145137/iter_001/agent_stdout.log:131:- desc=loop:skip_rms_norm decision=revert status=keep val_bpb=2.186455 hypothesis=Normalize encoder-to-decoder skip activations with RMSNorm before applying the learned skip weights. This should make the U-Net-style skip path more stable across depth and reduce the burden on per-channel skip gates to compensate for activation scale drift, improving parameter efficiency at essentially zero artifact cost.
+records/track_10min_16mb/2026-03-17_NaiveBaseline/train_gpt.py:607:    # relu^2 MLP from the original modded-nanogpt setup
+autoresearch/loop_logs/20260323T095522/iter_001/agent_stdout.log:377:    # Baseline MLP uses relu^2 instead of GELU/SiLU. It is cheap and works well in this setup.
+records/track_10min_16mb/2026-03-18_FP16Embed_WD3600/train.log:610:    # relu^2 MLP from the original modded-nanogpt setup
+autoresearch/loop_logs/20260320T145137/iter_001/prompt.md:119:- desc=loop:skip_rms_norm decision=revert status=keep val_bpb=2.186455 hypothesis=Normalize encoder-to-decoder skip activations with RMSNorm before applying the learned skip weights. This should make the U-Net-style skip path more stable across depth and reduce the burden on per-channel skip gates to compensate for activation scale drift, improving parameter efficiency at essentially zero artifact cost.
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train.log:607:    # relu^2 MLP from the original modded-nanogpt setup
+autoresearch/loop_logs/20260320T153855/iter_001/agent_stdout.log:140:- family=architecture_non_recurrent desc=loop:skip_rms_norm decision=revert status=keep val_bpb=2.186455 hypothesis=Normalize encoder-to-decoder skip activations with RMSNorm before applying the learned skip weights. This should make the U-Net-style skip path more stable across depth and reduce the burden on per-channel skip gates to compensate for activation scale drift, improving parameter efficiency at essentially zero artifact cost.
+records/track_10min_16mb/2026-03-17_LoRA_TTT/train_v0.txt:618:    # relu^2 MLP from the original modded-nanogpt setup
+records/track_10min_16mb/2026-03-18_FP16Embed_WD3600/train_seed42.log:610:    # relu^2 MLP from the original modded-nanogpt setup
+records/track_10min_16mb/2026-03-19_TrainingOptSeq4096/train_seed1338.log:608:    # relu^2 MLP from the original modded-nanogpt setup
+records/track_10min_16mb/2026-03-18_FP16Embed_WD3600/train_gpt.py:610:    # relu^2 MLP from the original modded-nanogpt setup
+autoresearch/loop_logs/20260320T145137/iter_003/agent_stdout.log:131:- desc=loop:skip_rms_norm decision=revert status=keep val_bpb=2.186455 hypothesis=Normalize encoder-to-decoder skip activations with RMSNorm before applying the learned skip weights. This should make the U-Net-style skip path more stable across depth and reduce the burden on per-channel skip gates to compensate for activation scale drift, improving parameter efficiency at essentially zero artifact cost.
+autoresearch/loop_logs/20260320T145137/iter_003/agent_stdout.log:190:    # Baseline MLP uses relu^2 instead of GELU/SiLU. It is cheap and works well in this setup.
+Plan update
+The current stack is already strong on eval-time cache work, so I’m checking a cheap non-recurrent activation variant next before editing.
+  ✓ Inspect local prior art, results, and current MLX script hotspots
+  → Do a short targeted search for the chosen adjacent idea
+  • Make one bounded edit in train_gpt_mlx.py and sanity-check it
+🌐 Searching the web...
+🌐 Searched: LeakyReLU squared activation language model relu squared leaky 0.5 transformer
+🌐 Searching the web...
+🌐 Searched: "LeakyReLU" squared transformer paper
+🌐 Searching the web...
+🌐 Searched: Primer efficient transformers arxiv squared relu
+exec
+/bin/zsh -lc "sed -n '430,560p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+
+class GPT(nn.Module):
+    # - token embedding + RMSNorm
+    # - encoder half accumulates skip tensors
+    # - decoder half consumes reversed skips with learned skip_weights
+    # - optional learned token-conditioned recurrence on a short shared decoder tail for extra depth per parameter
+    # - fixed tokenizer-byte metadata with zero-init residual adapters near the embedding layer
+    # - tied embeddings for the LM head (the baseline default setup)
+    def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                 logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                 qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+                 token_feature_lut: np.ndarray, first_byte_lut: np.ndarray, last_byte_lut: np.ndarray,
+                 token_edge_dim: int):
+        super().__init__()
+        if logit_softcap <= 0.0:
+            raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+        if decoder_recurrence_steps < 0:
+            raise ValueError(f"decoder_recurrence_steps must be non-negative, got {decoder_recurrence_steps}")
+        if decoder_recurrence_tail_blocks <= 0:
+            raise ValueError(
+exec
+/bin/zsh -lc "rg -n \"Block\\(|MLP\\(|class GPT|def __init__\\(\" train_gpt_mlx.py | sed -n '1,120p'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+253:    def __init__(
+295:    def __init__(
+318:    def __init__(self, in_dim: int, out_dim: int):
+337:    def __init__(
+378:class MLP(nn.Module):
+380:    def __init__(self, dim: int, mlp_mult: int):
+391:class Block(nn.Module):
+392:    def __init__(
+405:        self.mlp = MLP(dim, mlp_mult)
+431:class GPT(nn.Module):
+438:    def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+497:            Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
+715:    def __init__(self, keys: list[str], params: dict[str, mx.array], args: Hyperparameters):
+746:    def __init__(self, model: GPT, args: Hyperparameters):
+🌐 Searching the web...
+🌐 Searched: https://arxiv.org/abs/2109.08668
+Plan update
+The targeted search confirms squared-ReLU is established prior art; I’m applying the adjacent LeakyReLU^2 variant as a minimal non-recurrent change.
+  ✓ Inspect local prior art, results, and current MLX script hotspots
+  ✓ Do a short targeted search for the chosen adjacent idea
+  → Make one bounded edit in train_gpt_mlx.py and sanity-check it
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -100,2 +100,3 @@
+     token_edge_dim: int = int(os.environ.get("TOKEN_EDGE_DIM", 12))
++    mlp_leak_slope: float = float(os.environ.get("MLP_LEAK_SLOPE", 0.5))
+     enable_shift_mix: bool = bool(int(os.environ.get("ENABLE_SHIFT_MIX", "1")))
+@@ -378,6 +379,10 @@
+ class MLP(nn.Module):
+-    # Baseline MLP uses relu^2 instead of GELU/SiLU. It is cheap and works well in this setup.
+-    def __init__(self, dim: int, mlp_mult: int):
++    # Squared activations are strong LM prior art (Primer); keeping a small negative slope
++    # makes the MLP less brittle on punctuation/byte-heavy contexts than pure relu^2.
++    def __init__(self, dim: int, mlp_mult: int, leak_slope: float):
+         super().__init__()
++        if not 0.0 <= leak_slope <= 1.0:
++            raise ValueError(f"mlp leak_slope must be in [0, 1], got {leak_slope}")
+         hidden = dim * mlp_mult
++        self.leak_slope = leak_slope
+         self.fc = CastedLinear(dim, hidden)
+@@ -386,3 +391,7 @@
+     def __call__(self, x: mx.array) -> mx.array:
+-        x = nn.relu(self.fc(x))
++        x = self.fc(x)
++        if self.leak_slope > 0.0:
++            x = mx.maximum(x, 0) + self.leak_slope * mx.minimum(x, 0)
++        else:
++            x = nn.relu(x)
+         return self.proj(x * x)
+@@ -399,2 +408,3 @@
+         qk_gain_init: float,
++        mlp_leak_slope: float,
+     ):
+@@ -404,3 +414,3 @@
+         self.attn = CausalSelfAttention(dim, num_heads, num_kv_heads, rope_base, qk_gain_init)
+-        self.mlp = MLP(dim, mlp_mult)
++        self.mlp = MLP(dim, mlp_mult, mlp_leak_slope)
+         self.attn_scale = mx.ones((dim,), dtype=mx.float32)
+@@ -441,3 +451,3 @@
+                  token_feature_lut: np.ndarray, first_byte_lut: np.ndarray, last_byte_lut: np.ndarray,
+-                 token_edge_dim: int):
++                 token_edge_dim: int, mlp_leak_slope: float):
+         super().__init__()
+@@ -496,3 +506,3 @@
+         self.blocks = [
+-            Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
++            Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init, mlp_leak_slope)
+             for i in range(num_layers)
+apply_patch(auto_approved=true) exited 0 in 83ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..8cdc3170838612b7eb0d61510995a114b1530bf5
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -98,6 +98,7 @@
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
+     token_edge_dim: int = int(os.environ.get("TOKEN_EDGE_DIM", 12))
++    mlp_leak_slope: float = float(os.environ.get("MLP_LEAK_SLOPE", 0.5))
+     enable_shift_mix: bool = bool(int(os.environ.get("ENABLE_SHIFT_MIX", "1")))
+     enable_embed_shift: bool = bool(int(os.environ.get("ENABLE_EMBED_SHIFT", "1")))
+     enable_skip_gates: bool = bool(int(os.environ.get("ENABLE_SKIP_GATES", "1")))
+@@ -376,15 +377,23 @@
+ 
+ 
+ class MLP(nn.Module):
+-    # Baseline MLP uses relu^2 instead of GELU/SiLU. It is cheap and works well in this setup.
+-    def __init__(self, dim: int, mlp_mult: int):
++    # Squared activations are strong LM prior art (Primer); keeping a small negative slope
++    # makes the MLP less brittle on punctuation/byte-heavy contexts than pure relu^2.
++    def __init__(self, dim: int, mlp_mult: int, leak_slope: float):
+         super().__init__()
++        if not 0.0 <= leak_slope <= 1.0:
++            raise ValueError(f"mlp leak_slope must be in [0, 1], got {leak_slope}")
+         hidden = dim * mlp_mult
++        self.leak_slope = leak_slope
+         self.fc = CastedLinear(dim, hidden)
+         self.proj = CastedLinear(hidden, dim)
+ 
+     def __call__(self, x: mx.array) -> mx.array:
+-        x = nn.relu(self.fc(x))
++        x = self.fc(x)
++        if self.leak_slope > 0.0:
++            x = mx.maximum(x, 0) + self.leak_slope * mx.minimum(x, 0)
++        else:
++            x = nn.relu(x)
+         return self.proj(x * x)
+ 
+ 
+@@ -397,12 +406,13 @@
+         mlp_mult: int,
+         rope_base: float,
+         qk_gain_init: float,
++        mlp_leak_slope: float,
+     ):
+         super().__init__()
+         self.attn_norm = RMSNormNoWeight()
+         self.mlp_norm = RMSNormNoWeight()
+         self.attn = CausalSelfAttention(dim, num_heads, num_kv_heads, rope_base, qk_gain_init)
+-        self.mlp = MLP(dim, mlp_mult)
++        self.mlp = MLP(dim, mlp_mult, mlp_leak_slope)
+         self.attn_scale = mx.ones((dim,), dtype=mx.float32)
+         self.mlp_scale = mx.ones((dim,), dtype=mx.float32)
+         self.shift_scale = mx.zeros((dim,), dtype=mx.float32)
+@@ -439,7 +449,7 @@
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+                  token_feature_lut: np.ndarray, first_byte_lut: np.ndarray, last_byte_lut: np.ndarray,
+-                 token_edge_dim: int):
++                 token_edge_dim: int, mlp_leak_slope: float):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -494,7 +504,7 @@
+         self.prev_token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+         self.next_token_edge_transition = mx.zeros((token_edge_dim, token_edge_dim), dtype=mx.float32)
+         self.blocks = [
+-            Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
++            Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init, mlp_leak_slope)
+             for i in range(num_layers)
+         ]
+         self.final_norm = RMSNormNoWeight()
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..8cdc3170838612b7eb0d61510995a114b1530bf5
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -98,6 +98,7 @@
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
+     token_edge_dim: int = int(os.environ.get("TOKEN_EDGE_DIM", 12))
++    mlp_leak_slope: float = float(os.environ.get("MLP_LEAK_SLOPE", 0.5))
+     enable_shift_mix: bool = bool(int(os.environ.get("ENABLE_SHIFT_MIX", "1")))
+     enable_embed_shift: bool = bool(int(os.environ.get("ENABLE_EMBED_SHIFT", "1")))
+     enable_skip_gates: bool = bool(int(os.environ.get("ENABLE_SKIP_GATES", "1")))
+@@ -376,15 +377,23 @@
+ 
+ 
+ class MLP(nn.Module):
+-    # Baseline MLP uses relu^2 instead of GELU/SiLU. It is cheap and works well in this setup.
+-    def __init__(self, dim: int, mlp_mult: int):
++    # Squared activations are strong LM prior art (Primer); keeping a small negative slope
++    # makes the MLP less brittle on punctuation/byte-heavy contexts than pure relu^2.
++    def __init__(self, dim: int, mlp_mult: int, leak_slope: float):
+         super().__init__()
++        if not 0.0 <= leak_slope <= 1.0:
++            raise ValueError(f"mlp leak_slope must be in [0, 1], got {leak_slope}")
+         hidden = dim * mlp_mult
++        self.leak_slope = leak_slope
+         self.fc = CastedLinear(dim, hidden)
+         self.proj = CastedLinear(hidden, dim)
+ 
+     def __call__(self, x: mx.array) -> mx.array:
+-        x = nn.relu(self.fc(x))
++        x = self.fc(x)
++        if self.leak_slope > 0.0:
++            x = mx.maximum(x, 0) + self.leak_slope * mx.minimum(x, 0)
++        else:
++            x = nn.relu(x)
+         return self.proj(x * x)
+ 
+ 
+@@ -397,12 +406,13 @@
+         mlp_mult: int,
+         rope_base: float,
+         qk_gain_init: float,
++        mlp_leak_slope: float,
+     ):
+         super().__init__()
+         self.attn_norm = RMSNormNoWeight()
+         self.mlp_norm = RMSNormNoWeight()
+         self.attn = CausalSelfAttention(dim, num_heads, num_kv_heads, rope_base, qk_gain_init)
+-        self.mlp = MLP(dim, mlp_mult)
++        self.mlp = MLP(dim, mlp_mult, mlp_leak_slope)
+         self.attn_scale = mx.ones((dim,), dtype=mx.float32)
+         self.mlp_scale = mx.ones((dim,), dtype=mx.float32)
+         self.shift_scale = mx.zeros((dim,), dtype=mx.float32)
+@@ -439,7 +449,7 @@
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+                  token_feature_lut: np.ndarray, first_byte_lut: np.ndarray, last_byte_lut: np.ndarray,
+-                 token_edge_dim: int):
++                 token_edge_dim: int, mlp_leak_slope: float):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -494,7 +504,7 @@
+         self.prev_token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+         self.next_token_edge_transition = mx.zeros((token_edge_dim, token_edge_dim), dtype=mx.float32)
+         self.blocks = [
+-            Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
++            Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init, mlp_leak_slope)
+             for i in range(num_layers)
+         ]
+         self.final_norm = RMSNormNoWeight()
+
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -1608,2 +1608,3 @@
+         token_edge_dim=args.token_edge_dim,
++        mlp_leak_slope=args.mlp_leak_slope,
+     )
+apply_patch(auto_approved=true) exited 0 in 82ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..e5cc983ab8ca1d3ae493db12bc1136342cdc2995
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -98,6 +98,7 @@
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
+     token_edge_dim: int = int(os.environ.get("TOKEN_EDGE_DIM", 12))
++    mlp_leak_slope: float = float(os.environ.get("MLP_LEAK_SLOPE", 0.5))
+     enable_shift_mix: bool = bool(int(os.environ.get("ENABLE_SHIFT_MIX", "1")))
+     enable_embed_shift: bool = bool(int(os.environ.get("ENABLE_EMBED_SHIFT", "1")))
+     enable_skip_gates: bool = bool(int(os.environ.get("ENABLE_SKIP_GATES", "1")))
+@@ -376,15 +377,23 @@
+ 
+ 
+ class MLP(nn.Module):
+-    # Baseline MLP uses relu^2 instead of GELU/SiLU. It is cheap and works well in this setup.
+-    def __init__(self, dim: int, mlp_mult: int):
++    # Squared activations are strong LM prior art (Primer); keeping a small negative slope
++    # makes the MLP less brittle on punctuation/byte-heavy contexts than pure relu^2.
++    def __init__(self, dim: int, mlp_mult: int, leak_slope: float):
+         super().__init__()
++        if not 0.0 <= leak_slope <= 1.0:
++            raise ValueError(f"mlp leak_slope must be in [0, 1], got {leak_slope}")
+         hidden = dim * mlp_mult
++        self.leak_slope = leak_slope
+         self.fc = CastedLinear(dim, hidden)
+         self.proj = CastedLinear(hidden, dim)
+ 
+     def __call__(self, x: mx.array) -> mx.array:
+-        x = nn.relu(self.fc(x))
++        x = self.fc(x)
++        if self.leak_slope > 0.0:
++            x = mx.maximum(x, 0) + self.leak_slope * mx.minimum(x, 0)
++        else:
++            x = nn.relu(x)
+         return self.proj(x * x)
+ 
+ 
+@@ -397,12 +406,13 @@
+         mlp_mult: int,
+         rope_base: float,
+         qk_gain_init: float,
++        mlp_leak_slope: float,
+     ):
+         super().__init__()
+         self.attn_norm = RMSNormNoWeight()
+         self.mlp_norm = RMSNormNoWeight()
+         self.attn = CausalSelfAttention(dim, num_heads, num_kv_heads, rope_base, qk_gain_init)
+-        self.mlp = MLP(dim, mlp_mult)
++        self.mlp = MLP(dim, mlp_mult, mlp_leak_slope)
+         self.attn_scale = mx.ones((dim,), dtype=mx.float32)
+         self.mlp_scale = mx.ones((dim,), dtype=mx.float32)
+         self.shift_scale = mx.zeros((dim,), dtype=mx.float32)
+@@ -439,7 +449,7 @@
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+                  token_feature_lut: np.ndarray, first_byte_lut: np.ndarray, last_byte_lut: np.ndarray,
+-                 token_edge_dim: int):
++                 token_edge_dim: int, mlp_leak_slope: float):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -494,7 +504,7 @@
+         self.prev_token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+         self.next_token_edge_transition = mx.zeros((token_edge_dim, token_edge_dim), dtype=mx.float32)
+         self.blocks = [
+-            Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
++            Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init, mlp_leak_slope)
+             for i in range(num_layers)
+         ]
+         self.final_norm = RMSNormNoWeight()
+@@ -1596,6 +1606,7 @@
+         first_byte_lut=first_byte_lut,
+         last_byte_lut=last_byte_lut,
+         token_edge_dim=args.token_edge_dim,
++        mlp_leak_slope=args.mlp_leak_slope,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..e5cc983ab8ca1d3ae493db12bc1136342cdc2995
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -98,6 +98,7 @@
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
+     token_edge_dim: int = int(os.environ.get("TOKEN_EDGE_DIM", 12))
++    mlp_leak_slope: float = float(os.environ.get("MLP_LEAK_SLOPE", 0.5))
+     enable_shift_mix: bool = bool(int(os.environ.get("ENABLE_SHIFT_MIX", "1")))
+     enable_embed_shift: bool = bool(int(os.environ.get("ENABLE_EMBED_SHIFT", "1")))
+     enable_skip_gates: bool = bool(int(os.environ.get("ENABLE_SKIP_GATES", "1")))
+@@ -376,15 +377,23 @@
+ 
+ 
+ class MLP(nn.Module):
+-    # Baseline MLP uses relu^2 instead of GELU/SiLU. It is cheap and works well in this setup.
+-    def __init__(self, dim: int, mlp_mult: int):
++    # Squared activations are strong LM prior art (Primer); keeping a small negative slope
++    # makes the MLP less brittle on punctuation/byte-heavy contexts than pure relu^2.
++    def __init__(self, dim: int, mlp_mult: int, leak_slope: float):
+         super().__init__()
++        if not 0.0 <= leak_slope <= 1.0:
++            raise ValueError(f"mlp leak_slope must be in [0, 1], got {leak_slope}")
+         hidden = dim * mlp_mult
++        self.leak_slope = leak_slope
+         self.fc = CastedLinear(dim, hidden)
+         self.proj = CastedLinear(hidden, dim)
+ 
+     def __call__(self, x: mx.array) -> mx.array:
+-        x = nn.relu(self.fc(x))
++        x = self.fc(x)
++        if self.leak_slope > 0.0:
++            x = mx.maximum(x, 0) + self.leak_slope * mx.minimum(x, 0)
++        else:
++            x = nn.relu(x)
+         return self.proj(x * x)
+ 
+ 
+@@ -397,12 +406,13 @@
+         mlp_mult: int,
+         rope_base: float,
+         qk_gain_init: float,
++        mlp_leak_slope: float,
+     ):
+         super().__init__()
+         self.attn_norm = RMSNormNoWeight()
+         self.mlp_norm = RMSNormNoWeight()
+         self.attn = CausalSelfAttention(dim, num_heads, num_kv_heads, rope_base, qk_gain_init)
+-        self.mlp = MLP(dim, mlp_mult)
++        self.mlp = MLP(dim, mlp_mult, mlp_leak_slope)
+         self.attn_scale = mx.ones((dim,), dtype=mx.float32)
+         self.mlp_scale = mx.ones((dim,), dtype=mx.float32)
+         self.shift_scale = mx.zeros((dim,), dtype=mx.float32)
+@@ -439,7 +449,7 @@
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+                  token_feature_lut: np.ndarray, first_byte_lut: np.ndarray, last_byte_lut: np.ndarray,
+-                 token_edge_dim: int):
++                 token_edge_dim: int, mlp_leak_slope: float):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -494,7 +504,7 @@
+         self.prev_token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+         self.next_token_edge_transition = mx.zeros((token_edge_dim, token_edge_dim), dtype=mx.float32)
+         self.blocks = [
+-            Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
++            Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init, mlp_leak_slope)
+             for i in range(num_layers)
+         ]
+         self.final_norm = RMSNormNoWeight()
+@@ -1596,6 +1606,7 @@
+         first_byte_lut=first_byte_lut,
+         last_byte_lut=last_byte_lut,
+         token_edge_dim=args.token_edge_dim,
++        mlp_leak_slope=args.mlp_leak_slope,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+
+exec
+/bin/zsh -lc "rg -n \"mlp_leak_slope|MLP_LEAK_SLOPE|class MLP|Block\\(|GPT\\(\" train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+101:    mlp_leak_slope: float = float(os.environ.get("MLP_LEAK_SLOPE", 0.5))
+379:class MLP(nn.Module):
+400:class Block(nn.Module):
+409:        mlp_leak_slope: float,
+415:        self.mlp = MLP(dim, mlp_mult, mlp_leak_slope)
+441:class GPT(nn.Module):
+452:                 token_edge_dim: int, mlp_leak_slope: float):
+507:            Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init, mlp_leak_slope)
+1591:    model = GPT(
+1609:        mlp_leak_slope=args.mlp_leak_slope,
+exec
+/bin/zsh -lc 'python3 -m py_compile train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 34ms:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..e5cc983ab8ca1d3ae493db12bc1136342cdc2995
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -98,6 +98,7 @@
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
+     token_edge_dim: int = int(os.environ.get("TOKEN_EDGE_DIM", 12))
++    mlp_leak_slope: float = float(os.environ.get("MLP_LEAK_SLOPE", 0.5))
+     enable_shift_mix: bool = bool(int(os.environ.get("ENABLE_SHIFT_MIX", "1")))
+     enable_embed_shift: bool = bool(int(os.environ.get("ENABLE_EMBED_SHIFT", "1")))
+     enable_skip_gates: bool = bool(int(os.environ.get("ENABLE_SKIP_GATES", "1")))
+@@ -376,15 +377,23 @@
+ 
+ 
+ class MLP(nn.Module):
+-    # Baseline MLP uses relu^2 instead of GELU/SiLU. It is cheap and works well in this setup.
+-    def __init__(self, dim: int, mlp_mult: int):
++    # Squared activations are strong LM prior art (Primer); keeping a small negative slope
++    # makes the MLP less brittle on punctuation/byte-heavy contexts than pure relu^2.
++    def __init__(self, dim: int, mlp_mult: int, leak_slope: float):
+         super().__init__()
++        if not 0.0 <= leak_slope <= 1.0:
++            raise ValueError(f"mlp leak_slope must be in [0, 1], got {leak_slope}")
+         hidden = dim * mlp_mult
++        self.leak_slope = leak_slope
+         self.fc = CastedLinear(dim, hidden)
+         self.proj = CastedLinear(hidden, dim)
+ 
+     def __call__(self, x: mx.array) -> mx.array:
+-        x = nn.relu(self.fc(x))
++        x = self.fc(x)
++        if self.leak_slope > 0.0:
++            x = mx.maximum(x, 0) + self.leak_slope * mx.minimum(x, 0)
++        else:
++            x = nn.relu(x)
+         return self.proj(x * x)
+ 
+ 
+@@ -397,12 +406,13 @@
+         mlp_mult: int,
+         rope_base: float,
+         qk_gain_init: float,
++        mlp_leak_slope: float,
+     ):
+         super().__init__()
+         self.attn_norm = RMSNormNoWeight()
+         self.mlp_norm = RMSNormNoWeight()
+         self.attn = CausalSelfAttention(dim, num_heads, num_kv_heads, rope_base, qk_gain_init)
+-        self.mlp = MLP(dim, mlp_mult)
++        self.mlp = MLP(dim, mlp_mult, mlp_leak_slope)
+         self.attn_scale = mx.ones((dim,), dtype=mx.float32)
+         self.mlp_scale = mx.ones((dim,), dtype=mx.float32)
+         self.shift_scale = mx.zeros((dim,), dtype=mx.float32)
+@@ -439,7 +449,7 @@
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+                  token_feature_lut: np.ndarray, first_byte_lut: np.ndarray, last_byte_lut: np.ndarray,
+-                 token_edge_dim: int):
++                 token_edge_dim: int, mlp_leak_slope: float):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -494,7 +504,7 @@
+         self.prev_token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+         self.next_token_edge_transition = mx.zeros((token_edge_dim, token_edge_dim), dtype=mx.float32)
+         self.blocks = [
+-            Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
++            Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init, mlp_leak_slope)
+             for i in range(num_layers)
+         ]
+         self.final_norm = RMSNormNoWeight()
+@@ -1596,6 +1606,7 @@
+         first_byte_lut=first_byte_lut,
+         last_byte_lut=last_byte_lut,
+         token_edge_dim=args.token_edge_dim,
++        mlp_leak_slope=args.mlp_leak_slope,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+
+Plan update
+The edit is in place and the file compiles cleanly. I’m packaging the iteration summary and experiment metadata next.
+  ✓ Inspect local prior art, results, and current MLX script hotspots
+  ✓ Do a short targeted search for the chosen adjacent idea
+  ✓ Make one bounded edit in train_gpt_mlx.py and sanity-check it
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..e5cc983ab8ca1d3ae493db12bc1136342cdc2995
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -98,6 +98,7 @@
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
+     token_edge_dim: int = int(os.environ.get("TOKEN_EDGE_DIM", 12))
++    mlp_leak_slope: float = float(os.environ.get("MLP_LEAK_SLOPE", 0.5))
+     enable_shift_mix: bool = bool(int(os.environ.get("ENABLE_SHIFT_MIX", "1")))
+     enable_embed_shift: bool = bool(int(os.environ.get("ENABLE_EMBED_SHIFT", "1")))
+     enable_skip_gates: bool = bool(int(os.environ.get("ENABLE_SKIP_GATES", "1")))
+@@ -376,15 +377,23 @@
+ 
+ 
+ class MLP(nn.Module):
+-    # Baseline MLP uses relu^2 instead of GELU/SiLU. It is cheap and works well in this setup.
+-    def __init__(self, dim: int, mlp_mult: int):
++    # Squared activations are strong LM prior art (Primer); keeping a small negative slope
++    # makes the MLP less brittle on punctuation/byte-heavy contexts than pure relu^2.
++    def __init__(self, dim: int, mlp_mult: int, leak_slope: float):
+         super().__init__()
++        if not 0.0 <= leak_slope <= 1.0:
++            raise ValueError(f"mlp leak_slope must be in [0, 1], got {leak_slope}")
+         hidden = dim * mlp_mult
++        self.leak_slope = leak_slope
+         self.fc = CastedLinear(dim, hidden)
+         self.proj = CastedLinear(hidden, dim)
+ 
+     def __call__(self, x: mx.array) -> mx.array:
+-        x = nn.relu(self.fc(x))
++        x = self.fc(x)
++        if self.leak_slope > 0.0:
++            x = mx.maximum(x, 0) + self.leak_slope * mx.minimum(x, 0)
++        else:
++            x = nn.relu(x)
+         return self.proj(x * x)
+ 
+ 
+@@ -397,12 +406,13 @@
+         mlp_mult: int,
+         rope_base: float,
+         qk_gain_init: float,
++        mlp_leak_slope: float,
+     ):
+         super().__init__()
+         self.attn_norm = RMSNormNoWeight()
+         self.mlp_norm = RMSNormNoWeight()
+         self.attn = CausalSelfAttention(dim, num_heads, num_kv_heads, rope_base, qk_gain_init)
+-        self.mlp = MLP(dim, mlp_mult)
++        self.mlp = MLP(dim, mlp_mult, mlp_leak_slope)
+         self.attn_scale = mx.ones((dim,), dtype=mx.float32)
+         self.mlp_scale = mx.ones((dim,), dtype=mx.float32)
+         self.shift_scale = mx.zeros((dim,), dtype=mx.float32)
+@@ -439,7 +449,7 @@
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+                  token_feature_lut: np.ndarray, first_byte_lut: np.ndarray, last_byte_lut: np.ndarray,
+-                 token_edge_dim: int):
++                 token_edge_dim: int, mlp_leak_slope: float):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -494,7 +504,7 @@
+         self.prev_token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+         self.next_token_edge_transition = mx.zeros((token_edge_dim, token_edge_dim), dtype=mx.float32)
+         self.blocks = [
+-            Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
++            Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init, mlp_leak_slope)
+             for i in range(num_layers)
+         ]
+         self.final_norm = RMSNormNoWeight()
+@@ -1596,6 +1606,7 @@
+         first_byte_lut=first_byte_lut,
+         last_byte_lut=last_byte_lut,
+         token_edge_dim=args.token_edge_dim,
++        mlp_leak_slope=args.mlp_leak_slope,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+
+codex
+{"idea_family":"architecture_non_recurrent","research_summary":"Checked local prior art in `autoresearch/results.tsv` plus the record READMEs for LoRA TTT, SlidingWindowEval, and the non-record 4h run. The recent MLX frontier is already concentrated around eval-time caches (`cont_cache_topk16` best at 1.83836), while the program guidance explicitly recommends trying a tiny activation swap before more cache tweaks. I also did a targeted literature pass and confirmed Primer identifies squared ReLU as a key efficient-LM primitive (https://arxiv.org/abs/2109.08668); that supports staying in the squared-activation family while testing an adjacent LeakyReLU(0.5)^2 variant rather than cloning existing eval-time work.","research_queries":["local: autoresearch/results.tsv current best and recent loop attempts","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","local: records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md","web: Primer Searching for Efficient Transformers for Language Modeling squared ReLU","web: LeakyReLU squared transformer activation"],"description":"loop:leaky_relu_sq_0p5","hypothesis":"Replacing pure `relu^2` with `LeakyReLU(slope=0.5)^2` should preserve the cheap squared-activation inductive bias while retaining some negative-side signal. That is a plausible fit for the current failure buckets dominated by punctuation, byte-like, and non-alpha transitions, where hard zeroing may be too brittle.","novelty_vs_prior_art":"This is not another cache/backoff tweak and not a direct clone of Primer: the existing stack already uses `relu^2`, while this change tests the adjacent leaky-squared variant recommended by the controller guidance. It is a bounded non-recurrent architectural change aimed at the current boundary-heavy diagnostics without adding eval-time complexity.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..e5cc983ab8ca1d3ae493db12bc1136342cdc2995
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -98,6 +98,7 @@
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
+     token_edge_dim: int = int(os.environ.get("TOKEN_EDGE_DIM", 12))
++    mlp_leak_slope: float = float(os.environ.get("MLP_LEAK_SLOPE", 0.5))
+     enable_shift_mix: bool = bool(int(os.environ.get("ENABLE_SHIFT_MIX", "1")))
+     enable_embed_shift: bool = bool(int(os.environ.get("ENABLE_EMBED_SHIFT", "1")))
+     enable_skip_gates: bool = bool(int(os.environ.get("ENABLE_SKIP_GATES", "1")))
+@@ -376,15 +377,23 @@
+ 
+ 
+ class MLP(nn.Module):
+-    # Baseline MLP uses relu^2 instead of GELU/SiLU. It is cheap and works well in this setup.
+-    def __init__(self, dim: int, mlp_mult: int):
++    # Squared activations are strong LM prior art (Primer); keeping a small negative slope
++    # makes the MLP less brittle on punctuation/byte-heavy contexts than pure relu^2.
++    def __init__(self, dim: int, mlp_mult: int, leak_slope: float):
+         super().__init__()
++        if not 0.0 <= leak_slope <= 1.0:
++            raise ValueError(f"mlp leak_slope must be in [0, 1], got {leak_slope}")
+         hidden = dim * mlp_mult
++        self.leak_slope = leak_slope
+         self.fc = CastedLinear(dim, hidden)
+         self.proj = CastedLinear(hidden, dim)
+ 
+     def __call__(self, x: mx.array) -> mx.array:
+-        x = nn.relu(self.fc(x))
++        x = self.fc(x)
++        if self.leak_slope > 0.0:
++            x = mx.maximum(x, 0) + self.leak_slope * mx.minimum(x, 0)
++        else:
++            x = nn.relu(x)
+         return self.proj(x * x)
+ 
+ 
+@@ -397,12 +406,13 @@
+         mlp_mult: int,
+         rope_base: float,
+         qk_gain_init: float,
++        mlp_leak_slope: float,
+     ):
+         super().__init__()
+         self.attn_norm = RMSNormNoWeight()
+         self.mlp_norm = RMSNormNoWeight()
+         self.attn = CausalSelfAttention(dim, num_heads, num_kv_heads, rope_base, qk_gain_init)
+-        self.mlp = MLP(dim, mlp_mult)
++        self.mlp = MLP(dim, mlp_mult, mlp_leak_slope)
+         self.attn_scale = mx.ones((dim,), dtype=mx.float32)
+         self.mlp_scale = mx.ones((dim,), dtype=mx.float32)
+         self.shift_scale = mx.zeros((dim,), dtype=mx.float32)
+@@ -439,7 +449,7 @@
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                  qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+                  token_feature_lut: np.ndarray, first_byte_lut: np.ndarray, last_byte_lut: np.ndarray,
+-                 token_edge_dim: int):
++                 token_edge_dim: int, mlp_leak_slope: float):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -494,7 +504,7 @@
+         self.prev_token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+         self.next_token_edge_transition = mx.zeros((token_edge_dim, token_edge_dim), dtype=mx.float32)
+         self.blocks = [
+-            Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init)
++            Block(dim, num_heads, num_kv_heads, mlp_mult, rope_base, qk_gain_init, mlp_leak_slope)
+             for i in range(num_layers)
+         ]
+         self.final_norm = RMSNormNoWeight()
+@@ -1596,6 +1606,7 @@
+         first_byte_lut=first_byte_lut,
+         last_byte_lut=last_byte_lut,
+         token_edge_dim=args.token_edge_dim,
++        mlp_leak_slope=args.mlp_leak_slope,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+
+tokens used
+111,148
+{"idea_family":"architecture_non_recurrent","research_summary":"Checked local prior art in `autoresearch/results.tsv` plus the record READMEs for LoRA TTT, SlidingWindowEval, and the non-record 4h run. The recent MLX frontier is already concentrated around eval-time caches (`cont_cache_topk16` best at 1.83836), while the program guidance explicitly recommends trying a tiny activation swap before more cache tweaks. I also did a targeted literature pass and confirmed Primer identifies squared ReLU as a key efficient-LM primitive (https://arxiv.org/abs/2109.08668); that supports staying in the squared-activation family while testing an adjacent LeakyReLU(0.5)^2 variant rather than cloning existing eval-time work.","research_queries":["local: autoresearch/results.tsv current best and recent loop attempts","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","local: records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md","web: Primer Searching for Efficient Transformers for Language Modeling squared ReLU","web: LeakyReLU squared transformer activation"],"description":"loop:leaky_relu_sq_0p5","hypothesis":"Replacing pure `relu^2` with `LeakyReLU(slope=0.5)^2` should preserve the cheap squared-activation inductive bias while retaining some negative-side signal. That is a plausible fit for the current failure buckets dominated by punctuation, byte-like, and non-alpha transitions, where hard zeroing may be too brittle.","novelty_vs_prior_art":"This is not another cache/backoff tweak and not a direct clone of Primer: the existing stack already uses `relu^2`, while this change tests the adjacent leaky-squared variant recommended by the controller guidance. It is a bounded non-recurrent architectural change aimed at the current boundary-heavy diagnostics without adding eval-time complexity.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}

@@ -1,0 +1,30 @@
+{
+  "iteration": 2,
+  "idea_family": "evaluation",
+  "research_summary": "I first checked `autoresearch/results.tsv`, the current diagnostics/failure exploration, and the local record READMEs for `SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit` and `WarmdownQuantization`. I also inspected `train_gpt_mlx.py` and confirmed the plateau-guided activation swap is already present locally (`MLP_ACT=leaky_relu2`, slope 0.5), so I avoided spending this iteration on a duplicate activation tweak. For external prior art, I did a short targeted search around adaptive cache interpolation: Grave et al.'s continuous cache work and later semiparametric/adaptive interpolation papers support the idea that cache strength should vary with local evidence instead of staying purely fixed. That pushed this iteration toward a bounded eval-only cache change targeted at the observed byte/punct/digit/titlecase failures rather than another architectural tweak.",
+  "research_queries": [
+    "autoresearch/results.tsv recent mlx loop results",
+    "records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md",
+    "records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md",
+    "train_gpt_mlx.py leaky_relu2 activation inspection",
+    "\"Adaptive Semiparametric Language Models\"",
+    "\"Improving Neural Language Models with a Continuous Cache\"",
+    "\"Generalizing and Hybridizing Count-based and Neural Language Models\""
+  ],
+  "description": "loop:loop:cache_class_backoff",
+  "hypothesis": "The current eval caches only reward exact token matches, which is too brittle for the remaining hard buckets: byte fallback, punctuation/digit transitions, and titlecase/non-ASCII fragments. Adding a small class-based cache backoff over tokenizer-derived lexical classes should let both the previous-token cache and continuous cache recover useful probability mass even when the exact target token has not repeated recently, improving those buckets with negligible artifact cost and no train-time slowdown.",
+  "novelty_vs_prior_art": "This is not a clone of the existing exact previous-token cache, the existing continuous hidden-state cache, or the rejected cache-trust tweak. Instead of only changing a global interpolation weight, it adds a tokenizer-class backoff distribution inside the caches themselves, using coarse byte/digit/punct/titlecase/non-ASCII fragment classes derived from the SentencePiece metadata already in the script.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "parent_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "child_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "result": {
+    "status": "protected_region_modified",
+    "val_bpb": 0.0,
+    "artifact_bytes": 0,
+    "log_path": ""
+  },
+  "diagnostics_headline": "",
+  "decision": "revert"
+}

@@ -1,0 +1,24 @@
+{
+  "iteration": 1,
+  "idea_family": "test_time_compute",
+  "description": "loop:loop:eval_adaptive_recur",
+  "hypothesis": "The learned final-block recurrence gate already identifies token states that still want refinement after the trained forward pass. Reusing that router at evaluation for one extra damped recurrence step only on high-gate tokens should add selective test-time depth without increasing train cost or artifact size, improving val_bpb if the gate is a good hardness signal.",
+  "novelty_vs_prior_art": "This is not LoRA test-time training or sliding-window scoring: it adds no adapter weights, no gradient updates, and no extra context. It repurposes the model's existing learned recurrence router as an eval-only compute allocator, which is a different test-time compute mechanism from the prior art listed.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024"
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.99274353,
+    "artifact_bytes": 7258629,
+    "log_path": "autoresearch/logs/mlx_20260320t233132z.log"
+  },
+  "artifact_limit_bytes": 16000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}

@@ -1,0 +1,16 @@
+{
+  "iteration": 2,
+  "description": "loop:skip_rms_norm",
+  "hypothesis": "Normalize encoder-to-decoder skip activations with RMSNorm before applying the learned skip weights. This should make the U-Net-style skip path more stable across depth and reduce the burden on per-channel skip gates to compensate for activation scale drift, improving parameter efficiency at essentially zero artifact cost.",
+  "novelty_vs_prior_art": "This is not just reproducing longer context, LoRA TTT, mixed precision, or prior recurrence work. The change specifically targets the existing mirrored skip architecture in the MLX baseline by normalizing the transferred skip state before gated injection, which is a distinct architectural tweak to the baseline path.",
+  "files_touched": [
+    "/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"
+  ],
+  "result": {
+    "status": "keep",
+    "val_bpb": 2.18645483,
+    "artifact_bytes": 7090798,
+    "log_path": "autoresearch/logs/mlx_20260320t210452z.log"
+  },
+  "decision": "revert"
+}

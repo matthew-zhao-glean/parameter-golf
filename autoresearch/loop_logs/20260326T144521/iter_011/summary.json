@@ -1,0 +1,29 @@
+{
+  "iteration": 11,
+  "idea_family": "evaluation",
+  "research_summary": "Checked local loop history in `autoresearch/results.tsv`, the current `train_gpt_mlx.py`, and record READMEs for `2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit` and `2026-03-17_LoRA_TTT`. That confirmed eval-time methods are still the highest-leverage family and that current failures remain concentrated in byte fallback, punctuation, digit transitions, and short fragment boundaries. I also did a short targeted web pass around neural cache / pointer-style LM prior art; the main takeaway was that bounded cache interpolation helps rare local continuations, but existing local failures suggest the exact previous-token cache is too sparse on rare entity fragments. Based on that, I added a small eval-only backoff cache keyed by the previous token's last byte, using only past validation tokens and reusing the existing cache window. Syntax check passed with `python3 -m py_compile train_gpt_mlx.py`. A git commit was attempted but sandbox denied `.git/index.lock` writes.",
+  "research_queries": [
+    "local: autoresearch/results.tsv recent MLX best and cache-related failures",
+    "local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md",
+    "local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "web: neural cache language model paper grave 2017",
+    "web: pointer sentinel mixture rare words paper",
+    "web: class-based cache language model backoff rare events"
+  ],
+  "description": "loop:loop:last_byte_cache_backoff",
+  "hypothesis": "The current exact previous-token cache helps repeated local transitions, but it stays sparse on rare titlecase, punctuation, digit, and byte-fallback contexts. A second tiny backoff cache keyed by the previous token's last byte should generalize those transition statistics across rare fragments and improve the dominant boundary-sensitive buckets without changing train-time cost or artifact bytes.",
+  "novelty_vs_prior_art": "This is not the existing exact previous-token cache, not the earlier trigram/backoff revisits, and not a broader continuous-cache retune. It adds a morphology-level symbolic backoff keyed by tokenizer byte edges, which is a narrower and more diagnostic-targeted interpolation mechanism than the prior local cache experiments or the public sliding-window / LoRA-TTT baselines.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "parent_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "child_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "result": {
+    "status": "protected_region_modified",
+    "val_bpb": 0.0,
+    "artifact_bytes": 0,
+    "log_path": ""
+  },
+  "diagnostics_headline": "",
+  "decision": "revert"
+}

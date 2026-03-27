@@ -1,0 +1,32 @@
+{
+  "iteration": 1,
+  "idea_family": "architecture_non_recurrent",
+  "research_summary": "Checked `autoresearch/results.tsv` and the local record READMEs for `LoRA_TTT` and `SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit` first. That ruled out repeating eval-only document adaptation or sliding-window work and suggested focusing on a cheap artifact-baked local-copy mechanism because the best MLX result is still the eval-only recent-cache variant. I also did a short literature pass on continuous cache / pointer-style language modeling; that reinforced the idea that short-range lexical reuse is real, but instead of another eval-time cache I implemented a tiny trainable recent-token copy head inside the model artifact.",
+  "research_queries": [
+    "autoresearch/results.tsv recent best mlx experiments",
+    "records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md",
+    "\"Improving Neural Language Models with a Continuous Cache\"",
+    "\"Pointer Sentinel Mixture Models\" language model"
+  ],
+  "description": "loop:loop:recent_copy_feat4",
+  "hypothesis": "A zero-init recent-token copy bias over the last 4 positions should internalize some of the gain from the strong eval-only recent-cache experiment while keeping train/eval behavior consistent and artifact cost negligible. Conditioning the copy strength on fixed token features should help punctuation, quotes, and continuation pieces benefit from short-range lexical reuse without needing a full cache distribution.",
+  "novelty_vs_prior_art": "This is not the existing eval-time cache, not LoRA TTT, and not the failed low-rank bigram head. It bakes a short-window lexical copy prior directly into training via feature-conditioned per-offset logits, with nearest-occurrence overwrite semantics rather than a hidden-state similarity cache or generic transition matrix.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "SCALAR_LR": "0.045796"
+  },
+  "result": {
+    "status": "missing_diagnostics",
+    "val_bpb": 0.0,
+    "artifact_bytes": 75640,
+    "log_path": "autoresearch/logs/mlx_20260323t072251z.log"
+  },
+  "diagnostics_headline": "",
+  "decision": "revert"
+}

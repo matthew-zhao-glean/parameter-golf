@@ -1,0 +1,12 @@
+file:///opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js:100
+    throw new Error(
+          ^
+
+Error: Missing optional dependency @openai/codex-darwin-x64. Reinstall Codex: npm install -g @openai/codex@latest
+    at file:///opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js:100:11
+    at ModuleJob.run (node:internal/modules/esm/module_job:218:25)
+    at async ModuleLoader.import (node:internal/modules/esm/loader:323:24)
+    at async loadESM (node:internal/process/esm_loader:28:7)
+    at async handleMainPromise (node:internal/modules/run_main:120:12)
+
+Node.js v21.6.1

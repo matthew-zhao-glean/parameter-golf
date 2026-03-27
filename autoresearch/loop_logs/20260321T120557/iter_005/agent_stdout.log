@@ -1,0 +1,1539 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d1206-c857-7b30-bd0c-4a3b86d07d78
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Exploration Rule
+
+Do not get trapped in a local minimum around one idea family.
+
+- If the last two attempts were recurrence-focused, the next attempt must come from a different family.
+- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+- Incremental tweaks to an already-winning mechanism are lower priority than exploring a new mechanism with comparable upside.
+- Recurrence refinements are allowed only when fixing a concrete bug or when the controller explicitly permits that family.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 5/6
+- Current best local result: val_bpb=1.93286368 description=loop:tune_scalar_lr_0p045796 artifact_bytes=7225779.
+
+Recent local results:
+- 2026-03-21T13:07:23+00:00 desc=loop:tune_muon_momentum_warmup_steps_625 val_bpb=1.976213 status=keep artifact=7229225
+- 2026-03-21T19:22:47+00:00 desc=loop:loop:skip_token_gate val_bpb=1.933180 status=keep artifact=7219766
+- 2026-03-21T19:38:36+00:00 desc=loop:tune_warmdown_iters_1500 val_bpb=1.992419 status=keep artifact=6934252
+- 2026-03-21T19:56:13+00:00 desc=loop:loop:token_resid_gate val_bpb=1.946734 status=keep artifact=7300538
+- 2026-03-21T20:12:05+00:00 desc=loop:tune_scalar_lr_0p045796 val_bpb=1.932864 status=keep artifact=7225779
+
+Prior loop attempts:
+- family=optimizer_schedule desc=loop:loop:control_lr_boost decision=keep status=keep val_bpb=1.991249 hypothesis=The zero-init control tensors introduced by recent recurrence and causal-shift changes likely learn too slowly when they share the generic scalar Adam schedule. Giving only those routing and mixing controls their own boosted LR should help them leave the baseline manifold earlier without destabilizing the large matrix updates.
+- family=architecture_non_recurrent desc=loop:loop:loop:embed_shift_lexical decision=keep status=keep val_bpb=1.980930 hypothesis=The current causal shift path only mixes each block toward the previous token's current hidden state, which can lose lexical bigram information after several layers. Adding a separate zero-initialized per-channel shortcut from the previous token's original embedding should preserve cheap token-identity context across depth and improve compression at negligible artifact cost.
+- family=test_time_compute desc=loop:loop:eval_adaptive_recur decision=revert status=keep val_bpb=1.992744 hypothesis=The learned final-block recurrence gate already identifies token states that still want refinement after the trained forward pass. Reusing that router at evaluation for one extra damped recurrence step only on high-gate tokens should add selective test-time depth without increasing train cost or artifact size, improving val_bpb if the gate is a good hardness signal.
+- family=optimizer_schedule desc=loop:tune_warmdown_iters_1500 decision=revert status=keep val_bpb=2.029743 hypothesis=Mutate WARMDOWN_ITERS from 1200 to 1500 to improve local proxy optimization dynamics without changing the architecture.
+- family=architecture_non_recurrent desc=loop:loop:embed_bigram_gate decision=revert status=keep val_bpb=1.985121 hypothesis=The current additive previous-token embedding shortcut preserves lexical context, but it cannot represent token-pair interactions directly. Adding a zero-initialized per-channel bigram feature from the elementwise product of the current and previous raw embeddings should give the small model a cheap explicit lexical bigram signal across depth while preserving exact baseline behavior at initialization.
+- family=optimizer_schedule desc=loop:tune_scalar_lr_0p0428 decision=keep status=keep val_bpb=1.978815 hypothesis=Mutate SCALAR_LR from 0.04 to 0.0428 to improve local proxy optimization dynamics without changing the architecture.
+- family=recurrence desc=loop:loop:decoder_tail_recur2 decision=keep status=keep val_bpb=1.973981 hypothesis=The current extra-depth path only reuses the final decoder block, which limits the recurrent cell to a narrow transformation. Reusing the last two decoder blocks as the shared recurrent tail should provide a more expressive effective-depth boost per parameter while preserving the zero-init near-baseline behavior and artifact size.
+- family=optimizer_schedule desc=loop:tune_muon_momentum_warmup_steps_625 decision=revert status=keep val_bpb=1.976213 hypothesis=Mutate MUON_MOMENTUM_WARMUP_STEPS from 500 to 625 to improve local proxy optimization dynamics without changing the architecture.
+- family=architecture_non_recurrent desc=loop:loop:skip_token_gate decision=keep status=keep val_bpb=1.933180 hypothesis=The encoder-decoder skip path currently adds the same encoder state to every token in a decoder stage. Adding zero-init token-conditioned gates that look at both the current decoder state and the candidate skip state should let the model retrieve encoder memory only where it helps, improving compression without adding new matrix weights or changing initialization behavior much.
+- family=optimizer_schedule desc=loop:tune_warmdown_iters_1500 decision=revert status=keep val_bpb=1.992419 hypothesis=Mutate WARMDOWN_ITERS from 1200 to 1500 to improve local proxy optimization dynamics without changing the architecture.
+- family=architecture_non_recurrent desc=loop:loop:token_resid_gate decision=revert status=keep val_bpb=1.946734 hypothesis=The current per-block residual mix can only pull every token in a channel equally toward the original embedding state. Adding a zero-init token-conditioned gate on that lexical residual path should let the model preserve raw token identity only where it helps, improving compression without adding any matrix weights or changing initialization behavior.
+- family=optimizer_schedule desc=loop:tune_scalar_lr_0p045796 decision=keep status=keep val_bpb=1.932864 hypothesis=Mutate SCALAR_LR from 0.0428 to 0.045796 to improve local proxy optimization dynamics without changing the architecture.
+
+Family constraint:
+No family is blocked this iteration, but prefer exploration over local hill-climbing.
+
+Instructions for this iteration:
+1. Inspect the target file and current results.
+2. Make exactly one coherent improvement attempt in the target file.
+3. Do not run training yourself. The controller will run the experiment after you finish editing.
+4. Do not modify files outside the target file.
+5. Do not edit the autoresearch scripts or prompt files.
+6. Keep the change bounded and explain why it is novel relative to existing prior art.
+7. Avoid repeating prior failed ideas unless you are explicitly fixing the failure mode and can state how.
+8. Your chosen `idea_family` must respect the family constraint.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment.
+
+mcp: glean_default starting
+2026-03-21T20:12:08.171708Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer resource_metadata=\"https://scio-prod-be.glean.com/.well-known/oauth-protected-resource/mcp/default\", error=\"invalid_token\", error_description=\"Authentication required\"" })
+mcp: glean_default failed: The glean_default MCP server is not logged in. Run `codex mcp login glean_default`.
+mcp startup: failed: glean_default
+exec
+/bin/zsh -lc "sed -n '1,260p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '261,620p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 2ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+
+ succeeded in 2ms:
+class TokenLoader:
+    def __init__(
+        self,
+        pattern: str,
+        log_fn: Callable[[str], None] | None = None,
+        dataset_name: str = "",
+    ):
+        self.stream = TokenStream(pattern, log_fn=log_fn, dataset_name=dataset_name)
+
+    def next_batch(self, batch_tokens: int, seq_len: int) -> tuple[mx.array, mx.array]:
+        usable = (batch_tokens // seq_len) * seq_len
+        if usable <= 0:
+            raise ValueError(f"token budget too small for seq_len={seq_len}")
+        chunk = self.stream.take(usable + 1)
+        x = chunk[:-1].reshape(-1, seq_len)
+        y = chunk[1:].reshape(-1, seq_len)
+        return mx.array(x, dtype=mx.int32), mx.array(y, dtype=mx.int32)
+
+
+# ==============================================================================
+exec
+/bin/zsh -lc 'pwd && rg -n "SCALAR_LR|skip_token_gate|token_resid_gate|embed_shift|recur|eval_adaptive|LoRA|TTT|warmdown|MUON|gate|shift|encoder|decoder|resid" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+/Users/matthewzhao/workspace/parameter-golf
+68:    warmdown_iters: int = int(os.environ.get("WARMDOWN_ITERS", 1200))
+84:    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+85:    decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
+93:    scalar_lr: float = float(os.environ.get("SCALAR_LR", 0.04))
+95:    muon_momentum: float = float(os.environ.get("MUON_MOMENTUM", 0.95))
+96:    muon_backend_steps: int = int(os.environ.get("MUON_BACKEND_STEPS", 5))
+97:    muon_momentum_warmup_start: float = float(os.environ.get("MUON_MOMENTUM_WARMUP_START", 0.85))
+98:    muon_momentum_warmup_steps: int = int(os.environ.get("MUON_MOMENTUM_WARMUP_STEPS", 500))
+116:        if self.warmdown_iters <= 0:
+119:            warmdown_start = max(self.iterations - self.warmdown_iters, 0)
+120:            return max((self.iterations - step) / max(self.warmdown_iters, 1), 0.0) if warmdown_start <= step < self.iterations else 1.0
+122:        warmdown_ms = self.warmdown_iters * step_ms
+124:        return remaining_ms / max(warmdown_ms, 1e-9) if remaining_ms <= warmdown_ms else 1.0
+131:        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales",
+375:        self.shift_scale = mx.zeros((dim,), dtype=mx.float32)
+376:        self.embed_shift_scale = mx.zeros((dim,), dtype=mx.float32)
+377:        self.resid_mix = mx.array(np.stack((np.ones((dim,), dtype=np.float32), np.zeros((dim,), dtype=np.float32))))
+380:        mix = self.resid_mix.astype(x.dtype)
+384:        shifted = mx.concatenate((mx.zeros_like(x[:, :1, :]), x[:, :-1, :]), axis=1)
+exec
+/bin/zsh -lc "sed -n '621,1120p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        updated.update(self.adam_control.apply_gradients(control_grads, control_params))
+
+        self.adam_scalar.learning_rate = self.args.scalar_lr * lr_mul
+        scalar_grads = {k: grads[k] for k in self.scalar_keys}
+        scalar_params = {k: params[k] for k in self.scalar_keys}
+        updated.update(self.adam_scalar.apply_gradients(scalar_grads, scalar_params))
+
+        model.update(tree_unflatten(list(updated.items())))
+
+# ==============================================================================
+# QUANTIZATION (INT8 + ZLIB)
+# ==============================================================================
+# - per-row int8 for 2D float tensors
+# - per-tensor int8 for other float tensors
+# - fp16 passthrough for small float tensors
+# - exact passthrough for non-floats
+
+MX_DTYPE_FROM_NAME = {
+    "float32": mx.float32,
+    "float16": mx.float16,
+exec
+/bin/zsh -lc 'tail -n 20 autoresearch/results.tsv' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+2026-03-20T19:50:51+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t193451z	final_int8_zlib_roundtrip_exact	2.17165901	7077574	keep	baseline local mlx fast	autoresearch/logs/mlx_20260320t193451z.log
+2026-03-20T21:03:20+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t205111z	missing	0.00000000	51688	crash	loop:recur6_shared_core	autoresearch/logs/mlx_20260320t205111z.log
+2026-03-20T21:18:06+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t210452z	final_int8_zlib_roundtrip_exact	2.18645483	7090798	keep	loop:skip_rms_norm	autoresearch/logs/mlx_20260320t210452z.log
+2026-03-20T21:34:12+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t211952z	final_int8_zlib_roundtrip_exact	2.16991185	7078014	keep	loop:loop:last_block_recur1	autoresearch/logs/mlx_20260320t211952z.log
+2026-03-20T22:07:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t215243z	final_int8_zlib_roundtrip_exact	2.16868237	7079932	keep	loop:loop:train_recur_scale	autoresearch/logs/mlx_20260320t215243z.log
+2026-03-20T22:22:28+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t220834z	final_int8_zlib_roundtrip_exact	2.16808440	7089741	keep	loop:loop:token_recur_gate	autoresearch/logs/mlx_20260320t220834z.log
+2026-03-20T22:37:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t222334z	final_int8_zlib_roundtrip_exact	2.16719703	7092596	keep	loop:loop:delta_recur_gate	autoresearch/logs/mlx_20260320t222334z.log
+2026-03-20T22:54:10+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t224002z	final_int8_zlib_roundtrip_exact	2.03463047	7206334	keep	loop:loop:causal_shift_mix	autoresearch/logs/mlx_20260320t224002z.log
+2026-03-20T23:09:59+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t225541z	final_int8_zlib_roundtrip_exact	1.99124863	7201940	keep	loop:loop:control_lr_boost	autoresearch/logs/mlx_20260320t225541z.log
+2026-03-20T23:26:08+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t231055z	final_int8_zlib_roundtrip_exact	1.98093028	7256851	keep	loop:loop:loop:embed_shift_lexical	autoresearch/logs/mlx_20260320t231055z.log
+2026-03-20T23:46:39+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t233132z	final_int8_zlib_roundtrip_exact	1.99274353	7258629	keep	loop:loop:eval_adaptive_recur	autoresearch/logs/mlx_20260320t233132z.log
+2026-03-21T00:07:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t234639z	final_int8_zlib_roundtrip_exact	2.02974263	6936520	keep	loop:tune_warmdown_iters_1500	autoresearch/logs/mlx_20260320t234639z.log
+2026-03-21T07:14:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t000751z	final_int8_zlib_roundtrip_exact	1.98512113	7312931	keep	loop:loop:embed_bigram_gate	autoresearch/logs/mlx_20260321t000751z.log
+2026-03-21T07:28:45+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t071438z	final_int8_zlib_roundtrip_exact	1.97881493	7254765	keep	loop:tune_scalar_lr_0p0428	autoresearch/logs/mlx_20260321t071438z.log
+2026-03-21T10:41:22+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t085610z	final_int8_zlib_roundtrip_exact	1.97398075	7251364	keep	loop:loop:decoder_tail_recur2	autoresearch/logs/mlx_20260321t085610z.log
+2026-03-21T13:07:23+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t104122z	final_int8_zlib_roundtrip_exact	1.97621268	7229225	keep	loop:tune_muon_momentum_warmup_steps_625	autoresearch/logs/mlx_20260321t104122z.log
+2026-03-21T19:22:47+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t190703z	final_int8_zlib_roundtrip_exact	1.93317974	7219766	keep	loop:loop:skip_token_gate	autoresearch/logs/mlx_20260321t190703z.log
+2026-03-21T19:38:36+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t192247z	final_int8_zlib_roundtrip_exact	1.99241919	6934252	keep	loop:tune_warmdown_iters_1500	autoresearch/logs/mlx_20260321t192247z.log
+2026-03-21T19:56:13+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t193939z	final_int8_zlib_roundtrip_exact	1.94673410	7300538	keep	loop:loop:token_resid_gate	autoresearch/logs/mlx_20260321t193939z.log
+2026-03-21T20:12:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t195614z	final_int8_zlib_roundtrip_exact	1.93286368	7225779	keep	loop:tune_scalar_lr_0p045796	autoresearch/logs/mlx_20260321t195614z.log
+exec
+/bin/zsh -lc "sed -n '1120,1260p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+                )
+            t0 = time.perf_counter()
+        if last_step:
+            if stop_after_step is not None and step < args.iterations:
+                log(f"stopping_early: wallclock_cap train_time:{train_time_ms:.0f}ms step:{step}/{args.iterations}")
+            break
+
+        lr_mul = args.lr_mul(step, train_time_ms + 1000.0 * (time.perf_counter() - t0))
+        step_t0 = time.perf_counter()
+
+        accum: dict[str, mx.array] | None = None
+        train_loss = mx.array(0.0, dtype=mx.float32)
+        grad_scale = 1.0 / args.grad_accum_steps
+        for _ in range(args.grad_accum_steps):
+            loss, grads = loss_and_grad_chunked(args, train_loader, compiled_loss_and_grad)
+            accum = accumulate_flat_grads(accum, grads, grad_scale)
+            train_loss = train_loss + loss.astype(mx.float32) * grad_scale
+            if args.mlx_eager_eval:
+                mx.eval(train_loss, accum)  # materialize each microbatch to cap peak memory
+
+exec
+/bin/zsh -lc "rg -n \"compiled_loss|eval_val\\(|model\\.loss\\(|def loss\\(|def __call__\\(\" train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+289:    def __call__(self, x: mx.array) -> mx.array:
+295:    def __call__(self, x: mx.array) -> mx.array:
+331:    def __call__(self, x: mx.array) -> mx.array:
+353:    def __call__(self, x: mx.array) -> mx.array:
+379:    def __call__(self, x: mx.array, x0: mx.array) -> mx.array:
+451:    def __call__(self, input_ids: mx.array) -> mx.array:
+501:    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
+833:    compiled_loss_and_grad,
+841:        loss, grads = compiled_loss_and_grad(x, y)
+850:def eval_val(
+852:    compiled_loss,
+890:        batch_loss = compiled_loss(x, y).astype(mx.float32)
+1006:    compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
+1007:    compiled_loss_and_grad = mx.compile(
+1008:        nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+1072:                warmup_loss, grads = loss_and_grad_chunked(args, train_loader, compiled_loss_and_grad)
+1091:        warm_val_loss = compiled_loss(x_val, y_val)
+1107:            val_loss, val_bpb = eval_val(
+1109:                compiled_loss,
+1134:            loss, grads = loss_and_grad_chunked(args, train_loader, compiled_loss_and_grad)
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -85,2 +85,5 @@
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_uncertain_recur_steps: int = int(os.environ.get("EVAL_UNCERTAIN_RECUR_STEPS", 1))
++    eval_uncertain_confidence_target: float = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_TARGET", 0.55))
++    eval_uncertain_confidence_scale: float = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_SCALE", 12.0))
+ 
+@@ -416,2 +419,5 @@
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.eval_uncertain_recur_steps = max(0, int(os.environ.get("EVAL_UNCERTAIN_RECUR_STEPS", 1)))
++        self.eval_uncertain_confidence_target = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_TARGET", 0.55))
++        self.eval_uncertain_confidence_scale = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_SCALE", 12.0))
+ 
+@@ -450,3 +456,9 @@
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def decoder_tail_refine(self, x: mx.array, x0: mx.array) -> mx.array:
++        refined = x
++        for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
++            refined = self.blocks[block_idx](refined, x0)
++        return refined
++
++    def hidden_states(self, input_ids: mx.array, eval_uncertain_refine: bool = False) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+@@ -486,5 +498,3 @@
+             for _ in range(self.decoder_recurrence_steps):
+-                refined = x
+-                for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
+-                    refined = self.blocks[block_idx](refined, x0)
++                refined = self.decoder_tail_refine(x, x0)
+                 recur_delta = refined - x
+@@ -498,8 +508,24 @@
+                 x = x + recur_gate * recur_delta
++        if eval_uncertain_refine and self.eval_uncertain_recur_steps > 0:
++            # Extra eval-only depth is spent only on tokens whose next-token distribution
++            # is still diffuse after the trained forward pass.
++            for _ in range(self.eval_uncertain_recur_steps):
++                logits = self.softcap(x @ self.tok_emb.weight.astype(x.dtype).T)
++                max_logits = mx.max(logits, axis=-1, keepdims=True)
++                confidence = mx.exp(max_logits - mx.logsumexp(logits.astype(mx.float32), axis=-1, keepdims=True))
++                uncertain_gate = mx.sigmoid(
++                    (self.eval_uncertain_confidence_target - confidence.astype(x.dtype))
++                    * self.eval_uncertain_confidence_scale
++                )
++                refined = self.decoder_tail_refine(x, x0)
++                x = x + uncertain_gate * (refined - x)
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids, eval_uncertain_refine=False)
++
++    def loss(self, input_ids: mx.array, target_ids: mx.array, eval_uncertain_refine: bool = False) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(input_ids, eval_uncertain_refine=eval_uncertain_refine).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+@@ -1006,2 +1032,7 @@
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(x, y, eval_uncertain_refine=args.eval_uncertain_recur_steps > 0),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+@@ -1034,3 +1065,4 @@
+         f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+-        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks}"
++        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
++        f"eval_uncertain_recur_steps:{args.eval_uncertain_recur_steps}"
+     )
+@@ -1090,3 +1122,3 @@
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+@@ -1108,3 +1140,3 @@
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+@@ -1189,3 +1221,3 @@
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+apply_patch(auto_approved=true) exited 0 in 86ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 48fd003f638b927f60aecec2087b22d9898afbec..18e6bdebb42f3fb620922df5603b4209090caa43
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -83,6 +83,9 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_uncertain_recur_steps: int = int(os.environ.get("EVAL_UNCERTAIN_RECUR_STEPS", 1))
++    eval_uncertain_confidence_target: float = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_TARGET", 0.55))
++    eval_uncertain_confidence_scale: float = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_SCALE", 12.0))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -414,6 +417,9 @@
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.eval_uncertain_recur_steps = max(0, int(os.environ.get("EVAL_UNCERTAIN_RECUR_STEPS", 1)))
++        self.eval_uncertain_confidence_target = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_TARGET", 0.55))
++        self.eval_uncertain_confidence_scale = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_SCALE", 12.0))
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.num_encoder_layers = num_layers // 2
+@@ -448,7 +454,13 @@
+         c = self.logit_softcap
+         return c * mx.tanh(logits / c)
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def decoder_tail_refine(self, x: mx.array, x0: mx.array) -> mx.array:
++        refined = x
++        for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
++            refined = self.blocks[block_idx](refined, x0)
++        return refined
++
++    def hidden_states(self, input_ids: mx.array, eval_uncertain_refine: bool = False) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         x0 = x
+         skips: list[mx.array] = []
+@@ -484,9 +496,7 @@
+             recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+             recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+             for _ in range(self.decoder_recurrence_steps):
+-                refined = x
+-                for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
+-                    refined = self.blocks[block_idx](refined, x0)
++                refined = self.decoder_tail_refine(x, x0)
+                 recur_delta = refined - x
+                 recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+                 recur_gate_logits = recur_gate_logits + mx.sum(
+@@ -496,12 +506,28 @@
+                 )
+                 recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+                 x = x + recur_gate * recur_delta
++        if eval_uncertain_refine and self.eval_uncertain_recur_steps > 0:
++            # Extra eval-only depth is spent only on tokens whose next-token distribution
++            # is still diffuse after the trained forward pass.
++            for _ in range(self.eval_uncertain_recur_steps):
++                logits = self.softcap(x @ self.tok_emb.weight.astype(x.dtype).T)
++                max_logits = mx.max(logits, axis=-1, keepdims=True)
++                confidence = mx.exp(max_logits - mx.logsumexp(logits.astype(mx.float32), axis=-1, keepdims=True))
++                uncertain_gate = mx.sigmoid(
++                    (self.eval_uncertain_confidence_target - confidence.astype(x.dtype))
++                    * self.eval_uncertain_confidence_scale
++                )
++                refined = self.decoder_tail_refine(x, x0)
++                x = x + uncertain_gate * (refined - x)
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids, eval_uncertain_refine=False)
++
++    def loss(self, input_ids: mx.array, target_ids: mx.array, eval_uncertain_refine: bool = False) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(input_ids, eval_uncertain_refine=eval_uncertain_refine).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+@@ -1004,6 +1030,11 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(x, y, eval_uncertain_refine=args.eval_uncertain_recur_steps > 0),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1032,7 +1063,8 @@
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+         f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+-        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks}"
++        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
++        f"eval_uncertain_recur_steps:{args.eval_uncertain_recur_steps}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+@@ -1088,7 +1120,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1106,7 +1138,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1187,7 +1219,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 48fd003f638b927f60aecec2087b22d9898afbec..18e6bdebb42f3fb620922df5603b4209090caa43
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -83,6 +83,9 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_uncertain_recur_steps: int = int(os.environ.get("EVAL_UNCERTAIN_RECUR_STEPS", 1))
++    eval_uncertain_confidence_target: float = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_TARGET", 0.55))
++    eval_uncertain_confidence_scale: float = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_SCALE", 12.0))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -414,6 +417,9 @@
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.eval_uncertain_recur_steps = max(0, int(os.environ.get("EVAL_UNCERTAIN_RECUR_STEPS", 1)))
++        self.eval_uncertain_confidence_target = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_TARGET", 0.55))
++        self.eval_uncertain_confidence_scale = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_SCALE", 12.0))
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.num_encoder_layers = num_layers // 2
+@@ -448,7 +454,13 @@
+         c = self.logit_softcap
+         return c * mx.tanh(logits / c)
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def decoder_tail_refine(self, x: mx.array, x0: mx.array) -> mx.array:
++        refined = x
++        for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
++            refined = self.blocks[block_idx](refined, x0)
++        return refined
++
++    def hidden_states(self, input_ids: mx.array, eval_uncertain_refine: bool = False) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         x0 = x
+         skips: list[mx.array] = []
+@@ -484,9 +496,7 @@
+             recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+             recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+             for _ in range(self.decoder_recurrence_steps):
+-                refined = x
+-                for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
+-                    refined = self.blocks[block_idx](refined, x0)
++                refined = self.decoder_tail_refine(x, x0)
+                 recur_delta = refined - x
+                 recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+                 recur_gate_logits = recur_gate_logits + mx.sum(
+@@ -496,12 +506,28 @@
+                 )
+                 recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+                 x = x + recur_gate * recur_delta
++        if eval_uncertain_refine and self.eval_uncertain_recur_steps > 0:
++            # Extra eval-only depth is spent only on tokens whose next-token distribution
++            # is still diffuse after the trained forward pass.
++            for _ in range(self.eval_uncertain_recur_steps):
++                logits = self.softcap(x @ self.tok_emb.weight.astype(x.dtype).T)
++                max_logits = mx.max(logits, axis=-1, keepdims=True)
++                confidence = mx.exp(max_logits - mx.logsumexp(logits.astype(mx.float32), axis=-1, keepdims=True))
++                uncertain_gate = mx.sigmoid(
++                    (self.eval_uncertain_confidence_target - confidence.astype(x.dtype))
++                    * self.eval_uncertain_confidence_scale
++                )
++                refined = self.decoder_tail_refine(x, x0)
++                x = x + uncertain_gate * (refined - x)
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids, eval_uncertain_refine=False)
++
++    def loss(self, input_ids: mx.array, target_ids: mx.array, eval_uncertain_refine: bool = False) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(input_ids, eval_uncertain_refine=eval_uncertain_refine).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+@@ -1004,6 +1030,11 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(x, y, eval_uncertain_refine=args.eval_uncertain_recur_steps > 0),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1032,7 +1063,8 @@
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+         f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+-        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks}"
++        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
++        f"eval_uncertain_recur_steps:{args.eval_uncertain_recur_steps}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+@@ -1088,7 +1120,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1106,7 +1138,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1187,7 +1219,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+exec
+/bin/zsh -lc "sed -n '400,560p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '70,120p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+
+    # Model (defaults match the current baseline setup).
+    vocab_size: int = int(os.environ.get("VOCAB_SIZE", 1024))
+    num_layers: int = int(os.environ.get("NUM_LAYERS", 9))
+    model_dim: int = int(os.environ.get("MODEL_DIM", 512))
+    num_heads: int = int(os.environ.get("NUM_HEADS", 8))
+    num_kv_heads: int = int(os.environ.get("NUM_KV_HEADS", 4))
+    mlp_mult: int = int(os.environ.get("MLP_MULT", 2))
+    tie_embeddings: bool = bool(int(os.environ.get("TIE_EMBEDDINGS", "1")))
+    tied_embed_init_std: float = float(os.environ.get("TIED_EMBED_INIT_STD", 0.005))
+    logit_chunk_tokens: int = int(os.environ.get("LOGIT_CHUNK_TOKENS", 0))
+    logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+    rope_base: float = float(os.environ.get("ROPE_BASE", 10000.0))
+    qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+    decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
+    eval_uncertain_recur_steps: int = int(os.environ.get("EVAL_UNCERTAIN_RECUR_STEPS", 1))
+    eval_uncertain_confidence_target: float = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_TARGET", 0.55))
+    eval_uncertain_confidence_scale: float = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_SCALE", 12.0))
+
+ succeeded in 0ms:
+    # - token embedding + RMSNorm
+    # - encoder half accumulates skip tensors
+    # - decoder half consumes reversed skips with learned skip_weights
+    # - optional learned token-conditioned recurrence on a short shared decoder tail for extra depth per parameter
+    # - tied embeddings for the LM head (the baseline default setup)
+    def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                 logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                 qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int):
+        super().__init__()
+        if logit_softcap <= 0.0:
+            raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+        if decoder_recurrence_steps < 0:
+            raise ValueError(f"decoder_recurrence_steps must be non-negative, got {decoder_recurrence_steps}")
+        if decoder_recurrence_tail_blocks <= 0:
+            raise ValueError(
+                f"decoder_recurrence_tail_blocks must be positive, got {decoder_recurrence_tail_blocks}"
+            )
+        self.logit_chunk_tokens = logit_chunk_tokens
+        self.logit_softcap = logit_softcap
+        self.decoder_recurrence_steps = decoder_recurrence_steps
+exec
+/bin/zsh -lc "sed -n '995,1105p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+        sp, args.vocab_size
+    )
+
+    # ==============================================================================
+    # TRAINING SETUP
+    # ==============================================================================
+    mx.random.seed(args.seed)
+
+    train_loader = TokenLoader(args.train_files, log_fn=log, dataset_name=dataset_name)
+
+    # ==============================================================================
+    # MODEL + OPTIMIZER SETUP
+    # ==============================================================================
+    model = GPT(
+        vocab_size=args.vocab_size,
+        num_layers=args.num_layers,
+        dim=args.model_dim,
+        num_heads=args.num_heads,
+        num_kv_heads=args.num_kv_heads,
+        mlp_mult=args.mlp_mult,
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 48fd003f638b927f60aecec2087b22d9898afbec..18e6bdebb42f3fb620922df5603b4209090caa43
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -83,6 +83,9 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_uncertain_recur_steps: int = int(os.environ.get("EVAL_UNCERTAIN_RECUR_STEPS", 1))
++    eval_uncertain_confidence_target: float = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_TARGET", 0.55))
++    eval_uncertain_confidence_scale: float = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_SCALE", 12.0))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -414,6 +417,9 @@
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.eval_uncertain_recur_steps = max(0, int(os.environ.get("EVAL_UNCERTAIN_RECUR_STEPS", 1)))
++        self.eval_uncertain_confidence_target = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_TARGET", 0.55))
++        self.eval_uncertain_confidence_scale = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_SCALE", 12.0))
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.num_encoder_layers = num_layers // 2
+@@ -448,7 +454,13 @@
+         c = self.logit_softcap
+         return c * mx.tanh(logits / c)
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def decoder_tail_refine(self, x: mx.array, x0: mx.array) -> mx.array:
++        refined = x
++        for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
++            refined = self.blocks[block_idx](refined, x0)
++        return refined
++
++    def hidden_states(self, input_ids: mx.array, eval_uncertain_refine: bool = False) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         x0 = x
+         skips: list[mx.array] = []
+@@ -484,9 +496,7 @@
+             recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+             recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+             for _ in range(self.decoder_recurrence_steps):
+-                refined = x
+-                for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
+-                    refined = self.blocks[block_idx](refined, x0)
++                refined = self.decoder_tail_refine(x, x0)
+                 recur_delta = refined - x
+                 recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+                 recur_gate_logits = recur_gate_logits + mx.sum(
+@@ -496,12 +506,28 @@
+                 )
+                 recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+                 x = x + recur_gate * recur_delta
++        if eval_uncertain_refine and self.eval_uncertain_recur_steps > 0:
++            # Extra eval-only depth is spent only on tokens whose next-token distribution
++            # is still diffuse after the trained forward pass.
++            for _ in range(self.eval_uncertain_recur_steps):
++                logits = self.softcap(x @ self.tok_emb.weight.astype(x.dtype).T)
++                max_logits = mx.max(logits, axis=-1, keepdims=True)
++                confidence = mx.exp(max_logits - mx.logsumexp(logits.astype(mx.float32), axis=-1, keepdims=True))
++                uncertain_gate = mx.sigmoid(
++                    (self.eval_uncertain_confidence_target - confidence.astype(x.dtype))
++                    * self.eval_uncertain_confidence_scale
++                )
++                refined = self.decoder_tail_refine(x, x0)
++                x = x + uncertain_gate * (refined - x)
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids, eval_uncertain_refine=False)
++
++    def loss(self, input_ids: mx.array, target_ids: mx.array, eval_uncertain_refine: bool = False) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(input_ids, eval_uncertain_refine=eval_uncertain_refine).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+@@ -1004,6 +1030,11 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(x, y, eval_uncertain_refine=args.eval_uncertain_recur_steps > 0),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1032,7 +1063,8 @@
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+         f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+-        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks}"
++        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
++        f"eval_uncertain_recur_steps:{args.eval_uncertain_recur_steps}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+@@ -1088,7 +1120,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1106,7 +1138,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1187,7 +1219,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -406,3 +406,5 @@
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+-                 qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int):
++                 qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
++                 eval_uncertain_recur_steps: int, eval_uncertain_confidence_target: float,
++                 eval_uncertain_confidence_scale: float):
+         super().__init__()
+@@ -419,5 +421,5 @@
+         self.decoder_recurrence_steps = decoder_recurrence_steps
+-        self.eval_uncertain_recur_steps = max(0, int(os.environ.get("EVAL_UNCERTAIN_RECUR_STEPS", 1)))
+-        self.eval_uncertain_confidence_target = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_TARGET", 0.55))
+-        self.eval_uncertain_confidence_scale = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_SCALE", 12.0))
++        self.eval_uncertain_recur_steps = max(0, eval_uncertain_recur_steps)
++        self.eval_uncertain_confidence_target = eval_uncertain_confidence_target
++        self.eval_uncertain_confidence_scale = eval_uncertain_confidence_scale
+ 
+@@ -1021,2 +1023,5 @@
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
++        eval_uncertain_recur_steps=args.eval_uncertain_recur_steps,
++        eval_uncertain_confidence_target=args.eval_uncertain_confidence_target,
++        eval_uncertain_confidence_scale=args.eval_uncertain_confidence_scale,
+     )
+@@ -1066,3 +1071,5 @@
+         f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
+-        f"eval_uncertain_recur_steps:{args.eval_uncertain_recur_steps}"
++        f"eval_uncertain_recur_steps:{args.eval_uncertain_recur_steps} "
++        f"eval_uncertain_confidence_target:{args.eval_uncertain_confidence_target} "
++        f"eval_uncertain_confidence_scale:{args.eval_uncertain_confidence_scale}"
+     )
+apply_patch(auto_approved=true) exited 0 in 104ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 48fd003f638b927f60aecec2087b22d9898afbec..94acd5a3a0c0a4ae02858b003ab744fa1ae2f083
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -83,6 +83,9 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_uncertain_recur_steps: int = int(os.environ.get("EVAL_UNCERTAIN_RECUR_STEPS", 1))
++    eval_uncertain_confidence_target: float = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_TARGET", 0.55))
++    eval_uncertain_confidence_scale: float = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_SCALE", 12.0))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -401,7 +404,9 @@
+     # - tied embeddings for the LM head (the baseline default setup)
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+-                 qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int):
++                 qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
++                 eval_uncertain_recur_steps: int, eval_uncertain_confidence_target: float,
++                 eval_uncertain_confidence_scale: float):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -414,6 +419,9 @@
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.eval_uncertain_recur_steps = max(0, eval_uncertain_recur_steps)
++        self.eval_uncertain_confidence_target = eval_uncertain_confidence_target
++        self.eval_uncertain_confidence_scale = eval_uncertain_confidence_scale
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.num_encoder_layers = num_layers // 2
+@@ -448,7 +456,13 @@
+         c = self.logit_softcap
+         return c * mx.tanh(logits / c)
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def decoder_tail_refine(self, x: mx.array, x0: mx.array) -> mx.array:
++        refined = x
++        for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
++            refined = self.blocks[block_idx](refined, x0)
++        return refined
++
++    def hidden_states(self, input_ids: mx.array, eval_uncertain_refine: bool = False) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         x0 = x
+         skips: list[mx.array] = []
+@@ -484,9 +498,7 @@
+             recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+             recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+             for _ in range(self.decoder_recurrence_steps):
+-                refined = x
+-                for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
+-                    refined = self.blocks[block_idx](refined, x0)
++                refined = self.decoder_tail_refine(x, x0)
+                 recur_delta = refined - x
+                 recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+                 recur_gate_logits = recur_gate_logits + mx.sum(
+@@ -496,12 +508,28 @@
+                 )
+                 recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+                 x = x + recur_gate * recur_delta
++        if eval_uncertain_refine and self.eval_uncertain_recur_steps > 0:
++            # Extra eval-only depth is spent only on tokens whose next-token distribution
++            # is still diffuse after the trained forward pass.
++            for _ in range(self.eval_uncertain_recur_steps):
++                logits = self.softcap(x @ self.tok_emb.weight.astype(x.dtype).T)
++                max_logits = mx.max(logits, axis=-1, keepdims=True)
++                confidence = mx.exp(max_logits - mx.logsumexp(logits.astype(mx.float32), axis=-1, keepdims=True))
++                uncertain_gate = mx.sigmoid(
++                    (self.eval_uncertain_confidence_target - confidence.astype(x.dtype))
++                    * self.eval_uncertain_confidence_scale
++                )
++                refined = self.decoder_tail_refine(x, x0)
++                x = x + uncertain_gate * (refined - x)
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids, eval_uncertain_refine=False)
++
++    def loss(self, input_ids: mx.array, target_ids: mx.array, eval_uncertain_refine: bool = False) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(input_ids, eval_uncertain_refine=eval_uncertain_refine).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+@@ -993,6 +1021,9 @@
+         qk_gain_init=args.qk_gain_init,
+         decoder_recurrence_steps=args.decoder_recurrence_steps,
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
++        eval_uncertain_recur_steps=args.eval_uncertain_recur_steps,
++        eval_uncertain_confidence_target=args.eval_uncertain_confidence_target,
++        eval_uncertain_confidence_scale=args.eval_uncertain_confidence_scale,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -1004,6 +1035,11 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(x, y, eval_uncertain_refine=args.eval_uncertain_recur_steps > 0),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1032,7 +1068,10 @@
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+         f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+-        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks}"
++        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
++        f"eval_uncertain_recur_steps:{args.eval_uncertain_recur_steps} "
++        f"eval_uncertain_confidence_target:{args.eval_uncertain_confidence_target} "
++        f"eval_uncertain_confidence_scale:{args.eval_uncertain_confidence_scale}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+@@ -1088,7 +1127,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1106,7 +1145,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1187,7 +1226,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 48fd003f638b927f60aecec2087b22d9898afbec..94acd5a3a0c0a4ae02858b003ab744fa1ae2f083
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -83,6 +83,9 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_uncertain_recur_steps: int = int(os.environ.get("EVAL_UNCERTAIN_RECUR_STEPS", 1))
++    eval_uncertain_confidence_target: float = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_TARGET", 0.55))
++    eval_uncertain_confidence_scale: float = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_SCALE", 12.0))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -401,7 +404,9 @@
+     # - tied embeddings for the LM head (the baseline default setup)
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+-                 qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int):
++                 qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
++                 eval_uncertain_recur_steps: int, eval_uncertain_confidence_target: float,
++                 eval_uncertain_confidence_scale: float):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -414,6 +419,9 @@
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.eval_uncertain_recur_steps = max(0, eval_uncertain_recur_steps)
++        self.eval_uncertain_confidence_target = eval_uncertain_confidence_target
++        self.eval_uncertain_confidence_scale = eval_uncertain_confidence_scale
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.num_encoder_layers = num_layers // 2
+@@ -448,7 +456,13 @@
+         c = self.logit_softcap
+         return c * mx.tanh(logits / c)
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def decoder_tail_refine(self, x: mx.array, x0: mx.array) -> mx.array:
++        refined = x
++        for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
++            refined = self.blocks[block_idx](refined, x0)
++        return refined
++
++    def hidden_states(self, input_ids: mx.array, eval_uncertain_refine: bool = False) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         x0 = x
+         skips: list[mx.array] = []
+@@ -484,9 +498,7 @@
+             recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+             recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+             for _ in range(self.decoder_recurrence_steps):
+-                refined = x
+-                for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
+-                    refined = self.blocks[block_idx](refined, x0)
++                refined = self.decoder_tail_refine(x, x0)
+                 recur_delta = refined - x
+                 recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+                 recur_gate_logits = recur_gate_logits + mx.sum(
+@@ -496,12 +508,28 @@
+                 )
+                 recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+                 x = x + recur_gate * recur_delta
++        if eval_uncertain_refine and self.eval_uncertain_recur_steps > 0:
++            # Extra eval-only depth is spent only on tokens whose next-token distribution
++            # is still diffuse after the trained forward pass.
++            for _ in range(self.eval_uncertain_recur_steps):
++                logits = self.softcap(x @ self.tok_emb.weight.astype(x.dtype).T)
++                max_logits = mx.max(logits, axis=-1, keepdims=True)
++                confidence = mx.exp(max_logits - mx.logsumexp(logits.astype(mx.float32), axis=-1, keepdims=True))
++                uncertain_gate = mx.sigmoid(
++                    (self.eval_uncertain_confidence_target - confidence.astype(x.dtype))
++                    * self.eval_uncertain_confidence_scale
++                )
++                refined = self.decoder_tail_refine(x, x0)
++                x = x + uncertain_gate * (refined - x)
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids, eval_uncertain_refine=False)
++
++    def loss(self, input_ids: mx.array, target_ids: mx.array, eval_uncertain_refine: bool = False) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(input_ids, eval_uncertain_refine=eval_uncertain_refine).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+@@ -993,6 +1021,9 @@
+         qk_gain_init=args.qk_gain_init,
+         decoder_recurrence_steps=args.decoder_recurrence_steps,
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
++        eval_uncertain_recur_steps=args.eval_uncertain_recur_steps,
++        eval_uncertain_confidence_target=args.eval_uncertain_confidence_target,
++        eval_uncertain_confidence_scale=args.eval_uncertain_confidence_scale,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -1004,6 +1035,11 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(x, y, eval_uncertain_refine=args.eval_uncertain_recur_steps > 0),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1032,7 +1068,10 @@
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+         f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+-        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks}"
++        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
++        f"eval_uncertain_recur_steps:{args.eval_uncertain_recur_steps} "
++        f"eval_uncertain_confidence_target:{args.eval_uncertain_confidence_target} "
++        f"eval_uncertain_confidence_scale:{args.eval_uncertain_confidence_scale}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+@@ -1088,7 +1127,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1106,7 +1145,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1187,7 +1226,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+exec
+/bin/zsh -lc 'python3 -m py_compile train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 6ms:
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 48fd003f638b927f60aecec2087b22d9898afbec..94acd5a3a0c0a4ae02858b003ab744fa1ae2f083
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -83,6 +83,9 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_uncertain_recur_steps: int = int(os.environ.get("EVAL_UNCERTAIN_RECUR_STEPS", 1))
++    eval_uncertain_confidence_target: float = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_TARGET", 0.55))
++    eval_uncertain_confidence_scale: float = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_SCALE", 12.0))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -401,7 +404,9 @@
+     # - tied embeddings for the LM head (the baseline default setup)
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+-                 qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int):
++                 qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
++                 eval_uncertain_recur_steps: int, eval_uncertain_confidence_target: float,
++                 eval_uncertain_confidence_scale: float):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -414,6 +419,9 @@
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.eval_uncertain_recur_steps = max(0, eval_uncertain_recur_steps)
++        self.eval_uncertain_confidence_target = eval_uncertain_confidence_target
++        self.eval_uncertain_confidence_scale = eval_uncertain_confidence_scale
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.num_encoder_layers = num_layers // 2
+@@ -448,7 +456,13 @@
+         c = self.logit_softcap
+         return c * mx.tanh(logits / c)
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def decoder_tail_refine(self, x: mx.array, x0: mx.array) -> mx.array:
++        refined = x
++        for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
++            refined = self.blocks[block_idx](refined, x0)
++        return refined
++
++    def hidden_states(self, input_ids: mx.array, eval_uncertain_refine: bool = False) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         x0 = x
+         skips: list[mx.array] = []
+@@ -484,9 +498,7 @@
+             recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+             recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+             for _ in range(self.decoder_recurrence_steps):
+-                refined = x
+-                for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
+-                    refined = self.blocks[block_idx](refined, x0)
++                refined = self.decoder_tail_refine(x, x0)
+                 recur_delta = refined - x
+                 recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+                 recur_gate_logits = recur_gate_logits + mx.sum(
+@@ -496,12 +508,28 @@
+                 )
+                 recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+                 x = x + recur_gate * recur_delta
++        if eval_uncertain_refine and self.eval_uncertain_recur_steps > 0:
++            # Extra eval-only depth is spent only on tokens whose next-token distribution
++            # is still diffuse after the trained forward pass.
++            for _ in range(self.eval_uncertain_recur_steps):
++                logits = self.softcap(x @ self.tok_emb.weight.astype(x.dtype).T)
++                max_logits = mx.max(logits, axis=-1, keepdims=True)
++                confidence = mx.exp(max_logits - mx.logsumexp(logits.astype(mx.float32), axis=-1, keepdims=True))
++                uncertain_gate = mx.sigmoid(
++                    (self.eval_uncertain_confidence_target - confidence.astype(x.dtype))
++                    * self.eval_uncertain_confidence_scale
++                )
++                refined = self.decoder_tail_refine(x, x0)
++                x = x + uncertain_gate * (refined - x)
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids, eval_uncertain_refine=False)
++
++    def loss(self, input_ids: mx.array, target_ids: mx.array, eval_uncertain_refine: bool = False) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(input_ids, eval_uncertain_refine=eval_uncertain_refine).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+@@ -993,6 +1021,9 @@
+         qk_gain_init=args.qk_gain_init,
+         decoder_recurrence_steps=args.decoder_recurrence_steps,
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
++        eval_uncertain_recur_steps=args.eval_uncertain_recur_steps,
++        eval_uncertain_confidence_target=args.eval_uncertain_confidence_target,
++        eval_uncertain_confidence_scale=args.eval_uncertain_confidence_scale,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -1004,6 +1035,11 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(x, y, eval_uncertain_refine=args.eval_uncertain_recur_steps > 0),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1032,7 +1068,10 @@
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+         f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+-        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks}"
++        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
++        f"eval_uncertain_recur_steps:{args.eval_uncertain_recur_steps} "
++        f"eval_uncertain_confidence_target:{args.eval_uncertain_confidence_target} "
++        f"eval_uncertain_confidence_scale:{args.eval_uncertain_confidence_scale}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+@@ -1088,7 +1127,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1106,7 +1145,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1187,7 +1226,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+codex
+{"idea_family":"test_time_compute","research_summary":"Reviewed `train_gpt_mlx.py` and the recent local autoresearch log. The current file already has learned decoder-tail recurrence and a previously reverted eval-time adaptive recurrence that reused the learned gate. Recent wins came from skip-token gating and scalar-LR tuning; no uncertainty-driven eval routing exists yet.","research_queries":["local: inspect recent rows in autoresearch/results.tsv","local: inspect decoder recurrence, skip gating, and eval paths in train_gpt_mlx.py","local: check prior failed eval_adaptive_recur mechanism for overlap"],"description":"loop:uncertain_eval_tail","hypothesis":"Some tokens remain uncertain after the trained forward pass even when the learned recurrence gate stays conservative. Spending one extra decoder-tail pass only on low-confidence tokens during evaluation should add useful selective depth without changing train cost or artifact bytes, improving val_bpb if predictive uncertainty is a better hardness signal than the learned router alone.","novelty_vs_prior_art":"This differs from the earlier `eval_adaptive_recur` attempt by routing extra eval compute from model confidence derived from the current logits, not from the learned recurrence gate. It also adds no new trainable parameters, so it isolates a test-time-compute hypothesis instead of another training-time architectural tweak.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 48fd003f638b927f60aecec2087b22d9898afbec..94acd5a3a0c0a4ae02858b003ab744fa1ae2f083
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -83,6 +83,9 @@
+     qk_gain_init: float = float(os.environ.get("QK_GAIN_INIT", 1.5))
+     decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+     decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
++    eval_uncertain_recur_steps: int = int(os.environ.get("EVAL_UNCERTAIN_RECUR_STEPS", 1))
++    eval_uncertain_confidence_target: float = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_TARGET", 0.55))
++    eval_uncertain_confidence_scale: float = float(os.environ.get("EVAL_UNCERTAIN_CONFIDENCE_SCALE", 12.0))
+ 
+     # Optimizer. We keep the same per-group defaults as train_gpt.py.
+     beta1: float = float(os.environ.get("BETA1", 0.9))
+@@ -401,7 +404,9 @@
+     # - tied embeddings for the LM head (the baseline default setup)
+     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+-                 qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int):
++                 qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
++                 eval_uncertain_recur_steps: int, eval_uncertain_confidence_target: float,
++                 eval_uncertain_confidence_scale: float):
+         super().__init__()
+         if logit_softcap <= 0.0:
+             raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+@@ -414,6 +419,9 @@
+         self.logit_chunk_tokens = logit_chunk_tokens
+         self.logit_softcap = logit_softcap
+         self.decoder_recurrence_steps = decoder_recurrence_steps
++        self.eval_uncertain_recur_steps = max(0, eval_uncertain_recur_steps)
++        self.eval_uncertain_confidence_target = eval_uncertain_confidence_target
++        self.eval_uncertain_confidence_scale = eval_uncertain_confidence_scale
+ 
+         self.tok_emb = nn.Embedding(vocab_size, dim)
+         self.num_encoder_layers = num_layers // 2
+@@ -448,7 +456,13 @@
+         c = self.logit_softcap
+         return c * mx.tanh(logits / c)
+ 
+-    def __call__(self, input_ids: mx.array) -> mx.array:
++    def decoder_tail_refine(self, x: mx.array, x0: mx.array) -> mx.array:
++        refined = x
++        for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
++            refined = self.blocks[block_idx](refined, x0)
++        return refined
++
++    def hidden_states(self, input_ids: mx.array, eval_uncertain_refine: bool = False) -> mx.array:
+         x = rms_norm(self.tok_emb(input_ids).astype(COMPUTE_DTYPE))
+         x0 = x
+         skips: list[mx.array] = []
+@@ -484,9 +498,7 @@
+             recur_router = self.recur_scale.astype(x.dtype)[None, None, :]
+             recur_delta_router = self.recur_scale_delta.astype(x.dtype)[None, None, :]
+             for _ in range(self.decoder_recurrence_steps):
+-                refined = x
+-                for block_idx in range(self.decoder_recurrence_start, len(self.blocks)):
+-                    refined = self.blocks[block_idx](refined, x0)
++                refined = self.decoder_tail_refine(x, x0)
+                 recur_delta = refined - x
+                 recur_gate_logits = mx.sum(rms_norm(x) * recur_router, axis=-1, keepdims=True)
+                 recur_gate_logits = recur_gate_logits + mx.sum(
+@@ -496,12 +508,28 @@
+                 )
+                 recur_gate = mx.sigmoid(recur_gate_logits - 5.0)
+                 x = x + recur_gate * recur_delta
++        if eval_uncertain_refine and self.eval_uncertain_recur_steps > 0:
++            # Extra eval-only depth is spent only on tokens whose next-token distribution
++            # is still diffuse after the trained forward pass.
++            for _ in range(self.eval_uncertain_recur_steps):
++                logits = self.softcap(x @ self.tok_emb.weight.astype(x.dtype).T)
++                max_logits = mx.max(logits, axis=-1, keepdims=True)
++                confidence = mx.exp(max_logits - mx.logsumexp(logits.astype(mx.float32), axis=-1, keepdims=True))
++                uncertain_gate = mx.sigmoid(
++                    (self.eval_uncertain_confidence_target - confidence.astype(x.dtype))
++                    * self.eval_uncertain_confidence_scale
++                )
++                refined = self.decoder_tail_refine(x, x0)
++                x = x + uncertain_gate * (refined - x)
+         return self.final_norm(x)
+ 
+-    def loss(self, input_ids: mx.array, target_ids: mx.array) -> mx.array:
++    def __call__(self, input_ids: mx.array) -> mx.array:
++        return self.hidden_states(input_ids, eval_uncertain_refine=False)
++
++    def loss(self, input_ids: mx.array, target_ids: mx.array, eval_uncertain_refine: bool = False) -> mx.array:
+         # Cross-entropy over flattened tokens. We keep optional logit chunking because it is a useful
+         # memory knob on Macs, but the common path is chunk_tokens=0 (single matmul + CE).
+-        x = self(input_ids).reshape(-1, self.tok_emb.weight.shape[1])
++        x = self.hidden_states(input_ids, eval_uncertain_refine=eval_uncertain_refine).reshape(-1, self.tok_emb.weight.shape[1])
+         y = target_ids.reshape(-1)
+         if self.logit_chunk_tokens <= 0 or x.shape[0] <= self.logit_chunk_tokens:
+             logits_proj = x @ self.tok_emb.weight.astype(x.dtype).T
+@@ -993,6 +1021,9 @@
+         qk_gain_init=args.qk_gain_init,
+         decoder_recurrence_steps=args.decoder_recurrence_steps,
+         decoder_recurrence_tail_blocks=args.decoder_recurrence_tail_blocks,
++        eval_uncertain_recur_steps=args.eval_uncertain_recur_steps,
++        eval_uncertain_confidence_target=args.eval_uncertain_confidence_target,
++        eval_uncertain_confidence_scale=args.eval_uncertain_confidence_scale,
+     )
+     opt = SplitOptimizers(model, args)
+ 
+@@ -1004,6 +1035,11 @@
+     # Compiling the model-bound functions and capturing the full model state fixes that while still
+     # returning gradients only for trainable parameters via nn.value_and_grad(...).
+     compiled_loss = mx.compile(lambda x, y: model.loss(x, y), inputs=model.state, outputs=model.state)
++    compiled_eval_loss = mx.compile(
++        lambda x, y: model.loss(x, y, eval_uncertain_refine=args.eval_uncertain_recur_steps > 0),
++        inputs=model.state,
++        outputs=model.state,
++    )
+     compiled_loss_and_grad = mx.compile(
+         nn.value_and_grad(model, lambda x, y: model.loss(x, y)),
+         inputs=model.state,
+@@ -1032,7 +1068,10 @@
+         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
+         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings} "
+         f"decoder_recurrence_steps:{args.decoder_recurrence_steps} "
+-        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks}"
++        f"decoder_recurrence_tail_blocks:{args.decoder_recurrence_tail_blocks} "
++        f"eval_uncertain_recur_steps:{args.eval_uncertain_recur_steps} "
++        f"eval_uncertain_confidence_target:{args.eval_uncertain_confidence_target} "
++        f"eval_uncertain_confidence_scale:{args.eval_uncertain_confidence_scale}"
+     )
+     log(
+         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
+@@ -1088,7 +1127,7 @@
+         warm_chunk = val_tokens[: warm_val_seqs * args.train_seq_len + 1]
+         x_val = mx.array(warm_chunk[:-1].reshape(-1, args.train_seq_len), dtype=mx.int32)
+         y_val = mx.array(warm_chunk[1:].reshape(-1, args.train_seq_len), dtype=mx.int32)
+-        warm_val_loss = compiled_loss(x_val, y_val)
++        warm_val_loss = compiled_eval_loss(x_val, y_val)
+         mx.eval(warm_val_loss)
+         mx.synchronize()
+ 
+@@ -1106,7 +1145,7 @@
+             # Validation always scans the same fixed full validation split.
+             val_loss, val_bpb = eval_val(
+                 args,
+-                compiled_loss,
++                compiled_eval_loss,
+                 val_tokens,
+                 base_bytes_lut,
+                 has_leading_space_lut,
+@@ -1187,7 +1226,7 @@
+     q_t0 = time.perf_counter()
+     q_val_loss, q_val_bpb = eval_val(
+         args,
+-        compiled_loss,
++        compiled_eval_loss,
+         val_tokens,
+         base_bytes_lut,
+         has_leading_space_lut,
+
+tokens used
+39,987
+{"idea_family":"test_time_compute","research_summary":"Reviewed `train_gpt_mlx.py` and the recent local autoresearch log. The current file already has learned decoder-tail recurrence and a previously reverted eval-time adaptive recurrence that reused the learned gate. Recent wins came from skip-token gating and scalar-LR tuning; no uncertainty-driven eval routing exists yet.","research_queries":["local: inspect recent rows in autoresearch/results.tsv","local: inspect decoder recurrence, skip gating, and eval paths in train_gpt_mlx.py","local: check prior failed eval_adaptive_recur mechanism for overlap"],"description":"loop:uncertain_eval_tail","hypothesis":"Some tokens remain uncertain after the trained forward pass even when the learned recurrence gate stays conservative. Spending one extra decoder-tail pass only on low-confidence tokens during evaluation should add useful selective depth without changing train cost or artifact bytes, improving val_bpb if predictive uncertainty is a better hardness signal than the learned router alone.","novelty_vs_prior_art":"This differs from the earlier `eval_adaptive_recur` attempt by routing extra eval compute from model confidence derived from the current logits, not from the learned recurrence gate. It also adds no new trainable parameters, so it isolates a test-time-compute hypothesis instead of another training-time architectural tweak.","files_touched":["/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"]}

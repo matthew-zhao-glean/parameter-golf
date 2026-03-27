@@ -1,0 +1,61 @@
+{
+  "iteration": 1,
+  "idea_family": "compression_tokenizer",
+  "research_summary": "Checked `autoresearch/results.tsv`, the current `train_gpt_mlx.py` metadata path, and local record READMEs for `LoRA_TTT`, `SlidingWindowEval`, and the stronger sliding-window Muon stack before editing. That showed the loop already explored coarse tokenizer metadata, several eval-cache variants, and sliding/doc-aware evaluation, while the current diagnostics still concentrate on boundary-sensitive hard pieces like `..`, `\u201d`, `\u2581\u201c`, and `ov`. I then did a short targeted literature pass on subword-aware LM features; the useful takeaway from subword/character-aware prior art was that lightweight token-internal structure can help without a full char encoder. That pushed this iteration toward a bounded tokenizer-LUT extension aimed specifically at quote, repeated-punctuation, and short continuation fragments rather than another cache tweak or a generic schedule mutation.",
+  "research_queries": [
+    "local: autoresearch/results.tsv recent MLX best rows and nearby cache/metadata attempts",
+    "local: train_gpt_mlx.py build_sentencepiece_luts and token_feature_lut usage",
+    "local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md",
+    "local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md",
+    "web: acl subword-aware neural language models character features",
+    "web: \"Inducing Character-level Structure in Subword-based Language Models\"",
+    "web: \"Reusing Weights in Subword-Aware Neural Language Models\""
+  ],
+  "description": "loop:loop:quote_frag_meta",
+  "hypothesis": "The current tokenizer metadata is still too coarse for the hardest boundary-sensitive pieces. Adding fixed features for quote-like tokens, dot/repeated-punctuation pieces, all-punctuation tokens, and short lowercase continuation fragments should let the existing metadata adapters and bilinear logit path target tokens like `..`, `\u201d`, `\u2581\u201c`, and `ov` more directly, improving BPB with negligible train-time and artifact overhead.",
+  "novelty_vs_prior_art": "This does not add another cache, recurrence tweak, or generic char-class expansion. It is a narrower tokenizer-structure refinement: the existing fixed metadata stack is kept, but the LUT now exposes delimiter-morphology and short-fragment features that the prior local metadata attempts did not represent explicitly.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "MUON_MOMENTUM_WARMUP_STEPS": "781",
+    "SCALAR_LR": "0.052432",
+    "TRAIN_FILES": "/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000000.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000001.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000002.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000003.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000006.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000007.bin"
+  },
+  "train_subset": {
+    "start_index": 0,
+    "count": 8,
+    "total_available": 10,
+    "selected": [
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000000.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000001.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000002.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000003.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000006.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000007.bin"
+    ]
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.84968294,
+    "artifact_bytes": 7309027,
+    "log_path": "autoresearch/logs/mlx_20260323t221056z.log"
+  },
+  "diagnostics_headline": "boundary_context:boundary_context avg_bpb=66992101.525; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., \u201d, \u2581\u201c, ov; avg_entropy=0.000",
+  "score": {
+    "composite": 1.8446829400000002,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.0,
+    "family_bonus": 0.005
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 12000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}

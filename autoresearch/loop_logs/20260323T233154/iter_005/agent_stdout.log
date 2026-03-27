@@ -1,0 +1,1114 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d1f09-2dec-7482-b2ca-b707192ac02b
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+One especially important current SOTA stack combines:
+
+- per-row int6 quantization with strong compression
+- larger MLP expansion enabled by compression savings
+- lightweight lexical/bigram features near the embedding layer
+- orthogonal initialization and scaled output projections
+- Muon plus weight decay chosen partly to improve quantization behavior
+- stochastic weight averaging to smooth the final quantized model
+
+Treat this as high-value inspiration, especially for compression-aware training and cheap lexical features, but do not merely clone it. Favor adjacent or more principled variants over direct imitation.
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Exploration Rule
+
+Do not get trapped in a local minimum around one idea family.
+
+- If the last two attempts were recurrence-focused, the next attempt must come from a different family.
+- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`.
+- Incremental tweaks to an already-winning mechanism are lower priority than exploring a new mechanism with comparable upside.
+- Recurrence refinements are allowed only when fixing a concrete bug or when the controller explicitly permits that family.
+
+## Research Step
+
+Before proposing an edit, do a brief literature and prior-art pass.
+
+- Always inspect relevant local `records/` READMEs or current loop history first.
+- If web search is available, use it selectively for adjacent ideas, especially for `compression_tokenizer`, `test_time_compute`, and unusual architecture proposals.
+- Prefer a short targeted search over a broad unfocused survey.
+- In your final structured output, report what you checked and how it affected the proposed idea.
+
+## Diagnostics
+
+Use the controller-provided diagnostics summary from the current best run.
+
+- Treat the diagnostics as a failure profile, not just extra metadata.
+- Prefer ideas that target one or two concrete weak buckets rather than generic changes with no linkage to observed errors.
+- Examples of useful targets include long-context position buckets, token-class weaknesses, high-entropy tokens, repeat/copy behavior, or byte-length/tokenizer fragmentation effects.
+- When concrete hard examples are available, use them to reason about the exact local contexts and token transitions the model is still missing.
+
+## Ablation Compatibility
+
+When you add a substantial new mechanism, prefer to make it ablation-friendly.
+
+- If practical, put the mechanism behind a small env-controlled gate or toggle so the controller can test it in isolation later.
+- Prefer zero-init residual paths, scalar gates, or simple `ENABLE_*` switches over hard-wiring a feature that cannot be disabled.
+- Do not spend many lines on toggle plumbing for a tiny tweak, but major additions should usually be easy to disable.
+- When proposing a mechanism, consider whether it is likely to interact nonlinearly with the current stack and make it removable if so.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+- Do not modify diagnostics, hard-example extraction, feature-toggle plumbing, early-pruning logic, diagnostics logging, metric-reporting lines, or wrapper-visible output formats inside [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 5/8
+- Current best local result: val_bpb=1.84493529 description=loop:tune_qk_gain_init_1p5 artifact_bytes=7301359.
+
+Recent local results:
+- 2026-03-24T05:40:38+00:00 desc=loop:tune_logit_softcap_24 val_bpb=1.848910 status=keep artifact=7309425
+- 2026-03-24T06:00:12+00:00 desc=loop:loop:edge_pair_compose val_bpb=1.847217 status=keep artifact=7299988
+- 2026-03-24T06:22:28+00:00 desc=loop:tune_muon_backend_steps_8 val_bpb=1.847202 status=keep artifact=7338337
+- 2026-03-24T06:58:12+00:00 desc=loop:tune_qk_gain_init_1p5 val_bpb=1.844935 status=keep artifact=7301359
+- 2026-03-24T08:49:45+00:00 desc=loop:ablate_token_features val_bpb=1.845809 status=keep artifact=7241451
+
+Prior loop attempts:
+- family=compression_tokenizer desc=loop:loop:edge_byte_adapter12 decision=keep status=keep val_bpb=1.845364 hypothesis=Boundary-sensitive punctuation and quote pieces are often distinguished by edge bytes, while short continuation fragments like `ov` share useful prefix/suffix byte regularities with related subwords. A zero-init low-rank edge-byte adapter should let the model exploit those regularities with much less brittleness than manual quote/dot buckets, improving the diagnostics buckets that currently dominate error. diagnostics=boundary_context:boundary_context avg_bpb=66634011.329; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_muon_backend_steps_8 decision=revert status=keep val_bpb=1.846808 hypothesis=Mutate MUON_BACKEND_STEPS from 5 to 8 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66822209.580; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=architecture_non_recurrent desc=loop:loop:edge_logit_bilinear decision=revert status=keep val_bpb=1.844809 hypothesis=The current byte-edge path only nudges hidden states, so hard boundary fragments may lose that signal by the tied output projection. A tiny zero-init bilinear that maps current+previous edge features directly into edge-aware logit bias should target punctuation and continuation fragments more precisely, improving the boundary-context bucket with minimal parameter and compression cost. diagnostics=boundary_context:boundary_context avg_bpb=66613514.407; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, .”; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_qk_gain_init_1p75 decision=keep status=keep val_bpb=1.844965 hypothesis=Mutate QK_GAIN_INIT from 1.5 to 1.75 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66732945.483; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=compression_tokenizer desc=loop:loop:edge_nextbyte_transition decision=keep status=keep val_bpb=1.845488 hypothesis=The remaining hard cases look like cross-token boundary transitions: punctuation followed by quotes, repeated dots, and short continuation fragments. A tiny zero-init bias from the current token's last-byte embedding into candidate tokens' first-byte embeddings should model exactly those transitions more directly than the existing independent edge adapters, improving the `boundary_context` bucket with minimal parameter and artifact cost. diagnostics=boundary_context:boundary_context avg_bpb=66733390.891; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_logit_softcap_24 decision=revert status=keep val_bpb=1.848910 hypothesis=Mutate LOGIT_SOFTCAP from 30.0 to 24 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=67027183.298; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=compression_tokenizer desc=loop:loop:edge_pair_compose decision=revert status=keep val_bpb=1.847217 hypothesis=The current boundary path only sees one byte on each side, which is too coarse for the dominant hard cases in diagnostics (`..`, `”`, `▁“`, `ov`). Composing first+second and penultimate+last byte embeddings should let the tiny edge adapter distinguish short punctuation and continuation fragments much more precisely, improving the `boundary_context` bucket with only a small parameter increase. diagnostics=boundary_context:boundary_context avg_bpb=66842633.570; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_muon_backend_steps_8 decision=revert status=keep val_bpb=1.847202 hypothesis=Mutate MUON_BACKEND_STEPS from 5 to 8 to improve local proxy optimization dynamics without changing the architecture. diagnostics=boundary_context:boundary_context avg_bpb=66914479.175; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., ”, ▁“, ov; avg_entropy=0.000
+- family=test_time_compute desc=loop:loop:edgeclass_prev_cache decision=revert status=protected_region_modified val_bpb=0.000000 hypothesis=The current exact previous-token cache is too sparse for the boundary-sensitive rare pieces dominating diagnostics (`..`, `”`, `▁“`, `ov`). An additional conservative eval-time cache keyed by compact previous-token edge classes should share evidence across punctuation, quote, non-ASCII, and continuation fragments, improving boundary-context BPB without changing training cost or artifact size.
+- family=test_time_compute desc=loop:loop:cont_cache_classgate decision=revert status=protected_region_modified val_bpb=0.000000 hypothesis=The current continuous cache already helps when exact previous-token counts are too sparse, but it treats all retrieved neighbors with the same context-blind weighting. Reweighting hidden-state neighbors by shared predecessor boundary traits should make the cache more selective for quote/punctuation/continuation contexts like `..`, `”`, `▁“`, and `ov`, improving the dominant boundary-sensitive errors without introducing a larger symbolic cache.
+- family=optimizer_schedule desc=loop:tune_qk_gain_init_1p5 decision=keep status=keep val_bpb=1.844935 hypothesis=Mutate QK_GAIN_INIT from 1.75 to 1.5 to improve local proxy optimization dynamics without changing the architecture. diagnostics=byte_token:byte_token avg_bpb=5.194; alpha_feature:no_alpha avg_bpb=3.539; punct_feature:has_punct avg_bpb=3.393; digit_feature:has_digit avg_bpb=3.276; token_byte_length:0 avg_bpb=2.676; hard_tokens=▁Ne, ▁kn, ▁pe, ▁set; avg_entropy=0.000
+- family=ablation desc=loop:ablate_token_features decision=revert status=keep val_bpb=1.845809 hypothesis=Disable tokenizer-derived feature paths to measure how much of the current gain depends on explicit token metadata. diagnostics=byte_token:byte_token avg_bpb=5.169; alpha_feature:no_alpha avg_bpb=3.597; punct_feature:has_punct avg_bpb=3.427; digit_feature:has_digit avg_bpb=3.404; token_byte_length:0 avg_bpb=2.707; hard_tokens=▁pe, ▁kn, ▁set, ▁Ne; avg_entropy=0.000
+
+Family constraint:
+No family is blocked this iteration, but prefer exploration over local hill-climbing.
+
+Current best diagnostics:
+byte_token:byte_token avg_bpb=5.194; alpha_feature:no_alpha avg_bpb=3.539; punct_feature:has_punct avg_bpb=3.393; digit_feature:has_digit avg_bpb=3.276; token_byte_length:0 avg_bpb=2.676; hard_tokens=▁Ne, ▁kn, ▁pe, ▁set; avg_entropy=0.000
+
+Current active feature stack:
+- decoder_recurrence: on (1) :: Shared decoder-tail recurrence
+- shift_mix: on (1) :: Causal hidden-state shift mixing
+- embed_shift: on (1) :: Previous-embedding lexical shortcut
+- skip_gates: on (1) :: Token-conditioned encoder/decoder skip routing
+- token_features: on (1) :: Input-side tokenizer metadata features
+- output_token_features: on (1) :: Output-side token metadata projection
+- logit_token_features: on (1) :: Metadata-conditioned logit biases
+- context_token_logits: on (1) :: Context-conditioned token logit adapter
+- prev_token_cache: on (1) :: Eval-time symbolic previous-token cache
+- continuous_cache: on (1) :: Eval-time continuous hidden-state cache
+
+Instructions for this iteration:
+1. Inspect the target file, current results, and local prior-art notes before deciding on a change.
+2. If search is available, do a short targeted literature search for the chosen idea family before editing.
+3. Make exactly one coherent improvement attempt in the target file.
+4. Do not run training yourself. The controller will run the experiment after you finish editing.
+5. Do not modify files outside the target file.
+6. Do not edit the autoresearch scripts or prompt files.
+7. Use the diagnostics to target a concrete weakness when possible instead of only optimizing the aggregate score.
+8. Keep the change bounded and explain why it is novel relative to existing prior art.
+9. Avoid repeating prior failed ideas unless you are explicitly fixing the failure mode and can state how.
+10. Your chosen `idea_family` must respect the family constraint.
+11. If you add a substantial new mechanism, prefer to make it ablation-friendly via a small env-controlled toggle or zero-init gate when practical.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment and fill in `research_summary` plus `research_queries`.
+
+mcp: glean_default starting
+2026-03-24T08:49:48.978488Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer resource_metadata=\"https://scio-prod-be.glean.com/.well-known/oauth-protected-resource/mcp/default\", error=\"invalid_token\", error_description=\"Authentication required\"" })
+mcp: glean_default failed: The glean_default MCP server is not logged in. Run `codex mcp login glean_default`.
+mcp startup: failed: glean_default
+Plan update
+  → Inspect local results, records, and train_gpt_mlx.py to choose a non-redundant idea family tied to diagnostics
+  • Do a short targeted prior-art search for the chosen idea family
+  • Implement one bounded change in train_gpt_mlx.py and verify the edit shape
+exec
+/bin/zsh -lc 'rg -n "(prev_token_cache|continuous_cache|token_features|context_token_logits|hard_tokens|byte_token|alpha_feature|punct_feature|digit_feature|token_byte_length|ENABLE_|RECURREN|cache)" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "rg --files records autoresearch | sed 's#"'^#./#'"'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 1ms:
+59:    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+60:    eval_prev_token_cache_mix: float = float(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIX", 0.2))
+61:    eval_prev_token_cache_min_count: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_MIN_COUNT", 2))
+62:    eval_continuous_cache_size: int = int(os.environ.get("EVAL_CONTINUOUS_CACHE_SIZE", 128))
+63:    eval_continuous_cache_mix: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_MIX", 0.08))
+64:    eval_continuous_cache_temp: float = float(os.environ.get("EVAL_CONTINUOUS_CACHE_TEMP", 12.0))
+65:    enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
+66:    enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
+98:    decoder_recurrence_steps: int = int(os.environ.get("DECODER_RECURRENCE_STEPS", 1))
+99:    decoder_recurrence_tail_blocks: int = int(os.environ.get("DECODER_RECURRENCE_TAIL_BLOCKS", 2))
+101:    enable_shift_mix: bool = bool(int(os.environ.get("ENABLE_SHIFT_MIX", "1")))
+102:    enable_embed_shift: bool = bool(int(os.environ.get("ENABLE_EMBED_SHIFT", "1")))
+103:    enable_skip_gates: bool = bool(int(os.environ.get("ENABLE_SKIP_GATES", "1")))
+104:    enable_token_features: bool = bool(int(os.environ.get("ENABLE_TOKEN_FEATURES", "1")))
+105:    enable_output_token_features: bool = bool(int(os.environ.get("ENABLE_OUTPUT_TOKEN_FEATURES", "1")))
+106:    enable_logit_token_features: bool = bool(int(os.environ.get("ENABLE_LOGIT_TOKEN_FEATURES", "1")))
+107:    enable_context_token_logits: bool = bool(int(os.environ.get("ENABLE_CONTEXT_TOKEN_LOGITS", "1")))
+518:    def token_features_with_prev(self, input_ids: mx.array, dtype) -> tuple[mx.array, mx.array]:
+519:        token_features = self.token_feature_lut[input_ids].astype(dtype)
+520:        prev_token_features = mx.concatenate(
+ succeeded in 1ms:
+./autoresearch/best_env_mlx_local-mlx.json
+./autoresearch/run_experiment.py
+./autoresearch/README.md
+./records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train.log
+./records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/submission.json
+./records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md
+./records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/train_gpt.py
+./autoresearch/loop_logs/20260323T095522/iter_001/agent_stdout.log
+./autoresearch/loop_logs/20260323T095522/iter_001/agent_last_message.json
+./autoresearch/loop_logs/20260323T095522/iter_001/experiment_stdout.log
+./autoresearch/loop_logs/20260323T095522/iter_001/prompt.md
+./autoresearch/loop_logs/20260323T095522/iter_001/summary.json
+./records/track_10min_16mb/2026-03-17_NaiveBaseline/train.log
+./records/track_10min_16mb/2026-03-17_NaiveBaseline/submission.json
+./records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md
+./records/track_10min_16mb/2026-03-17_NaiveBaseline/train_gpt.py
+./records/track_10min_16mb/2026-03-17_LoRA_TTT/submission.json
+./records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md
+./records/track_10min_16mb/2026-03-17_LoRA_TTT/train_gpt.py
+./records/track_10min_16mb/2026-03-17_LoRA_TTT/ablations.png
+exec
+/bin/zsh -lc 'git status --short' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+ M train_gpt_mlx.py
+?? autoresearch/
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc 'tail -n 20 autoresearch/results.tsv' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+This record captures `LoRA TTT`: the naive baseline model with document-aware LoRA test-time training at evaluation.
+
+## Method
+
+**Training** is identical to the naive baseline.
+
+**Evaluation** adds per-document LoRA test-time training (TTT). For each document in the validation set:
+1. Find document boundaries using BOS tokens
+2. Split the document into overlapping chunks (chunk_size=256 within eval_seq_len=1024 context windows)
+3. For each chunk, score it (accumulate loss/bytes for BPB), *then* train rank-8 LoRA adapters on that chunk's loss (so you only train on the context -- no leakage)
+4. Reset LoRA parameters between documents (no leakake across documents)
+
+Documents are batched (batch_size=64) and sorted by length for efficiency. The LoRA adapters target `lm_head`, `c_q`, and `c_v` projections in all transformer blocks. A single Adam optimizer with `lr=0.01, betas=(0.9, 0.95)` trains all LoRA parameters with one gradient step per chunk.
+
+## Notes
+
+This is very similar to [a record I submmited to the modded nano-gpt speedrun repo](https://samacquaviva.com/projects/nanogpt/).
+The major addition is to make the test-time training ~5x faster by using LoRAs: this let's you have per-sequence adaptation (no leaking between validation sequences) while still batching.
+
+This is not a heavily optimized run: I just wanted to plant the TTT seed.
+ succeeded in 0ms:
+2026-03-23T19:20:26+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t190416z	final_int8_zlib_roundtrip_exact	1.88640526	7285675	keep	loop:loop:prevtok_class_backoff	autoresearch/logs/mlx_20260323t190416z.log
+2026-03-23T19:36:37+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t192027z	final_int8_zlib_roundtrip_exact	1.92449845	7012060	keep	loop:tune_warmdown_iters_1500	autoresearch/logs/mlx_20260323t192027z.log
+2026-03-23T20:16:12+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t194024z	final_int8_zlib_roundtrip_exact	1.84469119	7285256	keep	loop:loop:ctx_cont_cache_backoff	autoresearch/logs/mlx_20260323t194024z.log
+2026-03-23T20:33:18+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t201612z	final_int8_zlib_roundtrip_exact	1.84435139	7287746	keep	loop:tune_scalar_lr_0p052432	autoresearch/logs/mlx_20260323t201612z.log
+2026-03-23T20:53:32+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t203552z	final_int8_zlib_roundtrip_exact	1.84535988	7290335	keep	loop:ctx_bigram_gate16	autoresearch/logs/mlx_20260323t203552z.log
+2026-03-23T21:10:23+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t205333z	final_int8_zlib_roundtrip_exact	1.84526479	7279043	keep	loop:tune_muon_momentum_warmup_steps_976	autoresearch/logs/mlx_20260323t205333z.log
+2026-03-23T22:28:51+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t221056z	final_int8_zlib_roundtrip_exact	1.84968294	7309027	keep	loop:loop:quote_frag_meta	autoresearch/logs/mlx_20260323t221056z.log
+2026-03-23T22:51:25+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t222851z	final_int8_zlib_roundtrip_exact	1.84652951	7291241	keep	loop:tune_qk_gain_init_1p75	autoresearch/logs/mlx_20260323t222851z.log
+2026-03-23T23:11:40+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t225401z	final_int8_zlib_roundtrip_exact	1.84451866	7289052	keep	loop:loop:surprisal_cache_selective	autoresearch/logs/mlx_20260323t225401z.log
+2026-03-23T23:28:37+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t231141z	final_int8_zlib_roundtrip_exact	1.84809746	7295664	keep	loop:tune_logit_softcap_24	autoresearch/logs/mlx_20260323t231141z.log
+2026-03-23T23:49:24+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t233145z	final_int8_zlib_roundtrip_exact	1.84536419	7291569	keep	loop:loop:edge_byte_adapter12	autoresearch/logs/mlx_20260323t233145z.log
+2026-03-24T00:06:30+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260323t234925z	final_int8_zlib_roundtrip_exact	1.84680847	7343190	keep	loop:tune_muon_backend_steps_8	autoresearch/logs/mlx_20260323t234925z.log
+2026-03-24T01:53:21+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260324t013643z	final_int8_zlib_roundtrip_exact	1.84480883	7298532	keep	loop:loop:edge_logit_bilinear	autoresearch/logs/mlx_20260324t013643z.log
+2026-03-24T04:41:28+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260324t015321z	final_int8_zlib_roundtrip_exact	1.84496529	7297689	keep	loop:tune_qk_gain_init_1p75	autoresearch/logs/mlx_20260324t015321z.log
+2026-03-24T05:01:14+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260324t044423z	final_int8_zlib_roundtrip_exact	1.84548836	7298789	keep	loop:loop:edge_nextbyte_transition	autoresearch/logs/mlx_20260324t044423z.log
+2026-03-24T05:40:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260324t050115z	final_int8_zlib_roundtrip_exact	1.84891007	7309425	keep	loop:tune_logit_softcap_24	autoresearch/logs/mlx_20260324t050115z.log
+2026-03-24T06:00:12+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260324t054307z	final_int8_zlib_roundtrip_exact	1.84721745	7299988	keep	loop:loop:edge_pair_compose	autoresearch/logs/mlx_20260324t054307z.log
+2026-03-24T06:22:28+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260324t060012z	final_int8_zlib_roundtrip_exact	1.84720192	7338337	keep	loop:tune_muon_backend_steps_8	autoresearch/logs/mlx_20260324t060012z.log
+2026-03-24T06:58:12+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260324t064052z	final_int8_zlib_roundtrip_exact	1.84493529	7301359	keep	loop:tune_qk_gain_init_1p5	autoresearch/logs/mlx_20260324t064052z.log
+2026-03-24T08:49:45+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260324t065812z	final_int8_zlib_roundtrip_exact	1.84580884	7241451	keep	loop:ablate_token_features	autoresearch/logs/mlx_20260324t065812z.log
+exec
+/bin/zsh -lc "sed -n '1,240p' records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+This record implements sliding window evaluation, showing that eval strategies alone can provide significant improvements.
+
+**Note on `train_gpt.py`:** The included script contains some unused experimental code paths (QAT, looped architectures) that are **all disabled by default** and were not active during this run. Only the sliding window evaluation code (`eval_val_sliding`, `forward_logits`, `EVAL_STRIDE`, `EVAL_BATCH_SEQS`) is used. The command below shows the exact invocation.
+
+## Key Idea: Sliding Window Evaluation
+
+The baseline evaluates by chopping the validation set into non-overlapping 1024-token chunks. The problem is that the first token in each chunk has zero context. On average, each token gets ~512 tokens of context.
+
+Sliding window evaluation uses overlapping windows with a configurable stride. With `EVAL_STRIDE=64` and `TRAIN_SEQ_LEN=1024`, each window advances by 64 tokens, but only the rightmost 64 tokens (which have 960+ tokens of context) are scored. Every token in the validation set is scored exactly once, but with near-maximum context.
+
+## Results
+
+| Metric | Naive Baseline | This Submission |
+|---|---|---|
+| Pre-quant val_bpb | 1.2172 | 1.2196 |
+| **Post-quant val_bpb** | **1.2244** | **1.1925** |
+| **Improvement** | — | **-0.0319** |
+| Training steps | 13,780 | 13,450 |
+| Eval time (8xH100) | ~16s | 70s |
+| Artifact size | 15,863,489 bytes | 15,874,829 bytes |
+exec
+/bin/zsh -lc "sed -n '1320,1780p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '260,760p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '760,1320p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '1,260p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+                "token_id": token_id,
+                "piece": sp.id_to_piece(token_id),
+                "count": int(count),
+                "avg_loss": float(loss_sums[token_id] / max(count, 1)),
+            }
+        )
+    rows.sort(key=lambda row: (-float(row["avg_loss"]), -int(row["count"])))
+    return rows[:limit]
+
+
+def diagnostics_headline(diag: dict[str, object]) -> str:
+    hardest = diag.get("hardest_buckets", [])
+    hardest_text = "; ".join(
+        f"{row['category']}:{row['label']} avg_bpb={float(row['avg_bpb']):.3f}"
+        for row in hardest[:5]
+    )
+    top_tokens = diag.get("top_hard_tokens", [])
+    token_text = ", ".join(str(row["piece"]) for row in top_tokens[:4]) if top_tokens else ""
+    return f"{hardest_text}; hard_tokens={token_text}" if token_text else hardest_text
+
+ succeeded in 0ms:
+        if not self.files:
+            raise FileNotFoundError(f"No files found for pattern: {pattern}")
+        self.epoch = 1
+        self.file_idx = 0
+        self.log_fn = log_fn
+        self.dataset_name = dataset_name
+        self.tokens = load_data_shard(self.files[0])
+        self.pos = 0
+
+    def next_file(self) -> None:
+        self.file_idx = (self.file_idx + 1) % len(self.files)
+        if self.file_idx == 0:
+            self.epoch += 1
+            if self.log_fn is not None:
+                self.log_fn(
+                    f"WARNING: starting epoch:{self.epoch} "
+                    f"dataset:{self.dataset_name} train_shards:{len(self.files)}"
+                )
+        self.tokens = load_data_shard(self.files[self.file_idx])
+        self.pos = 0
+ succeeded in 0ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import heapq
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+ succeeded in 0ms:
+                and any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)
+            )
+            or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)
+        ]
+        self.scalar_keys = [
+            k
+            for k, p in params.items()
+            if (
+                k.startswith("blocks.") and p.ndim < 2 and k not in self.control_keys
+            )
+        ]
+
+        self.muon = Muon(self.matrix_keys, params, args)
+        self.adam_embed = optim.Adam(
+            learning_rate=args.tied_embed_lr,
+            betas=[args.beta1, args.beta2],
+            eps=args.adam_eps,
+            bias_correction=True,
+        )
+        self.adam_control = optim.Adam(
+exec
+/bin/zsh -lc 'rg -n "context_token_logits|enable_context_token_logits" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+107:    enable_context_token_logits: bool = bool(int(os.environ.get("ENABLE_CONTEXT_TOKEN_LOGITS", "1")))
+1646:        f"enable_context_token_logits:{int(args.enable_context_token_logits)}"
+Plan update
+Local review suggests targeting token-class weaknesses with a dynamic vocab-feature bias. I’m checking adjacent prior art before editing.
+  ✓ Inspect local results, records, and train_gpt_mlx.py to choose a non-redundant idea family tied to diagnostics
+  → Do a short targeted prior-art search for the chosen idea family
+  • Implement one bounded change in train_gpt_mlx.py and verify the edit shape
+🌐 Searching the web...
+🌐 Searched: paper vocabulary features output layer language model class-based output bias token features
+🌐 Searching the web...
+🌐 Searched: arxiv morphology aware output layer language model subword features logits
+exec
+/bin/zsh -lc 'git diff -- train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..65451c1 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -7,6 +7,7 @@ Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `t
+ from __future__ import annotations
+ 
+ import glob
++import heapq
+ import json
+ import math
+ import os
+@@ -52,6 +53,17 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    diagnostic_max_batches: int = int(os.environ.get("DIAGNOSTIC_MAX_BATCHES", 16))
++    diagnostic_top_tokens: int = int(os.environ.get("DIAGNOSTIC_TOP_TOKENS", 12))
++    eval_prev_token_cache_size: int = int(os.environ.get("EVAL_PREV_TOKEN_CACHE_SIZE", 256))
+exec
+/bin/zsh -lc "rg -n \"context_token_logits|ctx_.*logit|token_feature_logit_bilinear|output_token_feature_lut\" autoresearch/loop_logs autoresearch/results.tsv records -g '"'!*.log'"'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+autoresearch/loop_logs/20260323T183437/iter_001/agent_last_message.json:1:{"idea_family":"architecture_non_recurrent","research_summary":"Checked local prior art first: `autoresearch/results.tsv`, the recent loop summaries, and the record READMEs for LoRA TTT, sliding-window eval, and the strong Muon+compression stack. That review showed boundary-sensitive tokens still dominate errors (`..`, `”`, `▁“`, `ov`), while recent local wins from tokenizer-aware changes came more from byte-edge structure than from manual quote/punctuation buckets or larger bigram adapters. I then did a short targeted literature pass on character-aware and subword-aware language modeling; the useful takeaway was that surface-form cues help most when they can influence the output distribution directly, not only the hidden state. That pushed this iteration toward a small zero-init edge-conditioned logit adapter rather than another eval cache tweak or another coarse tokenizer metadata bucket.","research_queries":["local: autoresearch/results.tsv recent MLX rows and prior loop attempts","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","local: inspect token_feature_logit_bilinear and token_edge adapters in train_gpt_mlx.py","web: site:aclanthology.org character aware neural language model subword output","web: site:arxiv.org language model output layer character-aware subword features","web: site:aclanthology.org subword language model morphology output embeddings"],"description":"loop:edge_logit_bilinear","hypothesis":"The current byte-edge path only nudges hidden states, so hard boundary fragments may lose that signal by the tied output projection. A tiny zero-init bilinear that maps current+previous edge features directly into edge-aware logit bias should target punctuation and continuation fragments more precisely, improving the boundary-context bucket with minimal parameter and compression cost.","novelty_vs_prior_art":"This is not the prior manual quote-fragment metadata, not the failed trainable bigram gate, and not the existing hidden-state edge adapter alone. It adds a direct LM-head edge-feature interaction, so tokenizer edge bytes can steer the output distribution explicitly while reusing the same tiny shared byte embeddings.","files_touched":["train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260323T120029/iter_005/agent_last_message.json:1:{"idea_family":"architecture_non_recurrent","research_summary":"Checked local loop history in `autoresearch/results.tsv`, plus the `records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md`, `records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md`, and the non-record 16MB README to avoid redoing existing eval-only wins. The current best MLX branch is already leaning on prev-token and hidden-state eval caches, while diagnostics still highlight boundary-sensitive contexts and hard tokens like `..`, `”`, `▁“`, and `ov`. I also did a short targeted literature pass around neural cache / pointer-mixture ideas; that reinforced the value of short-range lexical reuse, but pushed this iteration away from more eval-time cache complexity and toward a bounded training-time lexical adapter. I implemented a zero-init, tokenizer-feature-gated low-rank context-token logit path so the model can learn boundary/continuation-specific next-token biases during training instead of relying only on post-hoc cache heuristics.","research_queries":["autoresearch/results.tsv recent mlx loop results","records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md","Merity neural cache language models","pointer sentinel mixture models arxiv 1609.07843"],"description":"ctx_bigram_gate16","hypothesis":"A learned low-rank next-token lexical adapter keyed by the current context token should recover some of the same short-range reuse that made eval caches effective, but in a trainable form that survives quantization and does not depend on evaluation-only machinery. Gating that adapter with tokenizer-derived context features should focus capacity on the boundary/continuation buckets called out by diagnostics, reducing the over-global behavior that likely hurt earlier ungated lexical bigram attempts.","novelty_vs_prior_art":"This is not another eval-time cache or LoRA-TTT variant, and it is narrower than the earlier generic bigram-logit idea: the new path is zero-init, low-rank, and tokenizer-feature-gated so it only activates strongly in boundary-like contexts instead of acting as a global bigram table. That makes it an architecture-side lexical backoff rather than a reproduction of the existing cache stack or prior README methods.","files_touched":["train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260323T233154/iter_001/prompt.md:193:- context_token_logits: on (1) :: Context-conditioned token logit adapter
+autoresearch/loop_logs/20260323T183437/iter_003/agent_last_message.json:1:{"idea_family":"compression_tokenizer","research_summary":"Checked local prior art first: `autoresearch/results.tsv`, the recent loop summaries, and record READMEs for LoRA TTT, SlidingWindowEval, and the strong Muon+compression stack. That review showed the persistent weakness is still boundary-sensitive tokens (`..`, `”`, `▁“`, `ov`), and the local tokenizer-aware wins came from shared byte-edge structure, while broader hand-authored quote buckets and a more generic edge-logit path underperformed. I then did a short targeted literature pass on character-aware and boundary-aware subword modeling plus logit-space subword priors; the useful takeaway was that boundary cues are most defensible when represented as explicit surface-form transitions rather than coarse token classes. That pushed this iteration toward a narrow asymmetric last-byte→first-byte transition bias at the LM head, instead of another eval cache tweak or another broad metadata expansion.","research_queries":["local: autoresearch/results.tsv recent MLX rows and prior loop attempts","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","local: inspect existing token_feature_logit_bilinear and edge-byte adapters in train_gpt_mlx.py","web: site:aclanthology.org subword language model boundary character features punctuation tokenization output layer","web: site:arxiv.org character aware neural language model subword output boundary features","web: site:aclanthology.org language model boundary-aware character representations word boundaries output distribution"],"description":"loop:edge_nextbyte_transition","hypothesis":"The remaining hard cases look like cross-token boundary transitions: punctuation followed by quotes, repeated dots, and short continuation fragments. A tiny zero-init bias from the current token's last-byte embedding into candidate tokens' first-byte embeddings should model exactly those transitions more directly than the existing independent edge adapters, improving the `boundary_context` bucket with minimal parameter and artifact cost.","novelty_vs_prior_art":"This is not the earlier manual quote-fragment metadata, not the hidden-state-only edge adapter, and not a generic current+previous edge logit path. It is a narrower asymmetric transition model that only scores current trailing-byte to candidate leading-byte compatibility, which directly targets the observed failure mode while reducing the chance of broad over-biasing.","files_touched":["train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260323T233154/iter_004/summary.json:66:      "name": "context_token_logits",
+autoresearch/loop_logs/20260323T183437/iter_001/summary.json:10:    "local: inspect token_feature_logit_bilinear and token_edge adapters in train_gpt_mlx.py",
+autoresearch/loop_logs/20260323T233154/iter_003/summary.json:63:      "name": "context_token_logits",
+autoresearch/loop_logs/20260323T183437/iter_003/summary.json:10:    "local: inspect existing token_feature_logit_bilinear and edge-byte adapters in train_gpt_mlx.py",
+autoresearch/loop_logs/20260323T233154/iter_005/prompt.md:193:- context_token_logits: on (1) :: Context-conditioned token logit adapter
+autoresearch/loop_logs/20260323T233154/iter_002/prompt.md:193:- context_token_logits: on (1) :: Context-conditioned token logit adapter
+exec
+/bin/zsh -lc 'rg -n "ctx_bigram_gate16|bigram_gate|context-conditioned token logit" autoresearch/loop_logs/20260323T120029/iter_005/agent_last_message.json autoresearch/loop_logs/20260323T120029/iter_005/summary.json train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+autoresearch/loop_logs/20260323T120029/iter_005/agent_last_message.json:1:{"idea_family":"architecture_non_recurrent","research_summary":"Checked local loop history in `autoresearch/results.tsv`, plus the `records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md`, `records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md`, and the non-record 16MB README to avoid redoing existing eval-only wins. The current best MLX branch is already leaning on prev-token and hidden-state eval caches, while diagnostics still highlight boundary-sensitive contexts and hard tokens like `..`, `”`, `▁“`, and `ov`. I also did a short targeted literature pass around neural cache / pointer-mixture ideas; that reinforced the value of short-range lexical reuse, but pushed this iteration away from more eval-time cache complexity and toward a bounded training-time lexical adapter. I implemented a zero-init, tokenizer-feature-gated low-rank context-token logit path so the model can learn boundary/continuation-specific next-token biases during training instead of relying only on post-hoc cache heuristics.","research_queries":["autoresearch/results.tsv recent mlx loop results","records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md","Merity neural cache language models","pointer sentinel mixture models arxiv 1609.07843"],"description":"ctx_bigram_gate16","hypothesis":"A learned low-rank next-token lexical adapter keyed by the current context token should recover some of the same short-range reuse that made eval caches effective, but in a trainable form that survives quantization and does not depend on evaluation-only machinery. Gating that adapter with tokenizer-derived context features should focus capacity on the boundary/continuation buckets called out by diagnostics, reducing the over-global behavior that likely hurt earlier ungated lexical bigram attempts.","novelty_vs_prior_art":"This is not another eval-time cache or LoRA-TTT variant, and it is narrower than the earlier generic bigram-logit idea: the new path is zero-init, low-rank, and tokenizer-feature-gated so it only activates strongly in boundary-like contexts instead of acting as a global bigram table. That makes it an architecture-side lexical backoff rather than a reproduction of the existing cache stack or prior README methods.","files_touched":["train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260323T120029/iter_005/summary.json:13:  "description": "loop:ctx_bigram_gate16",
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+This record captures an unlimited-compute non-record submission built from the current root `train_gpt.py`.
+
+This run is not intended to satisfy the 10-minute cutoff for the main leaderboard. It uses the same 9x512 SP-1024 tied-embedding baseline layout, but extends training to a 4-hour wallclock cap on `pgut3` while evaluating against the full 50k-document validation split every 20k steps.
+
+Configuration:
+- Track: `non-record`, unlimited compute, still under the `16,000,000` byte artifact cap
+- Layout: `VOCAB_SIZE=1024 NUM_LAYERS=9 MODEL_DIM=512 NUM_HEADS=8 NUM_KV_HEADS=4 MLP_MULT=2`
+- Tied output/input embeddings: `TIE_EMBEDDINGS=1`
+- Tied embedding LR: `TIED_EMBED_LR=0.05`
+- Batching: `TRAIN_BATCH_TOKENS=524288 TRAIN_SEQ_LEN=1024`
+- Validation cadence: `VAL_LOSS_EVERY=20000` on the full `fineweb_val_*` split
+
+Command (track-relevant params):
+```bash
+OMP_NUM_THREADS=1 \
+TORCH_NCCL_ASYNC_ERROR_HANDLING=1 \
+RUN_ID=train_gpt_pgut3_quasi10b_sp1024_4h_20260318_075102 \
+DATA_PATH=/tmp/fineweb_quasi10Bfrom50B_50keval_sp1024_v0/datasets/fineweb10B_sp1024 \
+TOKENIZER_PATH=/tmp/fineweb_quasi10Bfrom50B_50keval_sp1024_v0/tokenizers/fineweb_1024_bpe.model \
+VOCAB_SIZE=1024 \
+🌐 Searching the web...
+🌐 Searched: site:arxiv.org class-based language model output layer word classes morphology
+🌐 Searching the web...
+🌐 Searched: https://aclanthology.org/W17-4101/
+exec
+/bin/zsh -lc "sed -n '430,730p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+
+class GPT(nn.Module):
+    # - token embedding + RMSNorm
+    # - encoder half accumulates skip tensors
+    # - decoder half consumes reversed skips with learned skip_weights
+    # - optional learned token-conditioned recurrence on a short shared decoder tail for extra depth per parameter
+    # - fixed tokenizer-byte metadata with zero-init residual adapters near the embedding layer
+    # - tied embeddings for the LM head (the baseline default setup)
+    def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
+                 logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
+                 qk_gain_init: float, decoder_recurrence_steps: int, decoder_recurrence_tail_blocks: int,
+                 token_feature_lut: np.ndarray, first_byte_lut: np.ndarray, last_byte_lut: np.ndarray,
+                 token_edge_dim: int):
+        super().__init__()
+        if logit_softcap <= 0.0:
+            raise ValueError(f"logit_softcap must be positive, got {logit_softcap}")
+        if decoder_recurrence_steps < 0:
+            raise ValueError(f"decoder_recurrence_steps must be non-negative, got {decoder_recurrence_steps}")
+        if decoder_recurrence_tail_blocks <= 0:
+            raise ValueError(
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -163,3 +163,3 @@
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj,next_token_edge_transition",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,context_token_feature_proj,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj,next_token_edge_transition",
+     ).split(",")
+@@ -490,2 +490,3 @@
+         )
++        self.context_token_feature_proj = mx.zeros((dim, int(token_feature_lut.shape[1])), dtype=mx.float32)
+         self.first_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
+@@ -537,2 +538,10 @@
+ 
++    def context_token_logit_bias(self, flat_hidden: mx.array, dtype) -> mx.array:
++        # Let the current hidden state predict coarse output-token classes directly.
++        # This targets capitalization/digit/punctuation buckets without paying for a full
++        # second vocab projection or a token-pair table.
++        return (
++            flat_hidden @ self.context_token_feature_proj.astype(dtype)
++        ) @ self.output_token_feature_lut.astype(dtype).T
++
+     def token_edge_features_with_prev(self, input_ids: mx.array, dtype) -> tuple[mx.array, mx.array]:
+@@ -662,2 +671,3 @@
+                 + (self.token_feature_logit_bias(flat_context_features, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x, x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (self.token_edge_transition_logit_bias(input_ids, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+@@ -675,2 +685,3 @@
+                 + (self.token_feature_logit_bias(flat_context_features[s:e], x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x[s:e], x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (edge_transition_bias[s:e] if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+@@ -690,2 +701,3 @@
+                 + (self.token_feature_logit_bias(flat_context_features, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x, x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (self.token_edge_transition_logit_bias(input_ids, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+@@ -703,2 +715,3 @@
+                 + (self.token_feature_logit_bias(flat_context_features[s:e], x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x[s:e], x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (edge_transition_bias[s:e] if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+apply_patch(auto_approved=true) exited 0 in 121ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..fe1d6af047dff31c9fc534ab17944651d7d3378a
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -161,7 +161,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj,next_token_edge_transition",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,context_token_feature_proj,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj,next_token_edge_transition",
+     ).split(",")
+     if pattern
+ )
+@@ -488,6 +488,7 @@
+             (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+             dtype=mx.float32,
+         )
++        self.context_token_feature_proj = mx.zeros((dim, int(token_feature_lut.shape[1])), dtype=mx.float32)
+         self.first_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
+         self.last_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
+         self.token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+@@ -535,6 +536,14 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
++    def context_token_logit_bias(self, flat_hidden: mx.array, dtype) -> mx.array:
++        # Let the current hidden state predict coarse output-token classes directly.
++        # This targets capitalization/digit/punctuation buckets without paying for a full
++        # second vocab projection or a token-pair table.
++        return (
++            flat_hidden @ self.context_token_feature_proj.astype(dtype)
++        ) @ self.output_token_feature_lut.astype(dtype).T
++
+     def token_edge_features_with_prev(self, input_ids: mx.array, dtype) -> tuple[mx.array, mx.array]:
+         if self.token_edge_dim <= 0:
+             empty = mx.zeros((input_ids.shape[0], input_ids.shape[1], 0), dtype=dtype)
+@@ -660,6 +669,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x, x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (self.token_edge_transition_logit_bias(input_ids, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
+@@ -673,6 +683,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features[s:e], x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x[s:e], x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (edge_transition_bias[s:e] if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+@@ -688,6 +699,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x, x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (self.token_edge_transition_logit_bias(input_ids, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="none")
+@@ -701,6 +713,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features[s:e], x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x[s:e], x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (edge_transition_bias[s:e] if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             losses.append(nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="none"))
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..fe1d6af047dff31c9fc534ab17944651d7d3378a
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -161,7 +161,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj,next_token_edge_transition",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,context_token_feature_proj,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj,next_token_edge_transition",
+     ).split(",")
+     if pattern
+ )
+@@ -488,6 +488,7 @@
+             (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+             dtype=mx.float32,
+         )
++        self.context_token_feature_proj = mx.zeros((dim, int(token_feature_lut.shape[1])), dtype=mx.float32)
+         self.first_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
+         self.last_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
+         self.token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+@@ -535,6 +536,14 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
++    def context_token_logit_bias(self, flat_hidden: mx.array, dtype) -> mx.array:
++        # Let the current hidden state predict coarse output-token classes directly.
++        # This targets capitalization/digit/punctuation buckets without paying for a full
++        # second vocab projection or a token-pair table.
++        return (
++            flat_hidden @ self.context_token_feature_proj.astype(dtype)
++        ) @ self.output_token_feature_lut.astype(dtype).T
++
+     def token_edge_features_with_prev(self, input_ids: mx.array, dtype) -> tuple[mx.array, mx.array]:
+         if self.token_edge_dim <= 0:
+             empty = mx.zeros((input_ids.shape[0], input_ids.shape[1], 0), dtype=dtype)
+@@ -660,6 +669,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x, x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (self.token_edge_transition_logit_bias(input_ids, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
+@@ -673,6 +683,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features[s:e], x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x[s:e], x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (edge_transition_bias[s:e] if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+@@ -688,6 +699,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x, x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (self.token_edge_transition_logit_bias(input_ids, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="none")
+@@ -701,6 +713,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features[s:e], x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x[s:e], x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (edge_transition_bias[s:e] if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             losses.append(nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="none"))
+
+Plan update
+Implementing a bounded architecture-side change: a zero-init hidden-to-token-feature logit adapter behind the existing context-token toggle.
+  ✓ Inspect local results, records, and train_gpt_mlx.py to choose a non-redundant idea family tied to diagnostics
+  ✓ Do a short targeted prior-art search for the chosen idea family
+  → Implement one bounded change in train_gpt_mlx.py and verify the edit shape
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..fe1d6af047dff31c9fc534ab17944651d7d3378a
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -161,7 +161,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj,next_token_edge_transition",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,context_token_feature_proj,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj,next_token_edge_transition",
+     ).split(",")
+     if pattern
+ )
+@@ -488,6 +488,7 @@
+             (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+             dtype=mx.float32,
+         )
++        self.context_token_feature_proj = mx.zeros((dim, int(token_feature_lut.shape[1])), dtype=mx.float32)
+         self.first_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
+         self.last_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
+         self.token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+@@ -535,6 +536,14 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
++    def context_token_logit_bias(self, flat_hidden: mx.array, dtype) -> mx.array:
++        # Let the current hidden state predict coarse output-token classes directly.
++        # This targets capitalization/digit/punctuation buckets without paying for a full
++        # second vocab projection or a token-pair table.
++        return (
++            flat_hidden @ self.context_token_feature_proj.astype(dtype)
++        ) @ self.output_token_feature_lut.astype(dtype).T
++
+     def token_edge_features_with_prev(self, input_ids: mx.array, dtype) -> tuple[mx.array, mx.array]:
+         if self.token_edge_dim <= 0:
+             empty = mx.zeros((input_ids.shape[0], input_ids.shape[1], 0), dtype=dtype)
+@@ -660,6 +669,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x, x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (self.token_edge_transition_logit_bias(input_ids, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
+@@ -673,6 +683,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features[s:e], x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x[s:e], x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (edge_transition_bias[s:e] if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+@@ -688,6 +699,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x, x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (self.token_edge_transition_logit_bias(input_ids, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="none")
+@@ -701,6 +713,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features[s:e], x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x[s:e], x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (edge_transition_bias[s:e] if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             losses.append(nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="none"))
+
+exec
+/bin/zsh -lc 'python3 -m py_compile train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 19ms:
+
+exec
+/bin/zsh -lc "git diff --stat -- train_gpt_mlx.py && git diff -- train_gpt_mlx.py | sed -n '1,220p'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+ train_gpt_mlx.py | 824 +++++++++++++++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 796 insertions(+), 28 deletions(-)
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..fe1d6af 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -7,6 +7,7 @@ Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `t
+ from __future__ import annotations
+ 
+ import glob
++import heapq
+ import json
+ import math
+ import os
+@@ -52,6 +53,17 @@ class Hyperparameters:
+     val_loss_every: int = int(os.environ.get("VAL_LOSS_EVERY", 0))
+     # Validation always uses the full fineweb_val split.
+     val_batch_size: int = int(os.environ.get("VAL_BATCH_SIZE", 524_288))
++    val_max_batches: int = int(os.environ.get("VAL_MAX_BATCHES", 0))
++    diagnostic_max_batches: int = int(os.environ.get("DIAGNOSTIC_MAX_BATCHES", 16))
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..fe1d6af047dff31c9fc534ab17944651d7d3378a
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -161,7 +161,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj,next_token_edge_transition",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,context_token_feature_proj,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj,next_token_edge_transition",
+     ).split(",")
+     if pattern
+ )
+@@ -488,6 +488,7 @@
+             (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+             dtype=mx.float32,
+         )
++        self.context_token_feature_proj = mx.zeros((dim, int(token_feature_lut.shape[1])), dtype=mx.float32)
+         self.first_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
+         self.last_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
+         self.token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+@@ -535,6 +536,14 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
++    def context_token_logit_bias(self, flat_hidden: mx.array, dtype) -> mx.array:
++        # Let the current hidden state predict coarse output-token classes directly.
++        # This targets capitalization/digit/punctuation buckets without paying for a full
++        # second vocab projection or a token-pair table.
++        return (
++            flat_hidden @ self.context_token_feature_proj.astype(dtype)
++        ) @ self.output_token_feature_lut.astype(dtype).T
++
+     def token_edge_features_with_prev(self, input_ids: mx.array, dtype) -> tuple[mx.array, mx.array]:
+         if self.token_edge_dim <= 0:
+             empty = mx.zeros((input_ids.shape[0], input_ids.shape[1], 0), dtype=dtype)
+@@ -660,6 +669,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x, x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (self.token_edge_transition_logit_bias(input_ids, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
+@@ -673,6 +683,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features[s:e], x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x[s:e], x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (edge_transition_bias[s:e] if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+@@ -688,6 +699,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x, x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (self.token_edge_transition_logit_bias(input_ids, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="none")
+@@ -701,6 +713,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features[s:e], x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x[s:e], x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (edge_transition_bias[s:e] if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             losses.append(nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="none"))
+
+exec
+/bin/zsh -lc 'rg -n "context_token_feature_proj|context_token_logit_bias|enable_context_token_logits" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+107:    enable_context_token_logits: bool = bool(int(os.environ.get("ENABLE_CONTEXT_TOKEN_LOGITS", "1")))
+164:        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,context_token_feature_proj,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj,next_token_edge_transition",
+491:        self.context_token_feature_proj = mx.zeros((dim, int(token_feature_lut.shape[1])), dtype=mx.float32)
+539:    def context_token_logit_bias(self, flat_hidden: mx.array, dtype) -> mx.array:
+544:            flat_hidden @ self.context_token_feature_proj.astype(dtype)
+672:                + (self.context_token_logit_bias(x, x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+686:                + (self.context_token_logit_bias(x[s:e], x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+702:                + (self.context_token_logit_bias(x, x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+716:                + (self.context_token_logit_bias(x[s:e], x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+1659:        f"enable_context_token_logits:{int(args.enable_context_token_logits)}"
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..fe1d6af047dff31c9fc534ab17944651d7d3378a
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -161,7 +161,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj,next_token_edge_transition",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,context_token_feature_proj,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj,next_token_edge_transition",
+     ).split(",")
+     if pattern
+ )
+@@ -488,6 +488,7 @@
+             (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+             dtype=mx.float32,
+         )
++        self.context_token_feature_proj = mx.zeros((dim, int(token_feature_lut.shape[1])), dtype=mx.float32)
+         self.first_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
+         self.last_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
+         self.token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+@@ -535,6 +536,14 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
++    def context_token_logit_bias(self, flat_hidden: mx.array, dtype) -> mx.array:
++        # Let the current hidden state predict coarse output-token classes directly.
++        # This targets capitalization/digit/punctuation buckets without paying for a full
++        # second vocab projection or a token-pair table.
++        return (
++            flat_hidden @ self.context_token_feature_proj.astype(dtype)
++        ) @ self.output_token_feature_lut.astype(dtype).T
++
+     def token_edge_features_with_prev(self, input_ids: mx.array, dtype) -> tuple[mx.array, mx.array]:
+         if self.token_edge_dim <= 0:
+             empty = mx.zeros((input_ids.shape[0], input_ids.shape[1], 0), dtype=dtype)
+@@ -660,6 +669,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x, x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (self.token_edge_transition_logit_bias(input_ids, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
+@@ -673,6 +683,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features[s:e], x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x[s:e], x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (edge_transition_bias[s:e] if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+@@ -688,6 +699,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x, x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (self.token_edge_transition_logit_bias(input_ids, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="none")
+@@ -701,6 +713,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features[s:e], x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x[s:e], x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (edge_transition_bias[s:e] if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             losses.append(nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="none"))
+
+Plan update
+  ✓ Inspect local results, records, and train_gpt_mlx.py to choose a non-redundant idea family tied to diagnostics
+  ✓ Do a short targeted prior-art search for the chosen idea family
+  ✓ Implement one bounded change in train_gpt_mlx.py and verify the edit shape
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..fe1d6af047dff31c9fc534ab17944651d7d3378a
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -161,7 +161,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj,next_token_edge_transition",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,context_token_feature_proj,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj,next_token_edge_transition",
+     ).split(",")
+     if pattern
+ )
+@@ -488,6 +488,7 @@
+             (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+             dtype=mx.float32,
+         )
++        self.context_token_feature_proj = mx.zeros((dim, int(token_feature_lut.shape[1])), dtype=mx.float32)
+         self.first_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
+         self.last_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
+         self.token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+@@ -535,6 +536,14 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
++    def context_token_logit_bias(self, flat_hidden: mx.array, dtype) -> mx.array:
++        # Let the current hidden state predict coarse output-token classes directly.
++        # This targets capitalization/digit/punctuation buckets without paying for a full
++        # second vocab projection or a token-pair table.
++        return (
++            flat_hidden @ self.context_token_feature_proj.astype(dtype)
++        ) @ self.output_token_feature_lut.astype(dtype).T
++
+     def token_edge_features_with_prev(self, input_ids: mx.array, dtype) -> tuple[mx.array, mx.array]:
+         if self.token_edge_dim <= 0:
+             empty = mx.zeros((input_ids.shape[0], input_ids.shape[1], 0), dtype=dtype)
+@@ -660,6 +669,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x, x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (self.token_edge_transition_logit_bias(input_ids, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
+@@ -673,6 +683,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features[s:e], x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x[s:e], x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (edge_transition_bias[s:e] if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+@@ -688,6 +699,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x, x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (self.token_edge_transition_logit_bias(input_ids, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="none")
+@@ -701,6 +713,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features[s:e], x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x[s:e], x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (edge_transition_bias[s:e] if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             losses.append(nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="none"))
+
+codex
+{"idea_family":"architecture_non_recurrent","research_summary":"Checked local loop history in `autoresearch/results.tsv`, the recent prior-loop summaries, and the record READMEs for LoRA TTT, SlidingWindowEval, and the non-record long-train reference before editing. That review suggested avoiding more cache-heavy or boundary-byte-only tweaks: the current best diagnostics now skew toward token classes (`byte_token`, `no_alpha`, `has_punct`, `has_digit`, short pieces like `▁Ne/▁kn/▁pe/▁set`) rather than only quote/punctuation edge transitions. I then did a short targeted web pass on output-layer limitations and class-aware output structure; the useful takeaway was that LM heads are a bottleneck and that coarse output classes can be worth modeling directly. That pushed this iteration toward a tiny hidden-to-token-feature logit adapter instead of another bigram/cache mechanism. I implemented a zero-init context-conditioned token-feature bias behind the existing `ENABLE_CONTEXT_TOKEN_LOGITS` toggle, added it to the control-parameter set, and verified the file still parses with `python3 -m py_compile train_gpt_mlx.py`.","research_queries":["local: tail autoresearch/results.tsv recent mlx rows","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","local: records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md","local: inspect token_feature_logit_bilinear / edge-transition paths / unused enable_context_token_logits in train_gpt_mlx.py","web: paper vocabulary features output layer language model class-based output bias token features","web: paper class-based logit bias language model output features vocabulary metadata","web: https://arxiv-troller.com/?q=paper%3A+2601.16873"],"description":"loop:ctx_feature_logits","hypothesis":"The current stack can inject tokenizer metadata from the input side, but it does not let the hidden state directly choose output token classes like uppercase, digit-heavy, punctuation-heavy, byte-token, or short continuation pieces. A tiny zero-init hidden-to-token-feature logit adapter should improve those diagnostic buckets with minimal artifact cost by steering the LM head toward the right token class before the full vocab projection resolves the exact token.","novelty_vs_prior_art":"This is not the earlier low-rank bigram/token-pair adapter and not another byte-edge transition tweak. It uses the current hidden state to predict shared output-token metadata classes through the existing tokenizer feature table, so it is a dynamic class-bias head rather than a lexical pair table or a fixed metadata bias from the source tokens alone.","files_touched":["train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 65451c14de907cc1de94694532981c20bb66fb15..fe1d6af047dff31c9fc534ab17944651d7d3378a
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -161,7 +161,7 @@
+     pattern
+     for pattern in os.environ.get(
+         "CONTROL_TENSOR_NAME_PATTERNS",
+-        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj,next_token_edge_transition",
++        "attn_scale,attn_scales,mlp_scale,mlp_scales,resid_mix,resid_mixes,q_gain,skip_weight,skip_weights,skip_gate,skip_gates,recur_scale,recur_scales,shift_scale,shift_scales,embed_shift_scale,embed_shift_scales,token_byte_scale,token_space_scale,token_boundary_scale,prev_token_byte_scale,prev_token_space_scale,prev_token_boundary_scale,token_feature_out_proj,token_feature_logit,context_token_feature_proj,first_byte_emb,last_byte_emb,token_edge_out_proj,prev_token_edge_out_proj,next_token_edge_transition",
+     ).split(",")
+     if pattern
+ )
+@@ -488,6 +488,7 @@
+             (int(token_feature_lut.shape[1] * 2), int(token_feature_lut.shape[1])),
+             dtype=mx.float32,
+         )
++        self.context_token_feature_proj = mx.zeros((dim, int(token_feature_lut.shape[1])), dtype=mx.float32)
+         self.first_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
+         self.last_byte_emb = mx.zeros((257, token_edge_dim), dtype=mx.float32)
+         self.token_edge_out_proj = mx.zeros((token_edge_dim * 2, dim), dtype=mx.float32)
+@@ -535,6 +536,14 @@
+             flat_context_features @ self.token_feature_logit_bilinear.astype(dtype)
+         ) @ self.output_token_feature_lut.astype(dtype).T
+ 
++    def context_token_logit_bias(self, flat_hidden: mx.array, dtype) -> mx.array:
++        # Let the current hidden state predict coarse output-token classes directly.
++        # This targets capitalization/digit/punctuation buckets without paying for a full
++        # second vocab projection or a token-pair table.
++        return (
++            flat_hidden @ self.context_token_feature_proj.astype(dtype)
++        ) @ self.output_token_feature_lut.astype(dtype).T
++
+     def token_edge_features_with_prev(self, input_ids: mx.array, dtype) -> tuple[mx.array, mx.array]:
+         if self.token_edge_dim <= 0:
+             empty = mx.zeros((input_ids.shape[0], input_ids.shape[1], 0), dtype=dtype)
+@@ -660,6 +669,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x, x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (self.token_edge_transition_logit_bias(input_ids, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="mean")
+@@ -673,6 +683,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features[s:e], x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x[s:e], x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (edge_transition_bias[s:e] if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             loss_sum = loss_sum + nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="sum")
+@@ -688,6 +699,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x, x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (self.token_edge_transition_logit_bias(input_ids, x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             return nn.losses.cross_entropy(logits.astype(mx.float32), y, reduction="none")
+@@ -701,6 +713,7 @@
+             logits = self.softcap(
+                 logits_proj
+                 + (self.token_feature_logit_bias(flat_context_features[s:e], x.dtype) if args.enable_logit_token_features else mx.zeros_like(logits_proj))
++                + (self.context_token_logit_bias(x[s:e], x.dtype) if args.enable_context_token_logits else mx.zeros_like(logits_proj))
+                 + (edge_transition_bias[s:e] if args.enable_logit_token_features else mx.zeros_like(logits_proj))
+             )
+             losses.append(nn.losses.cross_entropy(logits.astype(mx.float32), y[s:e], reduction="none"))
+
+tokens used
+103,914
+{"idea_family":"architecture_non_recurrent","research_summary":"Checked local loop history in `autoresearch/results.tsv`, the recent prior-loop summaries, and the record READMEs for LoRA TTT, SlidingWindowEval, and the non-record long-train reference before editing. That review suggested avoiding more cache-heavy or boundary-byte-only tweaks: the current best diagnostics now skew toward token classes (`byte_token`, `no_alpha`, `has_punct`, `has_digit`, short pieces like `▁Ne/▁kn/▁pe/▁set`) rather than only quote/punctuation edge transitions. I then did a short targeted web pass on output-layer limitations and class-aware output structure; the useful takeaway was that LM heads are a bottleneck and that coarse output classes can be worth modeling directly. That pushed this iteration toward a tiny hidden-to-token-feature logit adapter instead of another bigram/cache mechanism. I implemented a zero-init context-conditioned token-feature bias behind the existing `ENABLE_CONTEXT_TOKEN_LOGITS` toggle, added it to the control-parameter set, and verified the file still parses with `python3 -m py_compile train_gpt_mlx.py`.","research_queries":["local: tail autoresearch/results.tsv recent mlx rows","local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md","local: records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md","local: inspect token_feature_logit_bilinear / edge-transition paths / unused enable_context_token_logits in train_gpt_mlx.py","web: paper vocabulary features output layer language model class-based output bias token features","web: paper class-based logit bias language model output features vocabulary metadata","web: https://arxiv-troller.com/?q=paper%3A+2601.16873"],"description":"loop:ctx_feature_logits","hypothesis":"The current stack can inject tokenizer metadata from the input side, but it does not let the hidden state directly choose output token classes like uppercase, digit-heavy, punctuation-heavy, byte-token, or short continuation pieces. A tiny zero-init hidden-to-token-feature logit adapter should improve those diagnostic buckets with minimal artifact cost by steering the LM head toward the right token class before the full vocab projection resolves the exact token.","novelty_vs_prior_art":"This is not the earlier low-rank bigram/token-pair adapter and not another byte-edge transition tweak. It uses the current hidden state to predict shared output-token metadata classes through the existing tokenizer feature table, so it is a dynamic class-bias head rather than a lexical pair table or a fixed metadata bias from the source tokens alone.","files_touched":["train_gpt_mlx.py"]}

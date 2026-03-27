@@ -1,0 +1,61 @@
+{
+  "iteration": 1,
+  "idea_family": "test_time_compute",
+  "research_summary": "Checked local prior art first: `autoresearch/results.tsv`, the current `train_gpt_mlx.py` eval path, and record READMEs for `2026-03-17_LoRA_TTT`, `2026-03-19_SlidingWindowEval`, and the 16MB non-record baseline. That review showed the strongest recent MLX gains are still eval-time caches, while the current diagnostics concentrate on `boundary_context` and hard punctuation/quote/continuation tokens such as `..`, `\u201d`, `\u2581\u201c`, and `.\"`. I then did a short targeted web pass on class-based/cache language modeling. Results were sparse and mostly classic count-LM material rather than a direct neural-cache recipe, but they reinforced one useful principle: back off sparse exact contexts through small classes instead of only enlarging the cache. That pushed this iteration toward a tokenizer-derived previous-token class backoff layered under the existing prev-token cache, rather than another larger cache, trigram variant, or training-time architecture tweak.",
+  "research_queries": [
+    "local: inspect autoresearch/results.tsv recent MLX best rows and prior loop attempts",
+    "local: inspect train_gpt_mlx.py eval_val apply_prev_token_cache_nlls build_sentencepiece_luts",
+    "local: read records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "local: read records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md",
+    "local: read records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md",
+    "web: site:aclanthology.org class-based cache language model",
+    "web: site:aclanthology.org adaptive cache language model word classes",
+    "web: site:aclanthology.org class-based n-gram language model"
+  ],
+  "description": "loop:loop:prevtok_class_backoff",
+  "hypothesis": "The current previous-token cache is strong when the exact predecessor repeats, but boundary-sensitive punctuation and continuation contexts are often too sparse for raw per-token counts. Backing the cache off through a tiny tokenizer-derived class of the previous token should let rare quote/punctuation/continuation contexts borrow local evidence without reverting to the over-aggressive exact-count behavior that hurt other cache variants.",
+  "novelty_vs_prior_art": "This is not the existing unigram cache, not the exact previous-token cache, not the failed absolute-discount or trigram backoff variants, and not LoRA TTT. It adds a hierarchical local cache over tokenizer-derived previous-token classes, so sparse exact contexts interpolate with a compact class-conditioned continuation model rather than only with the base network probability.",
+  "files_touched": [
+    "/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"
+  ],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "MUON_MOMENTUM_WARMUP_STEPS": "781",
+    "SCALAR_LR": "0.049002",
+    "TRAIN_FILES": "/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000000.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000001.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000002.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000003.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000006.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000007.bin"
+  },
+  "train_subset": {
+    "start_index": 0,
+    "count": 8,
+    "total_available": 10,
+    "selected": [
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000000.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000001.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000002.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000003.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000006.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000007.bin"
+    ]
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.88640526,
+    "artifact_bytes": 7285675,
+    "log_path": "autoresearch/logs/mlx_20260323t190416z.log"
+  },
+  "diagnostics_headline": "boundary_context:boundary_context avg_bpb=66592888.224; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., \u201d, \u2581\u201c, ov; avg_entropy=0.000",
+  "score": {
+    "composite": 1.8954052600000002,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.01,
+    "family_bonus": 0.001
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 12000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}

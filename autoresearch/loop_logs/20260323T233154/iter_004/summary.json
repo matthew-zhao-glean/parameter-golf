@@ -1,0 +1,116 @@
+{
+  "iteration": 4,
+  "idea_family": "ablation",
+  "research_summary": "Controller-generated ablation iteration to test whether an accepted mechanism is still helping in the current stack.",
+  "research_queries": [],
+  "description": "loop:ablate_token_features",
+  "hypothesis": "Disable tokenizer-derived feature paths to measure how much of the current gain depends on explicit token metadata.",
+  "novelty_vs_prior_art": "Controller-driven ablation rather than a new additive edit.",
+  "files_touched": [],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "MUON_MOMENTUM_WARMUP_STEPS": "781",
+    "QK_GAIN_INIT": "1.5",
+    "SCALAR_LR": "0.052432",
+    "TRAIN_FILES": "/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000002.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000003.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000006.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000007.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000008.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000009.bin",
+    "ENABLE_TOKEN_FEATURES": "0",
+    "ENABLE_OUTPUT_TOKEN_FEATURES": "0",
+    "ENABLE_LOGIT_TOKEN_FEATURES": "0"
+  },
+  "feature_states": [
+    {
+      "name": "decoder_recurrence",
+      "description": "Shared decoder-tail recurrence",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "shift_mix",
+      "description": "Causal hidden-state shift mixing",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "embed_shift",
+      "description": "Previous-embedding lexical shortcut",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "skip_gates",
+      "description": "Token-conditioned encoder/decoder skip routing",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "token_features",
+      "description": "Input-side tokenizer metadata features",
+      "enabled": false,
+      "value": "0"
+    },
+    {
+      "name": "output_token_features",
+      "description": "Output-side token metadata projection",
+      "enabled": false,
+      "value": "0"
+    },
+    {
+      "name": "logit_token_features",
+      "description": "Metadata-conditioned logit biases",
+      "enabled": false,
+      "value": "0"
+    },
+    {
+      "name": "context_token_logits",
+      "description": "Context-conditioned token logit adapter",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "prev_token_cache",
+      "description": "Eval-time symbolic previous-token cache",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "continuous_cache",
+      "description": "Eval-time continuous hidden-state cache",
+      "enabled": true,
+      "value": "1"
+    }
+  ],
+  "train_subset": {
+    "start_index": 2,
+    "count": 8,
+    "total_available": 10,
+    "selected": [
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000002.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000003.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000006.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000007.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000008.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000009.bin"
+    ]
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.84580884,
+    "artifact_bytes": 7241451,
+    "log_path": "autoresearch/logs/mlx_20260324t065812z.log"
+  },
+  "diagnostics_headline": "byte_token:byte_token avg_bpb=5.169; alpha_feature:no_alpha avg_bpb=3.597; punct_feature:has_punct avg_bpb=3.427; digit_feature:has_digit avg_bpb=3.404; token_byte_length:0 avg_bpb=2.707; hard_tokens=\u2581pe, \u2581kn, \u2581set, \u2581Ne; avg_entropy=0.000",
+  "score": {
+    "composite": 1.84580884,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.0,
+    "family_bonus": 0.0
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 12000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}

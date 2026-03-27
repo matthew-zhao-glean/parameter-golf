@@ -1,0 +1,59 @@
+{
+  "iteration": 5,
+  "idea_family": "compression_tokenizer",
+  "research_summary": "Checked local loop history in `autoresearch/results.tsv`, the current diagnostics (`boundary_context` weakness; hard tokens `..`, `\u201d`, `\u2581\u201c`, `ov`), and prior-art READMEs for the naive baseline, SlidingWindowEval, and LoRA TTT. I avoided repeating the failed hand-authored `quote_frag_meta` path and instead used a more principled subword-morphology variant: tiny shared first/last-byte embeddings for SentencePiece pieces, inspired by classic subword-feature literature such as Bojanowski et al. on subword representations. This keeps the change bounded, tokenizer-derived, and aimed directly at punctuation/quote boundaries plus short continuation fragments.",
+  "research_queries": [
+    "autoresearch/results.tsv recent best and failed runs",
+    "records/track_10min_16mb/2026-03-17_NaiveBaseline/README.md",
+    "records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md",
+    "records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "Bojanowski 2017 enriching word vectors with subword information",
+    "character-aware neural language models prefix suffix embeddings"
+  ],
+  "description": "loop:loop:edge_byte_adapter12",
+  "hypothesis": "Boundary-sensitive punctuation and quote pieces are often distinguished by edge bytes, while short continuation fragments like `ov` share useful prefix/suffix byte regularities with related subwords. A zero-init low-rank edge-byte adapter should let the model exploit those regularities with much less brittleness than manual quote/dot buckets, improving the diagnostics buckets that currently dominate error.",
+  "novelty_vs_prior_art": "This is not the earlier manual `quote_frag_meta` feature expansion and not the reverted trainable lexical bigram path. It adds shared learned first/last-byte embeddings plus hidden-state projections, giving a tokenizer-aware morphology signal that is more principled, more parameter-efficient, and less token-specific than bespoke punctuation flags or direct bigram tables.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "MUON_MOMENTUM_WARMUP_STEPS": "781",
+    "SCALAR_LR": "0.052432",
+    "TRAIN_FILES": "/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000006.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000007.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000008.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000009.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000000.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000001.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000002.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000003.bin"
+  },
+  "train_subset": {
+    "start_index": 6,
+    "count": 8,
+    "total_available": 10,
+    "selected": [
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000006.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000007.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000008.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000009.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000000.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000001.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000002.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000003.bin"
+    ]
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.84536419,
+    "artifact_bytes": 7291569,
+    "log_path": "autoresearch/logs/mlx_20260323t233145z.log"
+  },
+  "diagnostics_headline": "boundary_context:boundary_context avg_bpb=66634011.329; byte_token:byte_token avg_bpb=0.000; digit_feature:has_digit avg_bpb=0.000; prev_equals_target:prev_eq avg_bpb=0.000; alpha_feature:no_alpha avg_bpb=0.000; hard_tokens=.., \u201d, \u2581\u201c, ov; avg_entropy=0.000",
+  "score": {
+    "composite": 1.84036419,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.0,
+    "family_bonus": 0.005
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 12000000,
+  "within_artifact_budget": true,
+  "decision": "keep"
+}

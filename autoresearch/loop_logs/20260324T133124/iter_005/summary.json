@@ -1,0 +1,31 @@
+{
+  "iteration": 5,
+  "idea_family": "architecture_non_recurrent",
+  "research_summary": "I first checked local loop history in `autoresearch/results.tsv`, the current `train_gpt_mlx.py` feature stack, and record READMEs for `2026-03-17_LoRA_TTT`, `2026-03-19_SlidingWindowEval`, and `2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit`. That ruled out redoing known eval wins and highlighted that the remaining failures are still boundary/punctuation/byte heavy while the script already has static tokenizer-feature input/output/logit paths but no hidden-conditioned class prior. I then did a short targeted web pass around class-based and character-aware output conditioning; results were noisy rather than directly reusable, which pushed me toward a minimal in-script variant instead of a larger new head. Based on that, I added a zero-init hidden-to-token-feature logit adapter behind the existing `ENABLE_CONTEXT_TOKEN_LOGITS` gate so the model can use its current hidden state to upweight coarse token classes such as boundary, byte, punctuation, or non-alpha pieces without introducing a free vocab-sized adapter.",
+  "research_queries": [
+    "local: autoresearch/results.tsv recent MLX rows and diagnostics",
+    "local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "local: records/track_10min_16mb/2026-03-19_SlidingWindowEval/README.md",
+    "local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md",
+    "local: rg context_token_logits/token_feature_logit in train_gpt_mlx.py",
+    "web: arxiv class-based language model hidden conditioned token features output bias",
+    "web: arxiv character-aware neural language model output softmax conditioning",
+    "web: arxiv adaptive softmax language model class-conditioned output"
+  ],
+  "description": "loop:loop:ctx_token_logits_live",
+  "hypothesis": "The current stack already has fixed tokenizer-feature biases, but it still cannot let the hidden state directly decide when the next token should come from coarse classes like boundary, punctuation-heavy, byte, or non-alpha pieces. A zero-init hidden-to-token-feature output adapter should target the dominant boundary/byte diagnostics with very small artifact cost while preserving initialization behavior.",
+  "novelty_vs_prior_art": "This differs from the existing static token-feature bilinear logit bias and edge-transition bias because it conditions the class prior on the live hidden state rather than only on fixed token metadata. It also reuses the existing tokenizer feature LUT, so it is much smaller and more compression-friendly than adding a free vocab-sized output adapter.",
+  "files_touched": [
+    "/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py"
+  ],
+  "parent_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "child_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "result": {
+    "status": "protected_region_modified",
+    "val_bpb": 0.0,
+    "artifact_bytes": 0,
+    "log_path": ""
+  },
+  "diagnostics_headline": "",
+  "decision": "revert"
+}

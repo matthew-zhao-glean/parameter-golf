@@ -1,0 +1,28 @@
+{
+  "iteration": 5,
+  "idea_family": "architecture_non_recurrent",
+  "research_summary": "Checked local loop history in `autoresearch/results.tsv`, the current best diagnostics, and local record READMEs for `LoRA_TTT`, `SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit`, and the non-record 16MB baseline before editing. That showed the remaining failure is still concentrated in `boundary_context` with hard pieces like `..`, `\u201d`, `\u2581\u201c`, and `ov`, while nearby local attempts already explored eval caches, byte-edge adapters, manual fragment metadata, and direct edge-logit biases. I then did a short targeted literature pass on lightweight conditioning and lexical modulation; the useful adjacent takeaway was FiLM-style feature-wise modulation: small conditioning layers can selectively amplify existing paths without adding a large new branch. That pushed this iteration toward gating the already-helpful previous-token shortcut paths with tokenizer-derived context features, instead of adding another cache or another output-bias mechanism.",
+  "research_queries": [
+    "local: autoresearch/results.tsv recent MLX best rows and neighboring boundary-focused attempts",
+    "local: inspect current `train_gpt_mlx.py` shift_mix/embed_shift/token_feature paths",
+    "local: records/track_10min_16mb/2026-03-17_LoRA_TTT/README.md",
+    "local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md",
+    "local: records/track_non_record_16mb/2026-03-18_Quasi10Bfrom50B_SP1024_9x512_KV4_4h_pgut3/README.md",
+    "web: \"FiLM: Visual Reasoning with a General Conditioning Layer\" arXiv",
+    "web: \"Adaptive Input Representations for Neural Language Modeling\" arXiv"
+  ],
+  "description": "loop:loop:feature_shift_gates",
+  "hypothesis": "The current model already has useful causal lexical shortcuts (`shift_mix` and `embed_shift`), but they are applied with the same strength for every token. A tiny zero-init tokenizer-feature gate should let boundary and continuation contexts selectively increase or decrease those shortcuts, improving the dominant `boundary_context` bucket with negligible artifact cost and no eval-time complexity.",
+  "novelty_vs_prior_art": "This is not another eval cache, not the earlier direct edge-logit adapters, and not the older generic residual or multiplicative bigram ideas. It is a narrower FiLM-like modulation of existing shortcut paths using current-plus-previous tokenizer features, so the model reuses the present lexical mechanisms more selectively instead of introducing a new token-pair table or another output-side bias.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "result": {
+    "status": "protected_region_modified",
+    "val_bpb": 0.0,
+    "artifact_bytes": 0,
+    "log_path": ""
+  },
+  "diagnostics_headline": "",
+  "decision": "revert"
+}

@@ -1,0 +1,117 @@
+{
+  "iteration": 8,
+  "idea_family": "combo_revisit",
+  "research_summary": "Controller-generated combo/revisit iteration to test a previously rejected idea under a changed feature stack.",
+  "research_queries": [],
+  "description": "loop:combo_drop_logit_token_features",
+  "hypothesis": "Revisit a previously reverted idea under the current stack by disabling logit_token_featuresretesting the old mechanism context; the earlier failure may have been interaction-specific to parent stack context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features.",
+  "novelty_vs_prior_art": "Controller-driven interaction test across stack changes rather than a single additive edit or pure ablation.",
+  "files_touched": [],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "GRAD_CLIP_NORM": "1",
+    "MUON_MOMENTUM_WARMUP_STEPS": "781",
+    "QK_GAIN_INIT": "1.5",
+    "SCALAR_LR": "0.052432",
+    "TRAIN_FILES": "/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000008.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000009.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000000.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000001.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000002.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000003.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin,/Users/matthewzhao/workspace/parameter-golf/data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin",
+    "ENABLE_LOGIT_TOKEN_FEATURES": "0"
+  },
+  "feature_states": [
+    {
+      "name": "decoder_recurrence",
+      "description": "Shared decoder-tail recurrence",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "shift_mix",
+      "description": "Causal hidden-state shift mixing",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "embed_shift",
+      "description": "Previous-embedding lexical shortcut",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "skip_gates",
+      "description": "Token-conditioned encoder/decoder skip routing",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "token_features",
+      "description": "Input-side tokenizer metadata features",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "output_token_features",
+      "description": "Output-side token metadata projection",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "logit_token_features",
+      "description": "Metadata-conditioned logit biases",
+      "enabled": false,
+      "value": "0"
+    },
+    {
+      "name": "context_token_logits",
+      "description": "Context-conditioned token logit adapter",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "prev_token_cache",
+      "description": "Eval-time symbolic previous-token cache",
+      "enabled": true,
+      "value": "1"
+    },
+    {
+      "name": "continuous_cache",
+      "description": "Eval-time continuous hidden-state cache",
+      "enabled": true,
+      "value": "1"
+    }
+  ],
+  "parent_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "child_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "train_subset": {
+    "start_index": 8,
+    "count": 8,
+    "total_available": 10,
+    "selected": [
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000008.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000009.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000000.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000001.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000002.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000003.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000004.bin",
+      "data/datasets/fineweb10B_sp1024/fineweb_train_000005.bin"
+    ]
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.8252298,
+    "artifact_bytes": 7248663,
+    "log_path": "autoresearch/logs/mlx_20260326t172539z.log"
+  },
+  "diagnostics_headline": "byte_token:byte_token avg_bpb=5.031; alpha_feature:no_alpha avg_bpb=3.665; punct_feature:has_punct avg_bpb=3.544; digit_feature:has_digit avg_bpb=3.378; token_byte_length:0 avg_bpb=2.697; hard_tokens=\u2581kn, <0xC3>, \u2581Ne, \u2581pe; avg_entropy=0.000",
+  "score": {
+    "composite": 1.8252298,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.0,
+    "family_bonus": 0.0
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 12000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}

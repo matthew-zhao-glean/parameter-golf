@@ -1,0 +1,738 @@
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/matthewzhao/workspace/parameter-golf
+model: gpt-5.4
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR, /Users/matthewzhao/.codex/memories]
+reasoning effort: none
+reasoning summaries: none
+session id: 019d3133-6f5c-7013-8851-46d38fba0e48
+--------
+user
+You are running one iteration of an autoresearch loop in the Parameter Golf repository.
+
+Read and follow this program prompt exactly:
+
+# Parameter Golf Autoresearch Program (MLX)
+
+This is an autoresearch-style loop for [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+
+## Objective
+
+Train the best language model that fits in a 16MB artifact and trains in under 10 minutes on 8xH100s, evaluated by compression on the FineWeb validation set in a tokenizer-agnostic bits-per-byte metric.
+
+This challenge is inspired by NanoGPT Speedrunning, but the target is different: optimize for parameter-constrained quality instead of time-to-loss. You can think of it as an L(N) optimization problem. Use the MLX path for fast local iteration, but keep the real competition target in mind when judging ideas.
+
+Promising directions include:
+
+- test-time compute and test-time training
+- aggressive parameter tying
+- depth recurrence
+- low-rank training
+- quantization-aware or low-precision training
+- bitnets or other compression-friendly parameterizations
+- tokenizer changes if they are handled correctly
+- long-context or more efficient evaluation schemes
+
+## Prior Art
+
+The current public frontier already includes strong results in these directions:
+
+- Muon WD + 10 layer: residual mixing, spectral embedding init, and previous optimizer wins
+- Sliding window evaluation
+- LoRA-based test-time training
+- longer sequence lengths such as 2048 and 4096
+- mixed precision / more aggressive quantization
+- FP16 tied embeddings with tuned LR and warmdown
+- the naive 9 layer baseline
+
+One especially important current SOTA stack combines:
+
+- per-row int6 quantization with strong compression
+- larger MLP expansion enabled by compression savings
+- lightweight lexical/bigram features near the embedding layer
+- orthogonal initialization and scaled output projections
+- Muon plus weight decay chosen partly to improve quantization behavior
+- stochastic weight averaging to smooth the final quantized model
+
+Treat this as high-value inspiration, especially for compression-aware training and cheap lexical features, but do not merely clone it. Favor adjacent or more principled variants over direct imitation.
+
+Do not waste cycles merely reproducing these ideas without a concrete reason to believe your implementation is materially different or combinatorially stronger.
+
+## Research Bias
+
+Prioritize these directions unless evidence strongly points elsewhere:
+
+- new forms of test-time compute beyond the existing LoRA TTT approach
+- compression schemes, especially novel tokenizer designs, while being careful not to game the metric or exploit accounting bugs
+- depth-recurrent transformer variants or other recurrence that improves effective depth per parameter
+
+Use MLX as a cheap filter for these ideas, but remember that the final target environment is 8xH100 CUDA.
+
+For local iteration on a laptop, prefer the wrapper's `local-mlx` profile. It reduces train budget and caps validation batches so runs complete quickly enough to compare ideas.
+
+## Current Plateau Guidance
+
+The current local search has already found many small architectural wins. The incumbent is in the `1.82-1.83` local-MLX band. Prefer high-leverage structural ideas over more tiny local refinements.
+
+### High-priority ideas to try
+
+These are concrete, underexplored directions with strong evidence from literature or the leaderboard. They are ordered by expected impact on **total loss** (not per-token severity on rare buckets). Implement them behind env-controlled toggles where practical.
+
+**Stochastic Weight Averaging (SWA) / EMA for quantization smoothing:**
+Maintain an exponential moving average of model weights during the warmdown phase. Use the averaged weights for the final int8 quantization step. This directly targets the ~0.04 bpb gap between pre-quantization (~1.78) and post-quantization (~1.82) scores. The SOTA stack already uses SWA to smooth quantized models. Implementation: accumulate `ema_weight = decay * ema_weight + (1 - decay) * weight` each step during warmdown, then swap in EMA weights before serialization. Gate with `ENABLE_SWA` and `SWA_DECAY` (default ~0.999).
+
+**Gated Linear Units (GLU) in MLP:**
+Replace the current `LeakyReLU(0.5)² + single up-proj` MLP with a GLU variant (SwiGLU or ReGLU). Split the hidden dim: use half for the gate and half for the value path, keeping total parameter count equal. GLU variants consistently outperform squared activations in small transformers (PaLM, LLaMA). Gate with `MLP_ACT=reglu` or `MLP_ACT=swiglu` alongside the existing activation selector.
+
+**Weight decay for compression quality:**
+Add moderate weight decay (e.g., 0.01-0.1) to matrix parameters. This shrinks weight magnitudes and improves int8 quantization fidelity. The SOTA stack explicitly uses weight decay partly to improve quantization behavior. Gate with `WEIGHT_DECAY` env var (default 0.0 to preserve current baseline).
+
+**Quantization-aware training (QAT) with straight-through estimator:**
+During the forward pass, simulate int8 quantization on weights (round to nearest int8 grid, use straight-through for gradients). This teaches the model to be robust to quantization, closing the pre/post-quantization gap. Only activate during the last fraction of training (e.g., last 30% of steps). Gate with `ENABLE_QAT` and `QAT_START_FRAC` (default 0.7).
+
+**RoPE base frequency tuning:**
+The current default is `rope_base=10000`. For a 1024 seq_len model, a lower base (1000-5000) could improve short-range positional sensitivity. This is a trivial one-line change via the existing `ROPE_BASE` env var that the loop has never explored. Try values like 1000, 2500, 5000.
+
+**Multi-token prediction auxiliary loss:**
+Add a lightweight auxiliary head that predicts 2-3 tokens ahead, sharing the main transformer backbone. This improves representation quality with minimal parameter overhead. Zero-init the aux head and weight the aux loss lightly (0.1-0.2x main loss). Gate with `ENABLE_MULTI_TOKEN_PRED` and `MULTI_TOKEN_LOSS_WEIGHT`.
+
+**Shared QKV projection:**
+Instead of separate Q, K, V linear projections, use a single fused projection and slice out Q/K/V from the output. This saves parameters that can be redirected to more layers or wider MLP. Especially effective with GQA where K/V are already smaller. Gate with `ENABLE_SHARED_QKV`.
+
+**Document-aware batching / attention masking:**
+The current data loader streams a flat token sequence with no document boundary awareness. If document boundaries are available in the shards, mask cross-document attention so the model doesn't waste capacity learning cross-document transitions. This is a data loader + attention mask change.
+
+**Larger vocab exploration:**
+Currently fixed at 1024 tokens. A larger vocab (2048 or 4096) encodes more information per token position. The embedding table costs parameters, but with tied embeddings + int8 compression, the net cost may be offset by better bits-per-byte. Requires re-downloading data with a different tokenizer variant. Try `--variant sp2048` or `--variant sp4096` if available.
+
+### Key references for high-priority ideas
+
+When implementing the ideas above, cite these papers as starting points (and search for more recent follow-ups):
+
+- **SWA:** Izmailov et al., "Averaging Weights Leads to Wider Optima and Better Generalization" (UAI 2018, arXiv:1803.05407). Also: Athiwaratkun et al., "There Are Many Consistent Explanations of Unlabeled Data" (ICLR 2019) for SWA in low-precision settings.
+- **GLU:** Shazeer, "GLU Variants Improve Transformer" (arXiv:2002.05202). Adopted in PaLM (Chowdhery et al., 2022) and LLaMA (Touvron et al., 2023).
+- **Weight decay + quantization:** Nagel et al., "Data-Free Quantization Through Weight Equalization and Bias Correction" (ICCV 2019). Also see the parameter-golf SOTA stack notes on WD for quantization.
+- **QAT:** Jacob et al., "Quantization and Training of Neural Networks for Efficient Integer-Arithmetic-Only Inference" (CVPR 2018, arXiv:1712.05877). Esser et al., "Learned Step Size Quantization" (ICLR 2020).
+- **RoPE tuning:** Su et al., "RoFormer: Enhanced Transformer with Rotary Position Embedding" (arXiv:2104.09864). Also: Chen et al., "Extending Context Window of Large Language Models via Positional Interpolation" (arXiv:2306.15595) for frequency-base effects.
+- **Multi-token prediction:** Gloeckle et al., "Better & Faster Large Language Models via Multi-token Prediction" (ICML 2024, arXiv:2404.19737).
+- **Shared QKV:** Shazeer, "Fast Transformer Decoding: One Write-Head is All You Need" (arXiv:1911.02150) for multi-query attention; extend to shared projections.
+- **Document-aware batching:** Krell et al., "Efficient Sequence Packing without Cross-contamination" (arXiv:2107.02027).
+- **Vocab size:** Tao et al., "Scaling Laws with Vocabulary" (arXiv:2407.13623) for optimal vocab sizing under parameter constraints.
+
+### Medium-priority refinements
+
+- eval-time methods remain productive; recent local gains have been disproportionately driven by cache / evaluation logic
+- lightweight score-first test-time adaptation proxies that preserve legality of scoring
+- compression-aware changes that may slightly worsen local proxy loss but improve artifact headroom
+
+### De-prioritize
+
+- more tiny recurrence-gate tweaks
+- more small skip-routing tweaks
+- generic optimizer fiddling with no clear connection to compression quality or eval-time behavior
+
+When choosing among ideas, prefer the cheapest change with credible upside first. A one-line RoPE base change or SWA toggle is often a better local bet than a large architectural rewrite.
+
+## Exploration Rule
+
+Do not get trapped in a local minimum around one idea family.
+
+- If the last two attempts were recurrence-focused, the next attempt must come from a different family.
+- Strongly prefer rotating across these families: `test_time_compute`, `compression_tokenizer`, `optimizer_schedule`, `architecture_non_recurrent`, `evaluation`, `recurrence`, `quantization_smoothing`, `mlp_variant`, `positional_encoding`, `auxiliary_loss`.
+- Incremental tweaks to an already-winning mechanism are lower priority than exploring a new mechanism with comparable upside.
+- Recurrence refinements are allowed only when fixing a concrete bug or when the controller explicitly permits that family.
+- Do not assume the current incumbent stack is globally optimal. Be willing to replace, simplify, recombine, or partially unwind existing mechanisms when interaction effects suggest a better stack may exist.
+- A previously failed idea is not globally dead; treat failures as conditioned on the parent stack they were tried on.
+
+## Research Step
+
+Before proposing an edit, do a literature and prior-art pass. **At least 50% of all iterations must include at least one external citation** (arxiv paper, conference paper, blog post with technical content, or well-known open-source implementation). The only exempt categories are pure `optimizer_schedule` knob mutations and mechanical `ablation` toggles.
+
+For any iteration in the `architecture_non_recurrent`, `evaluation`, `test_time_compute`, `compression_tokenizer`, `recurrence`, `quantization_smoothing`, `mlp_variant`, `positional_encoding`, or `auxiliary_loss` families, research is **mandatory**. You must:
+
+1. Always inspect relevant local `records/` READMEs or current loop history first.
+2. Search for at least one relevant paper or technical reference that motivates the proposed change. Use web search to find arxiv papers, ACL Anthology entries, or well-known technical blog posts.
+3. Prefer a short targeted search over a broad unfocused survey.
+4. In your `research_queries` output, include the specific papers or references found.
+5. In your `research_summary`, explicitly name the paper(s) and explain how they informed the proposed idea. Use the format: `Author et al., "Title" (venue/year)` or `arXiv:XXXX.XXXXX`.
+
+Examples of good citations:
+- `Grave et al., "Improving Neural Language Models with a Continuous Cache" (ICLR 2017)` — motivated the continuous cache eval mechanism
+- `Shazeer, "GLU Variants Improve Transformer" (arXiv:2002.05202)` — motivates ReGLU/SwiGLU MLP replacement
+- `Izmailov et al., "Averaging Weights Leads to Wider Optima and Better Generalization" (UAI 2018)` — motivates SWA for quantization smoothing
+- `So et al., "Primer: Searching for Efficient Transformers for Language Modeling" (NeurIPS 2021)` — original source for squared ReLU
+
+For `combo_revisit` iterations, research is optional but encouraged: cite the original paper behind the mechanism being revisited if available.
+
+The goal is to ground the search in established results rather than guessing. A well-cited idea that doesn't work is more informative than an uncited idea that doesn't work.
+
+## Diagnostics
+
+Use the controller-provided diagnostics summary from the current best run.
+
+- Treat the diagnostics as a loss budget, not just a failure profile. **Prioritize by total loss contribution (avg_bpb × byte_fraction), not by per-token severity.**
+- The current loss budget breakdown (from the best run) is:
+  - **Single-byte tokens (token_byte_length=0):** 37% of bytes, 2.67 bpb → **52% of total loss.** This is the dominant bucket by far. These are individual ASCII characters (letters, digits, punctuation). Improvements here move the overall score the most.
+  - **2-byte tokens (token_byte_length=1):** 29% of bytes, 1.66 bpb → 25% of total loss.
+  - **Leading-space (word-initial) tokens:** 53% of bytes, 2.01 bpb → slightly harder than continuation tokens (1.81 bpb). Better word-boundary prediction helps the bulk of the data.
+  - **Novel tokens (not seen in last 32):** 83% of bytes. The caching mechanisms help the 17% that repeat, but most tokens are novel and need raw model quality.
+  - **Alphabetic tokens:** 95% of bytes, 1.83 bpb. Nearly all the data. Any broad capacity or optimization improvement here dominates.
+- **Rare hard buckets are loud but small.** Byte fallback tokens are 5.19 bpb but only 0.1% of bytes (0.3% of total loss). Digits are 3.26 bpb but 0.9% of bytes (1.5% of total loss). Punctuation is 3.29 bpb but 3.9% of bytes (7% of total loss). Even eliminating all loss on these buckets would improve overall bpb by less than 0.2.
+- **Prefer ideas that improve the model broadly** (better optimization, capacity per parameter, quantization quality, longer context) over ideas that target rare buckets (byte fallback features, CJK handling, digit-specific adapters). A 0.01 bpb improvement on single-byte tokens is worth more than a 1.0 bpb improvement on byte fallback tokens.
+- Diagnostic hard examples and per-token failures are still useful for **debugging** (e.g., finding bugs, verifying a mechanism works), but should not drive the research agenda. Do not propose architecture changes primarily motivated by improving byte_token, has_digit, or has_punct buckets unless those changes also plausibly help the dominant single-byte and alphabetic buckets.
+- If you need to inspect the underlying data more closely, you may use local tools such as [`tools/inspect_shard.py`](/Users/matthewzhao/workspace/parameter-golf/tools/inspect_shard.py) or other read-only local exploration to understand shard contents and failure contexts.
+
+## Ablation Compatibility
+
+When you add a substantial new mechanism, prefer to make it ablation-friendly.
+
+- If practical, put the mechanism behind a small env-controlled gate or toggle so the controller can test it in isolation later.
+- Prefer zero-init residual paths, scalar gates, or simple `ENABLE_*` switches over hard-wiring a feature that cannot be disabled.
+- Do not spend many lines on toggle plumbing for a tiny tweak, but major additions should usually be easy to disable.
+- When proposing a mechanism, consider whether it is likely to interact nonlinearly with the current stack and make it removable if so.
+- If you suspect a new idea mainly helps in combination with a changed stack, say so explicitly instead of forcing a purely additive local edit.
+
+## Scope
+
+- Modify only [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Do not edit the CUDA training path while running an MLX branch.
+- Assume Apple Silicon with MLX installed.
+- Do not modify diagnostics, hard-example extraction, feature-toggle plumbing, early-pruning logic, diagnostics logging, metric-reporting lines, or wrapper-visible output formats inside [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+- Treat those protected regions as read-only infrastructure. If your idea seems to require changing them, choose a different implementation strategy.
+- In particular, do not edit functions or blocks related to:
+  - `bucket_summary`
+  - `diagnostics_headline`
+  - `summarize_top_examples`
+  - `eval_diagnostics`
+  - `early_stop_bpb_thresholds`
+  - `diagnostics_json:` / `diagnostics_headline:` logging
+  - existing `ENABLE_*` feature-toggle definitions
+- Protected-region edits will be rejected by the controller, so avoid spending iterations on them.
+
+## Setup
+
+1. Create a dedicated branch such as `autoresearch/mlx-YYYYMMDD`.
+2. Confirm the local FineWeb cache and tokenizer exist.
+3. Initialize [`autoresearch/results.tsv`](/Users/matthewzhao/workspace/parameter-golf/autoresearch/results.tsv) via the wrapper if it is absent.
+4. First experiment should be the unmodified baseline.
+
+## Run Command
+
+```bash
+python3 autoresearch/run_experiment.py \
+  --backend mlx \
+  --profile local-mlx \
+  --description "baseline" \
+  --env DATA_PATH=./data/datasets/fineweb10B_sp1024 \
+  --env TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model \
+  --env VOCAB_SIZE=1024
+```
+
+The wrapper redirects all training output to `autoresearch/logs/<run_id>.log` and appends a TSV row to `autoresearch/results.tsv`.
+
+## Optimization Target
+
+- Primary metric: lowest challenge-valid `val_bpb`.
+- The wrapper reads `final_int8_zlib_roundtrip_exact` from the MLX logs.
+- Artifact bytes are computed as quantized model bytes plus the current script size.
+- Keep the real 16MB artifact target and 10 minute 8xH100 constraint in mind, even when using MLX as a proxy environment.
+
+## Loop
+
+1. Inspect the current best row in `autoresearch/results.tsv`.
+2. Make one concrete change in [`train_gpt_mlx.py`](/Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py).
+3. Commit the change.
+4. Run one experiment with a short description.
+5. Keep only improvements or simplifications worth preserving.
+6. Continue without pausing.
+
+## Notes
+
+- MLX compile and memory behavior matter; respect the smaller-memory design of the current script.
+- Prefer bounded changes to batch sizing, architecture, optimizer splits, and warmup behavior.
+- When exploring tokenizer changes or evaluation-time compute, maintain strict correctness. Any gain that depends on a metric bug or an accounting loophole is invalid.
+- Read the existing record READMEs before pursuing an idea that overlaps known submissions.
+
+
+Controller context:
+- Target file to edit: train_gpt_mlx.py
+- Backend: mlx
+- Experiment profile: local-mlx
+- Iteration: 7/12
+- Current best local result: val_bpb=1.81850735 description=loop:tune_grad_clip_norm_1 artifact_bytes=7760505.
+
+Recent local results:
+- 2026-03-27T18:58:57+00:00 desc=loop:loop:layerwise_rope_base_schedule val_bpb=1.821566 status=keep artifact=7787878
+- 2026-03-27T19:55:26+00:00 desc=loop:tune_qk_gain_init_1p5 val_bpb=1.820332 status=keep artifact=7782243
+- 2026-03-27T20:14:44+00:00 desc=loop:combo_drop_output_token_features val_bpb=1.818003 status=keep artifact=7756077
+- 2026-03-27T20:35:48+00:00 desc=loop:ablate_prev_token_cache val_bpb=1.855216 status=keep artifact=7757550
+- 2026-03-27T21:29:03+00:00 desc=loop:tune_grad_clip_norm_1 val_bpb=1.818507 status=keep artifact=7760505
+
+Prior loop attempts:
+- family=other desc=loop:loop:tied_embed_qat decision=revert status=protected_region_modified val_bpb=0.000000 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=The current MLX stack likely still loses measurable quality at final int8 roundtrip because the tied embedding serves both as the input representation and output classifier. Applying STE fake quantization only to that matrix during the final training fraction should reduce post-quantization drift on broad alphabetic and single-byte tokens without paying the full runtime cost of model-wide QAT.
+- family=combo_revisit desc=loop:combo_drop_logit_token_features decision=revert status=keep val_bpb=1.824708 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=Revisit a previously reverted idea under the current stack by disabling logit_token_featuresretesting the old mechanism context; the earlier failure may have been interaction-specific to parent stack context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features. diagnostics=byte_token:byte_token avg_bpb=5.315; alpha_feature:no_alpha avg_bpb=3.579; punct_feature:has_punct avg_bpb=3.420; digit_feature:has_digit avg_bpb=3.330; token_byte_length:0 avg_bpb=2.689; hard_tokens=▁pe, ▁kn, ▁Ne, <0xC3>; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_eval_prev_token_cache_mix_0p1 decision=revert status=keep val_bpb=1.832843 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=Mutate EVAL_PREV_TOKEN_CACHE_MIX from 0.2 to 0.1 to improve local proxy optimization dynamics without changing the architecture. diagnostics=byte_token:byte_token avg_bpb=5.349; alpha_feature:no_alpha avg_bpb=3.519; punct_feature:has_punct avg_bpb=3.347; digit_feature:has_digit avg_bpb=3.289; token_byte_length:0 avg_bpb=2.669; hard_tokens=▁pe, ▁kn, <0xC3>, ▁ac; avg_entropy=0.000
+- family=ablation desc=loop:ablate_skip_gates decision=revert status=keep val_bpb=1.844256 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+token_features hypothesis=Disable skip gating to test whether adaptive encoder-decoder routing is still improving the current stack. diagnostics=byte_token:byte_token avg_bpb=5.315; alpha_feature:no_alpha avg_bpb=3.557; punct_feature:has_punct avg_bpb=3.382; digit_feature:has_digit avg_bpb=3.370; token_byte_length:0 avg_bpb=2.733; hard_tokens=▁kn, ▁pe, <0xC3>, ▁design; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:loop:ema_warmdown_swa decision=revert status=protected_region_modified val_bpb=0.000000 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=The current MLX stack likely gives up measurable bpb at final int8 roundtrip because the last raw warmdown checkpoint is sharper and more quantization-fragile than a local average. Maintaining an EMA only while `lr_mul < 1` and swapping those averaged weights in before serialization should reduce post-quantization drift on the dominant broad token buckets with almost no artifact or training-time cost.
+- family=combo_revisit desc=loop:combo_drop_logit_token_features decision=revert status=keep val_bpb=1.825092 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=Revisit a previously reverted idea under the current stack by disabling logit_token_featuresretesting the old mechanism context; the earlier failure may have been interaction-specific to parent stack context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features. diagnostics=byte_token:byte_token avg_bpb=5.374; alpha_feature:no_alpha avg_bpb=3.514; punct_feature:has_punct avg_bpb=3.337; digit_feature:has_digit avg_bpb=3.325; token_byte_length:0 avg_bpb=2.683; hard_tokens=▁pe, ▁kn, ▁Ne, <0xC3>; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:loop:ema_warmdown_export_swa decision=revert status=protected_region_modified val_bpb=0.000000 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=The current MLX stack likely still loses measurable quality at final int8 roundtrip because the last warmdown checkpoint is sharper and more quantization-fragile than a local average over the same phase. Maintaining a warmdown-only EMA and swapping that averaged state in only for export should reduce post-quantization drift on the dominant broad token buckets with minimal runtime and no artifact-size cost.
+- family=architecture_non_recurrent desc=loop:loop:layerwise_rope_base_schedule decision=revert status=keep val_bpb=1.821566 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=A layerwise RoPE base sweep should give early blocks stronger short-range positional sensitivity and late blocks broader context coverage without adding parameters. That should help broad fragment-continuation and boundary-prediction failures on dominant single-byte/alphabetic tokens better than another global base retune. diagnostics=byte_token:byte_token avg_bpb=5.357; alpha_feature:no_alpha avg_bpb=3.510; punct_feature:has_punct avg_bpb=3.347; digit_feature:has_digit avg_bpb=3.328; token_byte_length:0 avg_bpb=2.683; hard_tokens=▁pe, ▁kn, <0xC3>, ▁design; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_qk_gain_init_1p5 decision=keep status=keep val_bpb=1.820332 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=Mutate QK_GAIN_INIT from 1.75 to 1.5 to improve local proxy optimization dynamics without changing the architecture. diagnostics=byte_token:byte_token avg_bpb=5.388; alpha_feature:no_alpha avg_bpb=3.523; punct_feature:has_punct avg_bpb=3.357; digit_feature:has_digit avg_bpb=3.276; token_byte_length:0 avg_bpb=2.682; hard_tokens=▁pe, ▁kn, ▁car, ▁design; avg_entropy=0.000
+- family=combo_revisit desc=loop:combo_drop_output_token_features decision=keep status=keep val_bpb=1.818003 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=Revisit a previously reverted idea under the current stack by disabling output_token_featuresretesting the old mechanism context; the earlier failure may have been interaction-specific to parent stack context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features. diagnostics=byte_token:byte_token avg_bpb=5.255; alpha_feature:no_alpha avg_bpb=3.571; punct_feature:has_punct avg_bpb=3.436; digit_feature:has_digit avg_bpb=3.289; token_byte_length:0 avg_bpb=2.699; hard_tokens=▁kn, <0xC3>, ▁pe, ▁ins; avg_entropy=0.000
+- family=ablation desc=loop:ablate_prev_token_cache decision=revert status=keep val_bpb=1.855216 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+shift_mix+skip_gates+token_features hypothesis=Disable the symbolic previous-token cache to measure how much of the current local win depends on this eval-time mechanism. diagnostics=byte_token:byte_token avg_bpb=5.284; alpha_feature:no_alpha avg_bpb=3.511; punct_feature:has_punct avg_bpb=3.348; digit_feature:has_digit avg_bpb=3.289; token_byte_length:0 avg_bpb=2.687; hard_tokens=▁kn, ▁pe, <0xC3>, ▁design; avg_entropy=0.000
+- family=optimizer_schedule desc=loop:tune_grad_clip_norm_1 decision=keep status=keep val_bpb=1.818507 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=Mutate GRAD_CLIP_NORM from 0.5 to 1 to improve local proxy optimization dynamics without changing the architecture. diagnostics=byte_token:byte_token avg_bpb=5.267; alpha_feature:no_alpha avg_bpb=3.503; punct_feature:has_punct avg_bpb=3.350; digit_feature:has_digit avg_bpb=3.282; token_byte_length:0 avg_bpb=2.690; hard_tokens=<0xC3>, ▁pe, ▁kn, ▁Ne; avg_entropy=0.000
+
+Family constraint:
+No family is blocked this iteration, but prefer exploration over local hill-climbing.
+
+Current best diagnostics:
+byte_token:byte_token avg_bpb=5.267; alpha_feature:no_alpha avg_bpb=3.503; punct_feature:has_punct avg_bpb=3.350; digit_feature:has_digit avg_bpb=3.282; token_byte_length:0 avg_bpb=2.690; hard_tokens=<0xC3>, ▁pe, ▁kn, ▁Ne; avg_entropy=0.000
+
+Failure exploration of current best:
+Failure exploration
+- diagnostics: /Users/matthewzhao/workspace/parameter-golf/logs/mlx_20260327t203550z_diagnostics.json
+- headline: byte_token:byte_token avg_bpb=5.267; alpha_feature:no_alpha avg_bpb=3.503; punct_feature:has_punct avg_bpb=3.350; digit_feature:has_digit avg_bpb=3.282; token_byte_length:0 avg_bpb=2.690; hard_tokens=<0xC3>, ▁pe, ▁kn, ▁Ne
+- hardest buckets:
+  - byte_token::byte_token avg_bpb=5.267 count=671
+  - alpha_feature::no_alpha avg_bpb=3.503 count=28415
+  - punct_feature::has_punct avg_bpb=3.350 count=19199
+  - digit_feature::has_digit avg_bpb=3.282 count=5479
+  - token_byte_length::0 avg_bpb=2.690 count=152350
+- hard tokens: <0xC3>, ▁pe, ▁kn, ▁Ne, ▁ac, ▁set, ▁design, ▁inst
+- recurring patterns:
+  - named_entity_or_titlecase: 7
+  - digit_transition: 4
+  - fragment_continuation: 3
+  - byte_fallback: 3
+  - punct_or_quote: 3
+- representative examples:
+  - tags=named_entity_or_titlecase loss=18.888 bpb=9.083 :: ... ul f ▁of ▁M e x ic o . ▁B P ▁pr [▁pr] -> [▁ha]  ...
+  - tags=byte_fallback,digit_transition,punct_or_quote,named_entity_or_titlecase loss=15.190 bpb=21.914 :: ... ▁s ing er ▁T i en ▁F u - c hen ▁( [▁(] -> [<0xE7>]  ...
+  - tags=fragment_continuation,named_entity_or_titlecase loss=15.108 bpb=10.898 :: ... ▁to ▁e v ol v ing ▁into ▁v an ▁C re ve [ve] -> [ld]  ...
+  - tags=punct_or_quote,named_entity_or_titlecase loss=14.807 bpb=7.121 :: ... ▁should er ▁to ▁a ▁cl ub ▁where ▁T r in ity ▁int [▁int] -> [...]  ...
+  - tags=byte_fallback,digit_transition,named_entity_or_titlecase loss=14.729 bpb=21.250 :: ... ▁n en en ▁need s ▁m one y . ▁ 8 <0x7E> [<0x7E>] -> [<0x7D>]  ...
+  - tags=byte_fallback,digit_transition,punct_or_quote,named_entity_or_titlecase loss=14.158 bpb=20.426 :: ... <0x8A> <0xE5> <0xA6> <0xAE> ) ▁and ▁F ay e ▁W ong ▁( [▁(] -> [<0xE7>]  ...
+
+Current active feature stack:
+- decoder_recurrence: on (1) :: Shared decoder-tail recurrence
+- shift_mix: on (1) :: Causal hidden-state shift mixing
+- embed_shift: on (1) :: Previous-embedding lexical shortcut
+- skip_gates: on (1) :: Token-conditioned encoder/decoder skip routing
+- token_features: on (1) :: Input-side tokenizer metadata features
+- output_token_features: off (0) :: Output-side token metadata projection
+- logit_token_features: on (1) :: Metadata-conditioned logit biases
+- context_token_logits: on (1) :: Context-conditioned token logit adapter
+- prev_token_cache: on (1) :: Eval-time symbolic previous-token cache
+- continuous_cache: on (1) :: Eval-time continuous hidden-state cache
+
+Current feature signature:
+context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+prev_token_cache+shift_mix+skip_gates+token_features
+
+Rejected ideas that may be worth retrying because the stack has changed:
+- desc=loop:ablate_skip_gates family=ablation prior_parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features prior_val_bpb=1.844256 why_failed_then=Disable skip gating to test whether adaptive encoder-decoder routing is still improving the current stack.
+- desc=loop:combo_drop_logit_token_features family=combo_revisit prior_parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features prior_val_bpb=1.825092 why_failed_then=Revisit a previously reverted idea under the current stack by disabling logit_token_featuresretesting the old mechanism context; the earlier failure may have been interaction-specific to parent stack context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features.
+
+Instructions for this iteration:
+1. Inspect the target file, current results, and local prior-art notes before deciding on a change.
+2. If search is available, do a short targeted literature search for the chosen idea family before editing.
+3. Make one bounded but meaningful research move in the target file. This may be additive, subtractive, replacement-oriented, or interaction-aware rather than purely additive.
+4. Do not run training yourself. The controller will run the experiment after you finish editing.
+5. Do not modify files outside the target file.
+6. Do not edit the autoresearch scripts or prompt files.
+7. Do not edit protected infrastructure inside the target file. In practice this means diagnostics helpers, hard-example extraction, early-pruning logic, metric-reporting/logging lines, and existing `ENABLE_*` toggle plumbing are read-only.
+8. Protected-region edits are rejected by the controller, so if your idea seems to require them, choose a different implementation approach.
+9. Use the diagnostics and failure exploration to target a concrete weakness when possible instead of only optimizing the aggregate score.
+10. Keep the change bounded and explain why it is novel relative to existing prior art.
+11. You are not required to be greedy. It is acceptable to replace, simplify, or remove part of the current stack if you believe it is blocking a better combination.
+12. Avoid repeating prior failed ideas unless you are explicitly fixing the failure mode or the parent stack has materially changed and you can state why that changes the interaction.
+13. Your chosen `idea_family` must respect the family constraint.
+14. If you add a substantial new mechanism, prefer to make it ablation-friendly via a small env-controlled toggle or zero-init gate when practical.
+
+Your final response must match the JSON schema. Use a short TSV-safe `description` for this experiment and fill in `research_summary` plus `research_queries`.
+
+mcp: glean_default starting
+mcp: glean_default ready
+mcp startup: ready: glean_default
+Plan update
+  → Inspect local prior art, results, and current MLX implementation in train_gpt_mlx.py
+  • Do targeted literature search for a non-recurrent idea family and choose one bounded change
+  • Patch train_gpt_mlx.py with the chosen experiment, verify diff stays within allowed scope
+exec
+/bin/zsh -lc "sed -n '1,220p' autoresearch/results.tsv" in /Users/matthewzhao/workspace/parameter-golf succeeded in 1ms:
+timestamp	commit	backend	script	run_id	metric_name	val_bpb	artifact_bytes	status	description	log_path
+2026-03-20T06:50:02+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065002z	missing	0.00000000	50195	crash	baseline local mlx	autoresearch/logs/mlx_20260320t065002z.log
+2026-03-20T10:32:57+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t065032z	final_int8_zlib_roundtrip_exact	8.28069876	5141583	keep	baseline local mlx	autoresearch/logs/mlx_20260320t065032z.log
+2026-03-20T19:50:51+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t193451z	final_int8_zlib_roundtrip_exact	2.17165901	7077574	keep	baseline local mlx fast	autoresearch/logs/mlx_20260320t193451z.log
+2026-03-20T21:03:20+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t205111z	missing	0.00000000	51688	crash	loop:recur6_shared_core	autoresearch/logs/mlx_20260320t205111z.log
+2026-03-20T21:18:06+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t210452z	final_int8_zlib_roundtrip_exact	2.18645483	7090798	keep	loop:skip_rms_norm	autoresearch/logs/mlx_20260320t210452z.log
+2026-03-20T21:34:12+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t211952z	final_int8_zlib_roundtrip_exact	2.16991185	7078014	keep	loop:loop:last_block_recur1	autoresearch/logs/mlx_20260320t211952z.log
+2026-03-20T22:07:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t215243z	final_int8_zlib_roundtrip_exact	2.16868237	7079932	keep	loop:loop:train_recur_scale	autoresearch/logs/mlx_20260320t215243z.log
+2026-03-20T22:22:28+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t220834z	final_int8_zlib_roundtrip_exact	2.16808440	7089741	keep	loop:loop:token_recur_gate	autoresearch/logs/mlx_20260320t220834z.log
+2026-03-20T22:37:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t222334z	final_int8_zlib_roundtrip_exact	2.16719703	7092596	keep	loop:loop:delta_recur_gate	autoresearch/logs/mlx_20260320t222334z.log
+2026-03-20T22:54:10+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t224002z	final_int8_zlib_roundtrip_exact	2.03463047	7206334	keep	loop:loop:causal_shift_mix	autoresearch/logs/mlx_20260320t224002z.log
+2026-03-20T23:09:59+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t225541z	final_int8_zlib_roundtrip_exact	1.99124863	7201940	keep	loop:loop:control_lr_boost	autoresearch/logs/mlx_20260320t225541z.log
+2026-03-20T23:26:08+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t231055z	final_int8_zlib_roundtrip_exact	1.98093028	7256851	keep	loop:loop:loop:embed_shift_lexical	autoresearch/logs/mlx_20260320t231055z.log
+2026-03-20T23:46:39+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t233132z	final_int8_zlib_roundtrip_exact	1.99274353	7258629	keep	loop:loop:eval_adaptive_recur	autoresearch/logs/mlx_20260320t233132z.log
+2026-03-21T00:07:05+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260320t234639z	final_int8_zlib_roundtrip_exact	2.02974263	6936520	keep	loop:tune_warmdown_iters_1500	autoresearch/logs/mlx_20260320t234639z.log
+2026-03-21T07:14:38+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t000751z	final_int8_zlib_roundtrip_exact	1.98512113	7312931	keep	loop:loop:embed_bigram_gate	autoresearch/logs/mlx_20260321t000751z.log
+2026-03-21T07:28:45+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t071438z	final_int8_zlib_roundtrip_exact	1.97881493	7254765	keep	loop:tune_scalar_lr_0p0428	autoresearch/logs/mlx_20260321t071438z.log
+2026-03-21T10:41:22+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t085610z	final_int8_zlib_roundtrip_exact	1.97398075	7251364	keep	loop:loop:decoder_tail_recur2	autoresearch/logs/mlx_20260321t085610z.log
+2026-03-21T13:07:23+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t104122z	final_int8_zlib_roundtrip_exact	1.97621268	7229225	keep	loop:tune_muon_momentum_warmup_steps_625	autoresearch/logs/mlx_20260321t104122z.log
+2026-03-21T19:22:47+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260321t190703z	final_int8_zlib_roundtrip_exact	1.93317974	7219766	keep	loop:loop:skip_token_gate	autoresearch/logs/mlx_20260321t190703z.log
+exec
+/bin/zsh -lc "ls -R records | sed -n '1,220p'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+track_10min_16mb
+track_non_record_16mb
+
+records/track_10min_16mb:
+2026-03-17_LoRA_TTT
+2026-03-17_NaiveBaseline
+2026-03-18_FP16Embed_WD3600
+2026-03-18_LongContextSeq2048
+2026-03-18_LowerLR
+2026-03-19_10L_MixedPrecision
+2026-03-19_SlidingWindowEval
+2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit
+2026-03-19_TrainingOptSeq4096
+2026-03-19_WarmdownQuantization
+
+records/track_10min_16mb/2026-03-17_LoRA_TTT:
+README.md
+ablations.png
+submission.json
+train_gpt.py
+exec
+/bin/zsh -lc 'pwd && rg -n "README|records|results.tsv|ENABLE_|MLP_ACT|rope_base|QAT|SWA|shared qkv|multi-token|glu|swiglu|reglu" -S autoresearch records train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+/Users/matthewzhao/workspace/parameter-golf
+train_gpt_mlx.py:3:The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+train_gpt_mlx.py:66:    enable_prev_token_cache: bool = bool(int(os.environ.get("ENABLE_PREV_TOKEN_CACHE", "1")))
+train_gpt_mlx.py:67:    enable_continuous_cache: bool = bool(int(os.environ.get("ENABLE_CONTINUOUS_CACHE", "1")))
+train_gpt_mlx.py:93:    mlp_act: str = os.environ.get("MLP_ACT", "reglu")
+train_gpt_mlx.py:99:    rope_base: float = float(os.environ.get("ROPE_BASE", DEFAULT_ROPE_BASE))
+train_gpt_mlx.py:100:    rope_base_scale: float = float(os.environ.get("ROPE_BASE_SCALE", 4.0))
+train_gpt_mlx.py:105:    enable_shift_mix: bool = bool(int(os.environ.get("ENABLE_SHIFT_MIX", "1")))
+train_gpt_mlx.py:106:    enable_embed_shift: bool = bool(int(os.environ.get("ENABLE_EMBED_SHIFT", "1")))
+train_gpt_mlx.py:107:    enable_skip_gates: bool = bool(int(os.environ.get("ENABLE_SKIP_GATES", "1")))
+train_gpt_mlx.py:108:    enable_token_features: bool = bool(int(os.environ.get("ENABLE_TOKEN_FEATURES", "1")))
+train_gpt_mlx.py:109:    enable_output_token_features: bool = bool(int(os.environ.get("ENABLE_OUTPUT_TOKEN_FEATURES", "1")))
+train_gpt_mlx.py:110:    enable_logit_token_features: bool = bool(int(os.environ.get("ENABLE_LOGIT_TOKEN_FEATURES", "1")))
+train_gpt_mlx.py:111:    enable_context_token_logits: bool = bool(int(os.environ.get("ENABLE_CONTEXT_TOKEN_LOGITS", "1")))
+train_gpt_mlx.py:347:        rope_base: float,
+train_gpt_mlx.py:366:        self.rope = nn.RoPE(self.head_dim, traditional=False, base=rope_base)
+train_gpt_mlx.py:390:        if act in {"reglu", "swiglu"}:
+train_gpt_mlx.py:392:            # baseline = dim*hidden + hidden*dim, GLU = 3*dim*glu_hidden.
+train_gpt_mlx.py:393:            glu_hidden = max((2 * hidden) // 3, 1)
+train_gpt_mlx.py:395:            self.gate = CastedLinear(dim, glu_hidden)
+exec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md" in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '1,220p' records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+# Sliding Window + FP16 Embed + 10L + Muon WD + Overtone Init
+
+**Mean val_bpb: 1.1748** (3 seeds, p<0.001)
+
+## Key Techniques
+
+1. **Sliding window evaluation** (stride=64, seq_len=1024): Every token scored with 960+ context instead of 0-1023 average. Compiled `forward_logits` method for efficient batch inference.
+
+2. **FP16 tied embedding export**: Keep `tok_emb.weight` in fp16 — int8 errors compound through both input and output paths.
+
+3. **10 transformer layers** (up from 9): Muon weight decay compresses enough to fit the extra layer.
+
+4. **Decoupled weight decay for Muon optimizer** (0.02): Improves generalization and quantization robustness.
+
+5. **Overtone spectral embedding init**: SVD power-law spectrum shaping (`S_k ~ k^{-0.5}`).
+
+6. **Phase-transition residual mixing**: Sigmoid-scheduled `resid_mix` initialization.
+
+## Results
+
+ succeeded in 0ms:
+# Warmdown-Quantization: Training for Compression
+
+## Score
+**val_bpb = 1.2154** (baseline: 1.2244, improvement: 0.009 BPB / 0.017 nats)
+
+## Key Insight
+
+On 8xH100, the dominant bottleneck isn't model quality — it's quantization quality. The post-training int8 quantization penalty (0.014 BPB with default settings) is larger than most hyperparameter improvements combined. We attack this bottleneck from multiple angles.
+
+## Novel Contributions
+
+### 1. Always-Decaying Learning Rate Schedule (WARMDOWN_ITERS=20000)
+
+Setting WARMDOWN_ITERS far beyond the actual training steps (~12,200) produces dramatically better post-quantization quality. The LR decays linearly from 61% of peak at step 0 to near-zero at the final step.
+
+Aggressive LR decay produces tighter weight distributions with fewer outliers. Since int8 quantization error is proportional to the weight range per row, smoother weights map to the int8 grid with much less damage.
+
+Post-quant penalty drops from 0.014 BPB (WD=1200 default) to 0.005 BPB (WD=20000). We mapped the full curve across 10 warmdown values, finding the sweet spot at WD=20000 where the entire training run is in the decay phase. WD=30000 overshoots — too little high-LR learning.
+
+### 2. FP16 Tied Embeddings
+exec
+/bin/zsh -lc "sed -n '330,620p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+
+class RMSNormNoWeight(nn.Module):
+    # MLX module wrapper around the functional RMSNorm helper so it composes nicely in blocks.
+    def __call__(self, x: mx.array) -> mx.array:
+        return rms_norm(x)
+
+
+class CausalSelfAttention(nn.Module):
+    # - separate q/k/v projections
+    # - RMSNorm on q and k before attention
+    # - RoPE on q and k
+    # - causal masked SDPA
+    def __init__(
+        self,
+        dim: int,
+        num_heads: int,
+        num_kv_heads: int,
+        rope_base: float,
+        qk_gain_init: float,
+    ):
+exec
+/bin/zsh -lc "sed -n '1,160p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+#!/usr/bin/env python3
+"""
+The `train_gpt.py` and `train_gpt_mlx.py` scripts are intended as good launching-off points for new participants, not SOTA configs. We'll accept PRs that tune, improve, or simplify these scripts without significantly increasing complexity, but competitive submissions should stay in the `/records` folder.
+
+Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `train_gpt_mlx.py` never are longer than 1500 lines.
+"""
+from __future__ import annotations
+
+import glob
+import heapq
+import json
+import math
+import os
+import pickle
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+🌐 Searching the web...
+🌐 Searched: arXiv shared QKV projection grouped query attention small transformer parameter efficient
+🌐 Searching the web...
+🌐 Searched: Shazeer GLU Variants Improve Transformer arXiv 2002.05202
+exec
+/bin/zsh -lc "sed -n '620,980p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+            return empty, empty
+        first_ids = self.first_byte_lut[input_ids]
+        last_ids = self.last_byte_lut[input_ids]
+        token_edge_features = mx.concatenate(
+            (
+                self.first_byte_emb[first_ids].astype(dtype),
+                self.last_byte_emb[last_ids].astype(dtype),
+            ),
+            axis=-1,
+        )
+        prev_token_edge_features = mx.concatenate(
+            (mx.zeros_like(token_edge_features[:, :1, :]), token_edge_features[:, :-1, :]),
+            axis=1,
+        )
+        return token_edge_features, prev_token_edge_features
+
+    def token_edge_transition_logit_bias(self, input_ids: mx.array, dtype) -> mx.array:
+        if self.token_edge_dim <= 0:
+            return mx.zeros((input_ids.size, self.tok_emb.weight.shape[0]), dtype=dtype)
+        # Model the next-token boundary as an asymmetric last-byte -> first-byte transition.
+exec
+/bin/zsh -lc 'rg -n "multi.token|mtp|aux head|auxiliary|shared_qkv|weight_decay|decay|optimizer" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golfexec
+/bin/zsh -lc "sed -n '980,1320p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+            stats["num_nonfloat_tensors"] += 1
+            passthrough[name] = np.ascontiguousarray(np.array(arr))
+            stats["int8_payload_bytes"] += int(passthrough[name].nbytes)
+            continue
+
+        # Small float tensors are cheap enough to keep directly. We still downcast
+        # fp32/bf16 passthrough tensors to fp16 so metadata does not dominate size.
+        if int(arr.size) <= INT8_KEEP_FLOAT_MAX_NUMEL:
+            kept = keep_float_array(name, arr, passthrough_orig_dtypes)
+            passthrough[name] = kept
+            stats["int8_payload_bytes"] += int(kept.nbytes)
+            continue
+
+        stats["num_float_tensors"] += 1
+        q, s = quantize_float_array(arr)
+        if s.ndim > 0:
+            qmeta[name] = {"scheme": "per_row", "axis": 0}
+        quantized[name] = q
+        scales[name] = s
+        dtypes[name] = str(arr.dtype).split(".")[-1]
+ succeeded in 18ms:
+27:import mlx.optimizers as optim
+73:    # memory pressure without changing the effective optimizer batch.
+121:    weight_decay: float = float(os.environ.get("WEIGHT_DECAY", 0.0))
+905:        if self.args.weight_decay > 0.0:
+906:            decay = 1.0 - self.args.weight_decay * self.args.matrix_lr * lr_mul
+908:                updated[k] = updated[k] * decay
+1764:        f"optimizer:muon+adam muon_matrix_params:{len(opt.matrix_keys)} control_params:{len(opt.control_keys)} "
+1768:        f"weight_decay:{args.weight_decay} "
+1784:        # to snapshot and restore model/optimizer state, which is expensive on unified-memory Macs.
+🌐 Searching the web...
+🌐 Searched: multi-scale rotary position embedding per-head base transformer arxiv
+exec
+/bin/zsh -lc 'rg -n "swiglu|reglu_mlp_default|MLP_ACT" autoresearch/results.tsv autoresearch/loop_logs -S' in /Users/matthewzhao/workspace/parameter-golf succeeded in 490ms:
+autoresearch/results.tsv:148:2026-03-27T02:57:00+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260327t005104z	final_int8_zlib_roundtrip_exact	1.82239102	7789132	keep	loop:loop:reglu_mlp_default	autoresearch/logs/mlx_20260327t005104z.log
+autoresearch/loop_logs/20260326T174835/iter_007/agent_stdout.log:87:Replace the current `LeakyReLU(0.5)² + single up-proj` MLP with a GLU variant (SwiGLU or ReGLU). Split the hidden dim: use half for the gate and half for the value path, keeping total parameter count equal. GLU variants consistently outperform squared activations in small transformers (PaLM, LLaMA). Gate with `MLP_ACT=reglu` or `MLP_ACT=swiglu` alongside the existing activation selector.
+autoresearch/loop_logs/20260326T174835/iter_007/agent_stdout.log:235:- 2026-03-27T02:57:00+00:00 desc=loop:loop:reglu_mlp_default val_bpb=1.822391 status=keep artifact=7789132
+autoresearch/loop_logs/20260326T174835/iter_007/agent_stdout.log:248:- family=architecture_non_recurrent desc=loop:loop:reglu_mlp_default decision=revert status=keep val_bpb=1.822391 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=The current hard errors are mostly local, low-entropy lexical transitions where multiplicative interactions matter: byte fallback after punctuation, digit continuations, and titlecase fragments. A parameter-matched ReGLU MLP should give the existing tokenizer-feature and routing stack a stronger conditional nonlinearity than `leaky_relu^2`, improving those buckets without materially increasing parameter count or MLP FLOPs. diagnostics=byte_token:byte_token avg_bpb=5.367; alpha_feature:no_alpha avg_bpb=3.549; punct_feature:has_punct avg_bpb=3.381; digit_feature:has_digit avg_bpb=3.292; token_byte_length:0 avg_bpb=2.681; hard_tokens=▁pe, <0xC3>, ▁kn, ▁Ne; avg_entropy=0.000
+autoresearch/loop_logs/20260326T174835/iter_007/agent_stdout.log:347:2026-03-27T02:57:00+00:00	45bbccf	mlx	train_gpt_mlx.py	mlx_20260327t005104z	final_int8_zlib_roundtrip_exact	1.82239102	7789132	keep	loop:loop:reglu_mlp_default	autoresearch/logs/mlx_20260327t005104z.log
+autoresearch/loop_logs/20260326T174835/iter_007/agent_stdout.log:469:/bin/zsh -lc "rg -n \"class CausalSelfAttention|class Block|rope_base|MLP_ACT|reglu|swiglu\" train_gpt_mlx.py | sed -n '1,120p'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 355ms:
+autoresearch/loop_logs/20260326T174835/iter_007/agent_stdout.log:470:92:    mlp_act: str = os.environ.get("MLP_ACT", "reglu")
+autoresearch/loop_logs/20260326T174835/iter_007/agent_stdout.log:475:387:        if act in {"reglu", "swiglu"}:
+autoresearch/loop_logs/20260326T174835/iter_007/agent_stdout.log:477:408:        elif self.act == "swiglu":
+autoresearch/loop_logs/20260326T174835/iter_007/agent_stdout.log:478:415:        if self.act in {"reglu", "swiglu"}:
+autoresearch/loop_logs/20260326T174835/iter_007/prompt.md:75:Replace the current `LeakyReLU(0.5)² + single up-proj` MLP with a GLU variant (SwiGLU or ReGLU). Split the hidden dim: use half for the gate and half for the value path, keeping total parameter count equal. GLU variants consistently outperform squared activations in small transformers (PaLM, LLaMA). Gate with `MLP_ACT=reglu` or `MLP_ACT=swiglu` alongside the existing activation selector.
+autoresearch/loop_logs/20260326T174835/iter_007/prompt.md:223:- 2026-03-27T02:57:00+00:00 desc=loop:loop:reglu_mlp_default val_bpb=1.822391 status=keep artifact=7789132
+autoresearch/loop_logs/20260326T174835/iter_007/prompt.md:236:- family=architecture_non_recurrent desc=loop:loop:reglu_mlp_default decision=revert status=keep val_bpb=1.822391 parent=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features child=context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features hypothesis=The current hard errors are mostly local, low-entropy lexical transitions where multiplicative interactions matter: byte fallback after punctuation, digit continuations, and titlecase fragments. A parameter-matched ReGLU MLP should give the existing tokenizer-feature and routing stack a stronger conditional nonlinearity than `leaky_relu^2`, improving those buckets without materially increasing parameter count or MLP FLOPs. diagnostics=byte_token:byte_token avg_bpb=5.367; alpha_feature:no_alpha avg_bpb=3.549; punct_feature:has_punct avg_bpb=3.381; digit_feature:has_digit avg_bpb=3.292; token_byte_length:0 avg_bpb=2.681; hard_tokens=▁pe, <0xC3>, ▁kn, ▁Ne; avg_entropy=0.000
+autoresearch/loop_logs/20260325T234108/iter_007/agent_stdout.log:304:92:    mlp_act: str = os.environ.get("MLP_ACT", "leaky_relu2")
+autoresearch/loop_logs/20260325T234108/iter_007/agent_stdout.log:556:autoresearch/loop_logs/20260325T234108/iter_002/agent_last_message.json:1:{"idea_family":"evaluation","research_summary":"I first checked `autoresearch/results.tsv`, the current diagnostics/failure exploration, and the local record READMEs for `SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit` and `WarmdownQuantization`. I also inspected `train_gpt_mlx.py` and confirmed the plateau-guided activation swap is already present locally (`MLP_ACT=leaky_relu2`, slope 0.5), so I avoided spending this iteration on a duplicate activation tweak. For external prior art, I did a short targeted search around adaptive cache interpolation: Grave et al.'s continuous cache work and later semiparametric/adaptive interpolation papers support the idea that cache strength should vary with local evidence instead of staying purely fixed. That pushed this iteration toward a bounded eval-only cache change targeted at the observed byte/punct/digit/titlecase failures rather than another architectural tweak.","research_queries":["autoresearch/results.tsv recent mlx loop results","records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md","train_gpt_mlx.py leaky_relu2 activation inspection","\"Adaptive Semiparametric Language Models\"","\"Improving Neural Language Models with a Continuous Cache\"","\"Generalizing and Hybridizing Count-based and Neural Language Models\""],"description":"loop:cache_class_backoff","hypothesis":"The current eval caches only reward exact token matches, which is too brittle for the remaining hard buckets: byte fallback, punctuation/digit transitions, and titlecase/non-ASCII fragments. Adding a small class-based cache backoff over tokenizer-derived lexical classes should let both the previous-token cache and continuous cache recover useful probability mass even when the exact target token has not repeated recently, improving those buckets with negligible artifact cost and no train-time slowdown.","novelty_vs_prior_art":"This is not a clone of the existing exact previous-token cache, the existing continuous hidden-state cache, or the rejected cache-trust tweak. Instead of only changing a global interpolation weight, it adds a tokenizer-class backoff distribution inside the caches themselves, using coarse byte/digit/punct/titlecase/non-ASCII fragment classes derived from the SentencePiece metadata already in the script.","files_touched":["train_gpt_mlx.py"]}
+autoresearch/loop_logs/20260326T222902/iter_011/agent_stdout.log:89:Replace the current `LeakyReLU(0.5)² + single up-proj` MLP with a GLU variant (SwiGLU or ReGLU). Split the hidden dim: use half for the gate and half for the value path, keeping total parameter count equal. GLU variants consistently outperform squared activations in small transformers (PaLM, LLaMA). Gate with `MLP_ACT=reglu` or `MLP_ACT=swiglu` alongside the existing activation selector.
+autoresearch/loop_logs/20260326T174835/iter_001/agent_stdout.log:87:Replace the current `LeakyReLU(0.5)² + single up-proj` MLP with a GLU variant (SwiGLU or ReGLU). Split the hidden dim: use half for the gate and half for the value path, keeping total parameter count equal. GLU variants consistently outperform squared activations in small transformers (PaLM, LLaMA). Gate with `MLP_ACT=reglu` or `MLP_ACT=swiglu` alongside the existing activation selector.
+autoresearch/loop_logs/20260326T174835/iter_001/agent_stdout.log:326:/bin/zsh -lc 'rg -n "ROPE_BASE|MLP_ACT|SWA|EMA|WEIGHT_DECAY|QAT|MULTI_TOKEN|shared qkv|qkv|rope_base|LeakyReLU|swiglu|reglu" train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golfexec
+autoresearch/loop_logs/20260326T174835/iter_001/agent_stdout.log:328:92:    mlp_act: str = os.environ.get("MLP_ACT", "leaky_relu2")
+autoresearch/loop_logs/20260326T174835/iter_001/agent_stdout.log:491:/bin/zsh -lc "rg -n \"MLP_ACT|swiglu|reglu|glu|ROPE_BASE|rope_base\" autoresearch/loop_logs -g 'summary.json' -g 'agent_last_message.json'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+exec
+/bin/zsh -lc 'git status --short train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+ M train_gpt_mlx.py
+exec
+/bin/zsh -lc 'git diff -- train_gpt_mlx.py' in /Users/matthewzhao/workspace/parameter-golf succeeded in 124ms:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 7b9e935..336f829 100644
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -7,6 +7,7 @@ Hard stop: To keep readable for newcomers, let's make sure `train_gpt.py` and `t
+ from __future__ import annotations
+ 
+ import glob
++import heapq
+ import json
+ import math
+ import os
+@@ -31,6 +32,7 @@ from mlx.utils import tree_flatten, tree_unflatten
+ # ==============================================================================
+ 
+ COMPUTE_DTYPE = mx.bfloat16
++DEFAULT_ROPE_BASE = 2500.0 if int(os.environ.get("TRAIN_SEQ_LEN", os.environ.get("TRAIN_MAX_SEQ_LEN", 1024))) <= 1024 else 10000.0
+ 
+ # ==============================================================================
+ # HYPERPARAMETERS
+Plan update
+Local prior-art review shows GLU support is already in the script, ReGLU was tested on an older parent stack, and no `swiglu` run appears in `results.tsv`. I’m taking a bounded MLP-variant revisit: switch the default activation from ReGLU to SwiGLU so the controller tests the same current stack with the smoother GLU gate.
+  ✓ Inspect local prior art, results, and current MLX implementation in train_gpt_mlx.py
+  ✓ Do targeted literature search for a non-recurrent idea family and choose one bounded change
+  → Patch train_gpt_mlx.py with the chosen experiment, verify diff stays within allowed scope
+file update
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+@@ -92,3 +92,3 @@
+     mlp_mult: int = int(os.environ.get("MLP_MULT", 2))
+-    mlp_act: str = os.environ.get("MLP_ACT", "reglu")
++    mlp_act: str = os.environ.get("MLP_ACT", "swiglu")
+     mlp_leaky_slope: float = float(os.environ.get("MLP_LEAKY_SLOPE", 0.5))
+apply_patch(auto_approved=true) exited 0 in 95ms:
+Success. Updated the following files:
+M /Users/matthewzhao/workspace/parameter-golf/train_gpt_mlx.py
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 336f82958356d7c976a79b755a3c8268ceea055e..b634931d6a740efca687bbb52b9c120c17d46138
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -90,7 +90,7 @@
+     num_heads: int = int(os.environ.get("NUM_HEADS", 8))
+     num_kv_heads: int = int(os.environ.get("NUM_KV_HEADS", 4))
+     mlp_mult: int = int(os.environ.get("MLP_MULT", 2))
+-    mlp_act: str = os.environ.get("MLP_ACT", "reglu")
++    mlp_act: str = os.environ.get("MLP_ACT", "swiglu")
+     mlp_leaky_slope: float = float(os.environ.get("MLP_LEAKY_SLOPE", 0.5))
+     tie_embeddings: bool = bool(int(os.environ.get("TIE_EMBEDDINGS", "1")))
+     tied_embed_init_std: float = float(os.environ.get("TIED_EMBED_INIT_STD", 0.005))
+
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 336f82958356d7c976a79b755a3c8268ceea055e..b634931d6a740efca687bbb52b9c120c17d46138
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -90,7 +90,7 @@
+     num_heads: int = int(os.environ.get("NUM_HEADS", 8))
+     num_kv_heads: int = int(os.environ.get("NUM_KV_HEADS", 4))
+     mlp_mult: int = int(os.environ.get("MLP_MULT", 2))
+-    mlp_act: str = os.environ.get("MLP_ACT", "reglu")
++    mlp_act: str = os.environ.get("MLP_ACT", "swiglu")
+     mlp_leaky_slope: float = float(os.environ.get("MLP_LEAKY_SLOPE", 0.5))
+     tie_embeddings: bool = bool(int(os.environ.get("TIE_EMBEDDINGS", "1")))
+     tied_embed_init_std: float = float(os.environ.get("TIED_EMBED_INIT_STD", 0.005))
+
+exec
+/bin/zsh -lc "sed -n '88,98p' train_gpt_mlx.py" in /Users/matthewzhao/workspace/parameter-golf succeeded in 0ms:
+    num_layers: int = int(os.environ.get("NUM_LAYERS", 9))
+    model_dim: int = int(os.environ.get("MODEL_DIM", 512))
+    num_heads: int = int(os.environ.get("NUM_HEADS", 8))
+    num_kv_heads: int = int(os.environ.get("NUM_KV_HEADS", 4))
+    mlp_mult: int = int(os.environ.get("MLP_MULT", 2))
+    mlp_act: str = os.environ.get("MLP_ACT", "swiglu")
+    mlp_leaky_slope: float = float(os.environ.get("MLP_LEAKY_SLOPE", 0.5))
+    tie_embeddings: bool = bool(int(os.environ.get("TIE_EMBEDDINGS", "1")))
+    tied_embed_init_std: float = float(os.environ.get("TIED_EMBED_INIT_STD", 0.005))
+    logit_chunk_tokens: int = int(os.environ.get("LOGIT_CHUNK_TOKENS", 0))
+    logit_softcap: float = float(os.environ.get("LOGIT_SOFTCAP", 30.0))
+exec
+/bin/zsh -lc "git diff --unified=3 -- train_gpt_mlx.py | sed -n '80,110p'" in /Users/matthewzhao/workspace/parameter-golf succeeded in 13ms:
++    control_lr_scale: float = float(os.environ.get("CONTROL_LR_SCALE", 2.0))
++    weight_decay: float = float(os.environ.get("WEIGHT_DECAY", 0.0))
+     muon_momentum: float = float(os.environ.get("MUON_MOMENTUM", 0.95))
+     muon_backend_steps: int = int(os.environ.get("MUON_BACKEND_STEPS", 5))
+     muon_momentum_warmup_start: float = float(os.environ.get("MUON_MOMENTUM_WARMUP_START", 0.85))
+@@ -119,12 +150,23 @@ class Hyperparameters:
+         remaining_ms = max(1000.0 * self.max_wallclock_seconds - elapsed_ms, 0.0)
+         return remaining_ms / max(warmdown_ms, 1e-9) if remaining_ms <= warmdown_ms else 1.0
+ 
++    @property
++    def early_stop_bpb_thresholds(self) -> dict[int, float]:
++        thresholds: dict[int, float] = {}
++        if self.early_stop_step50_max_bpb > 0.0:
++            thresholds[50] = self.early_stop_step50_max_bpb
++        if self.early_stop_step100_max_bpb > 0.0:
++            thresholds[100] = self.early_stop_step100_max_bpb
++        if self.early_stop_step150_max_bpb > 0.0:
++            thresholds[150] = self.early_stop_step150_max_bpb
++        return thresholds
++
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 336f82958356d7c976a79b755a3c8268ceea055e..b634931d6a740efca687bbb52b9c120c17d46138
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -90,7 +90,7 @@
+     num_heads: int = int(os.environ.get("NUM_HEADS", 8))
+     num_kv_heads: int = int(os.environ.get("NUM_KV_HEADS", 4))
+     mlp_mult: int = int(os.environ.get("MLP_MULT", 2))
+-    mlp_act: str = os.environ.get("MLP_ACT", "reglu")
++    mlp_act: str = os.environ.get("MLP_ACT", "swiglu")
+     mlp_leaky_slope: float = float(os.environ.get("MLP_LEAKY_SLOPE", 0.5))
+     tie_embeddings: bool = bool(int(os.environ.get("TIE_EMBEDDINGS", "1")))
+     tied_embed_init_std: float = float(os.environ.get("TIED_EMBED_INIT_STD", 0.005))
+
+codex
+{"idea_family":"architecture_non_recurrent","research_summary":"Local review first: `autoresearch/results.tsv` shows `loop:loop:reglu_mlp_default` reached 1.822391 on an older parent stack, but there is no recorded `swiglu` MLX run, and the current incumbent stack changed materially after dropping output token features and retuning grad clipping. I also checked `records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md` and `records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md`; both reinforce that broad model-quality gains still matter more than narrow bucket hacks. For external prior art, Shazeer, \"GLU Variants Improve Transformer\" (arXiv:2002.05202) reports SwiGLU/ReGLU gains over standard FFNs, while Chowdhery et al., \"PaLM\" (2022) and Touvron et al., \"LLaMA\" (2023) both adopt SwiGLU in strong decoder LMs. That motivated a bounded revisit of the existing GLU path: switch the default MLX MLP from ReGLU to SwiGLU so the controller tests whether the smoother SiLU gate helps the current stack's dominant single-byte/alphabetic loss budget.","research_queries":["local: autoresearch/results.tsv for reglu_mlp_default and absence of swiglu runs","local: records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","Shazeer GLU Variants Improve Transformer arXiv 2002.05202","Chowdhery PaLM SwiGLU 2022","Touvron LLaMA SwiGLU 2023"],"description":"loop:swiglu_mlp_default","hypothesis":"The current stack already benefits from parameter-matched GLUs, but ReGLU may be leaving quality on the table relative to SwiGLU's smoother gate. Switching the default to `swiglu` should improve broad lexical modeling on the dominant single-byte and alphabetic buckets without changing parameter count or artifact size.","novelty_vs_prior_art":"This is not a fresh GLU implementation or a clone of the earlier ReGLU experiment. The code already supports both GLU variants; the novel move is a stack-aware default swap to SwiGLU on the newer incumbent configuration, which has not been tested in local MLX history.","files_touched":["train_gpt_mlx.py"]}
+file update:
+diff --git a/train_gpt_mlx.py b/train_gpt_mlx.py
+index 336f82958356d7c976a79b755a3c8268ceea055e..b634931d6a740efca687bbb52b9c120c17d46138
+--- a/train_gpt_mlx.py
++++ b/train_gpt_mlx.py
+@@ -90,7 +90,7 @@
+     num_heads: int = int(os.environ.get("NUM_HEADS", 8))
+     num_kv_heads: int = int(os.environ.get("NUM_KV_HEADS", 4))
+     mlp_mult: int = int(os.environ.get("MLP_MULT", 2))
+-    mlp_act: str = os.environ.get("MLP_ACT", "reglu")
++    mlp_act: str = os.environ.get("MLP_ACT", "swiglu")
+     mlp_leaky_slope: float = float(os.environ.get("MLP_LEAKY_SLOPE", 0.5))
+     tie_embeddings: bool = bool(int(os.environ.get("TIE_EMBEDDINGS", "1")))
+     tied_embed_init_std: float = float(os.environ.get("TIED_EMBED_INIT_STD", 0.005))
+
+tokens used
+134,034
+{"idea_family":"architecture_non_recurrent","research_summary":"Local review first: `autoresearch/results.tsv` shows `loop:loop:reglu_mlp_default` reached 1.822391 on an older parent stack, but there is no recorded `swiglu` MLX run, and the current incumbent stack changed materially after dropping output token features and retuning grad clipping. I also checked `records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md` and `records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md`; both reinforce that broad model-quality gains still matter more than narrow bucket hacks. For external prior art, Shazeer, \"GLU Variants Improve Transformer\" (arXiv:2002.05202) reports SwiGLU/ReGLU gains over standard FFNs, while Chowdhery et al., \"PaLM\" (2022) and Touvron et al., \"LLaMA\" (2023) both adopt SwiGLU in strong decoder LMs. That motivated a bounded revisit of the existing GLU path: switch the default MLX MLP from ReGLU to SwiGLU so the controller tests whether the smoother SiLU gate helps the current stack's dominant single-byte/alphabetic loss budget.","research_queries":["local: autoresearch/results.tsv for reglu_mlp_default and absence of swiglu runs","local: records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md","local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md","Shazeer GLU Variants Improve Transformer arXiv 2002.05202","Chowdhery PaLM SwiGLU 2022","Touvron LLaMA SwiGLU 2023"],"description":"loop:swiglu_mlp_default","hypothesis":"The current stack already benefits from parameter-matched GLUs, but ReGLU may be leaving quality on the table relative to SwiGLU's smoother gate. Switching the default to `swiglu` should improve broad lexical modeling on the dominant single-byte and alphabetic buckets without changing parameter count or artifact size.","novelty_vs_prior_art":"This is not a fresh GLU implementation or a clone of the earlier ReGLU experiment. The code already supports both GLU variants; the novel move is a stack-aware default swap to SwiGLU on the newer incumbent configuration, which has not been tested in local MLX history.","files_touched":["train_gpt_mlx.py"]}

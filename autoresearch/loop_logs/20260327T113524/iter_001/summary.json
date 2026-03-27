@@ -1,0 +1,28 @@
+{
+  "iteration": 1,
+  "idea_family": "optimizer_schedule",
+  "research_summary": "Local review: `autoresearch/results.tsv` shows RoPE tuning (`loop:loop:rope_base_2500_default`), GLU defaulting (`loop:loop:reglu_mlp_default`), and Muon weight decay (`loop:loop:muon_matrix_weight_decay`) are already in the stack, so those directions were deprioritized. I also checked `records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md`, which explicitly frames post-quantization drift as a major remaining gap, and `records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md`, which notes SWA-style smoothing in the stronger CUDA frontier. External motivation came from Izmailov et al., \"Averaging Weights Leads to Wider Optima and Better Generalization\" (UAI 2018, arXiv:1803.05407), which supports late-phase weight averaging during LR decay, and from follow-on SWA literature used in low-precision settings. That led to a clean warmdown-only EMA/SWA export path for MLX: keep a float32 running average only once `lr_mul < 1`, then serialize the averaged weights for final int8 roundtrip instead of the last sharp checkpoint.",
+  "research_queries": [
+    "local: autoresearch/results.tsv recent loop history for RoPE/GLU/weight-decay/SWA overlap",
+    "local: records/track_10min_16mb/2026-03-19_WarmdownQuantization/README.md quantization gap notes",
+    "local: records/track_10min_16mb/2026-03-19_SlidingWindow_FP16Emb_10L_MuonWD_OvertoneInit/README.md frontier stack notes",
+    "Izmailov et al. Averaging Weights Leads to Wider Optima and Better Generalization UAI 2018 arXiv 1803.05407",
+    "Athiwaratkun et al. There Are Many Consistent Explanations of Unlabeled Data Why You Should Average ICLR 2019 SWA"
+  ],
+  "description": "loop:loop:ema_warmdown_export_swa",
+  "hypothesis": "The current MLX stack likely still loses measurable quality at final int8 roundtrip because the last warmdown checkpoint is sharper and more quantization-fragile than a local average over the same phase. Maintaining a warmdown-only EMA and swapping that averaged state in only for export should reduce post-quantization drift on the dominant broad token buckets with minimal runtime and no artifact-size cost.",
+  "novelty_vs_prior_art": "This is not a generic LR tweak or a clone of the CUDA SOTA stack: it adds a bounded MLX-specific export-time SWA path, stores the running average in float32 for numeric stability, activates only during warmdown, and leaves the protected eval/diagnostics plumbing untouched after prior SWA attempts were rejected for infrastructure edits.",
+  "files_touched": [
+    "train_gpt_mlx.py"
+  ],
+  "parent_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "child_feature_signature": "context_token_logits+continuous_cache+decoder_recurrence+embed_shift+logit_token_features+output_token_features+prev_token_cache+shift_mix+skip_gates+token_features",
+  "result": {
+    "status": "protected_region_modified",
+    "val_bpb": 0.0,
+    "artifact_bytes": 0,
+    "log_path": ""
+  },
+  "diagnostics_headline": "",
+  "decision": "revert"
+}

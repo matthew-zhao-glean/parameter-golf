@@ -1,0 +1,33 @@
+{
+  "iteration": 4,
+  "idea_family": "optimizer_schedule",
+  "research_summary": "Controller-generated hyperparameter mutation; no separate literature step for this env-only tuning iteration.",
+  "research_queries": [],
+  "description": "loop:tune_scalar_lr_0p049002",
+  "hypothesis": "Mutate SCALAR_LR from 0.045796 to 0.049002 to improve local proxy optimization dynamics without changing the architecture.",
+  "novelty_vs_prior_art": "Controller-driven env-only hyperparameter mutation rather than a code edit.",
+  "files_touched": [],
+  "env_overrides": {
+    "DATA_PATH": "./data/datasets/fineweb10B_sp1024",
+    "TOKENIZER_PATH": "./data/tokenizers/fineweb_1024_bpe.model",
+    "VOCAB_SIZE": "1024",
+    "SCALAR_LR": "0.049002"
+  },
+  "result": {
+    "status": "keep",
+    "val_bpb": 1.9223927,
+    "artifact_bytes": 7289953,
+    "log_path": "autoresearch/logs/mlx_20260322t222035z.log"
+  },
+  "diagnostics_headline": "No diagnostics available.",
+  "score": {
+    "composite": 1.9206427000000001,
+    "artifact_penalty": 0.0,
+    "complexity_penalty": 0.0,
+    "family_bonus": 0.0017499999999999998
+  },
+  "artifact_limit_bytes": 16000000,
+  "artifact_soft_limit_bytes": 12000000,
+  "within_artifact_budget": true,
+  "decision": "revert"
+}
